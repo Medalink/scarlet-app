@@ -2,18 +2,24 @@
 // The model comes from the `roster` command. Section order: totals, characters by game
 // account, gold and transfers, played together, play time by day, time per level, professions.
 
-import { invoke, esc, displayName, num, dur, moneyHtml, dateStr } from "../lib.js";
-import { CLASS_COLOR, className, raceName, day, hm, longDur, playTime, signed, empty, mod, mondayOf, axisTime } from "./overview.js";
+import { invoke, state, el, elText, esc, displayName, num, dur, money, moneyHtml, dayKey, shortDay, weekdayDay, weekStart, stampHtml, goal, wireTips, lineChart, wireLineCharts } from "../lib.js";
+import { countMarked, play } from "../motion.js";
+import { FALLBACK_CAP, TIERS, recordTiles } from "./goals-section.js";
+import { openAs, paceTiles } from "./paces.js";
+import { CLASS_COLOR, className, raceName, longDur, playTime, signed, empty, mod, axisTime, plural } from "./overview.js";
 
 const DAYS = 30;
+const DAY_TICKS = 6;
 const TRANSFER_ROWS = 8;
 const TONES = 8;
 
 let data = null;
-let clients = 0;
+let account = null;
 let transfersAll = false;
+let entering = false;
 
 const tone = (i) => `var(--alt-${(i % TONES) + 1})`;
+const hue = (i) => CLASS_COLOR[data.chars[i].class] || tone(i);
 const sum = (rows, f) => rows.reduce((a, r) => a + f(r), 0);
 const named = (c) => `<span class="who-c"><i class="dot-c" style="background:${CLASS_COLOR[c.class] || "var(--muted)"}"></i>${esc(displayName(c.name))}</span>`;
 const nameOf = (name) => {
@@ -21,135 +27,148 @@ const nameOf = (name) => {
   return c ? named(c) : esc(displayName(name));
 };
 const key = () =>
-  `<ul class="key">${data.chars.map((c, i) => `<li><i style="background:${tone(i)}"></i>${esc(displayName(c.name))}</li>`).join("")}</ul>`;
+  `<ul class="key">${data.chars.map((c, i) => `<li><i style="background:${hue(i)}"></i>${esc(displayName(c.name))}</li>`).join("")}</ul>`;
 
 function pick(name) {
-  const sel = document.querySelector("#char");
-  sel.value = name;
-  sel.dispatchEvent(new Event("change"));
+  document.querySelector("#char").value = name;
+  state.ch = name;
+  location.hash = "character";
 }
 
-
 function totals() {
-  const monday = mondayOf(new Date()).getTime();
+  const monday = weekStart().getTime();
   const week = sum(data.chars, (c) => sum(c.sessions.filter((s) => s[0] * 1000 >= monday), (s) => s[1]));
   const cells = [
     ["Characters", num(data.chars.length)],
-    ["Played", longDur(sum(data.chars, (c) => c.played))],
+    ["Played", longDur(sum(data.chars, (c) => c.played || c.recorded))],
     ["Gold", moneyHtml(sum(data.chars, (c) => c.money || 0) + data.warband)],
     ["This week", playTime(week)],
-    ["WoW clients running", num(clients)],
   ];
-  return `<section class="week"><div><h2>Totals</h2></div>${cells.map(([l, v]) => `<dl><dt>${l}</dt><dd>${v}</dd></dl>`).join("")}</section>`;
+  return `<section class="week" style="--n:${cells.length}"><div><h2>Totals</h2></div>${cells.map(([l, v]) => `<dl><dt>${l}</dt><dd>${v}</dd></dl>`).join("")}</section>`;
 }
 
 
-function levelCell(c) {
-  const atCap = c.cap > 0 && c.level >= c.cap;
-  const pct = atCap ? 100 : c.xp_max > 0 ? Math.min(100, Math.floor((c.xp / c.xp_max) * 100)) : 0;
-  return `<span class="lvl-cell">${c.level || "–"}<span class="mini"><i style="width:${pct}%"></i></span></span>`;
+function capGoals(c) {
+  const out = [];
+  if (c.level) {
+    const eta = c.reach?.date ? `Level ${c.reach.level} ${c.reach.date}` : "";
+    out.push(goal(c.level, c.cap > 0 ? c.cap : FALLBACK_CAP, { label: "Level", eta, count: false }));
+  }
+  const caps = account?.chars.find((x) => x.name === c.name);
+  if (caps?.skillsKnown) out.push(goal(caps.skillsMaxed, caps.skillsKnown, { label: "Skills maxed", count: false }));
+  if (caps?.rep) out.push(goal(caps.rep.standing - caps.rep.from, caps.rep.to - caps.rep.from, { label: caps.rep.name, note: TIERS[caps.rep.tier], count: false }));
+  return out;
 }
 
-function reachCell(c) {
-  if (c.cap > 0 && c.level >= c.cap) return "At level cap";
-  return c.reach && c.reach.date ? `Level ${c.reach.level} ${esc(c.reach.date)}` : "–";
+function charCard(c, withAccount) {
+  const time = c.played || c.recorded;
+  const played = time ? `${longDur(time)}${c.played ? "" : " recorded"}` : "–";
+  const last = c.through ? `<b>${stampHtml(c.through * 1000, "", { tip: true })}</b>` : "<b>–</b>";
+  const acct = withAccount && c.account ? `<span class="ch-acct">${esc(c.account)}</span>` : "";
+  return `<div class="ch-card" role="link" tabindex="0" data-pick="${esc(c.name)}" style="--cls:${CLASS_COLOR[c.class] || "var(--accent)"}">
+    <div class="ch-top"><span class="ch-name">${esc(displayName(c.name))}</span></div>
+    <p class="ch-id">${esc(raceName(c.race))} ${esc(className(c.class))}${c.zone ? ` · ${esc(c.zone)}` : ""}${acct}</p>
+    <div class="ch-caps" data-caps="${esc(c.name)}"></div>
+    <dl class="ch-facts">
+      <div><dt>Played</dt><dd>${played}</dd></div>
+      <div><dt>Gold</dt><dd>${c.money == null ? "–" : `<span data-to="${c.money}" data-as="money">${moneyHtml(c.money)}</span>`}</dd></div>
+      <div><dt>Last session</dt><dd>${last}</dd></div>
+    </dl>
+  </div>`;
 }
 
-function charTable(list, withAccount) {
-  const rows = [...list]
-    .sort((a, b) => b.through - a.through)
-    .map(
-      (c) => `<tr class="click" tabindex="0" data-pick="${esc(c.name)}">
-        <td>${named(c)}</td>${withAccount ? `<td>${esc(c.account || "–")}</td>` : ""}<td>${levelCell(c)}</td><td>${esc(raceName(c.race))} ${esc(className(c.class))}</td>
-        <td>${esc(c.zone || "–")}</td><td>${c.played ? longDur(c.played) : c.recorded ? `${longDur(c.recorded)} recorded` : "–"}</td>
-        <td>${c.through ? `${day(c.through * 1000)} ${hm(c.through * 1000)}` : "–"}</td>
-        <td class="num">${c.money == null ? "–" : moneyHtml(c.money)}</td><td class="gap">${reachCell(c)}</td></tr>`
-    )
-    .join("");
-  const head = ["Character", ...(withAccount ? ["Game account"] : []), "Level", "Race and class", "Zone", "Played", "Last session", "Gold", "Level target"];
-  const cols = head.map((h) => `<th${h === "Gold" ? ' class="num"' : h === "Level target" ? ' class="gap"' : ""}>${h}</th>`).join("");
-  return `<div class="history"><table class="alts"><thead><tr>${cols}</tr></thead><tbody>${rows}</tbody></table></div>`;
+function charGrid(list, withAccount) {
+  const cards = [...list].sort((a, b) => b.through - a.through).map((c) => charCard(c, withAccount));
+  return `<div class="ch-grid">${cards.join("")}</div>`;
+}
+
+function fillCaps(body) {
+  for (const slot of body.querySelectorAll("[data-caps]")) {
+    const c = data.chars.find((x) => x.name === slot.dataset.caps);
+    if (c) slot.append(...capGoals(c));
+  }
 }
 
 function groupMod(group) {
   const byName = new Map(data.chars.map((c) => [c.name, c]));
   const list = group.characters.map((n) => byName.get(n)).filter(Boolean);
   const title = group.account ? `Game account ${group.account}` : "Other characters";
-  return mod("w12 first last", title, charTable(list, false));
+  return mod("w12 first last", title, charGrid(list, false));
 }
 
 function charactersMod() {
   const accounts = new Set(data.chars.map((c) => c.account).filter(Boolean));
-  return mod("w12 first last", "Characters", charTable(data.chars, accounts.size > 1));
+  return mod("w12 first last", "Characters", charGrid(data.chars, accounts.size > 1));
 }
 
 
-function combined() {
-  const points = data.chars.flatMap((c, i) => c.balance.map(([t, m]) => ({ t, m, i }))).sort((a, b) => a.t - b.t);
-  const last = new Map();
-  return points.map((p) => {
-    last.set(p.i, p.m);
-    return { t: p.t, m: [...last.values()].reduce((a, v) => a + v, 0) };
-  });
-}
+const combined = () => data.gold.series.map(([t, m]) => ({ t, m }));
 
 function goldMod() {
   const total = sum(data.chars, (c) => c.money || 0) + data.warband;
   const pts = combined();
-  const plot =
-    pts.length > 1
-      ? `<div class="gold-plot"><svg id="r-gold" viewBox="0 0 300 100" preserveAspectRatio="none"></svg>
-        <div class="gold-axis"><span>${day(pts[0].t * 1000)}</span><span>${day(pts[pts.length - 1].t * 1000)}</span></div></div>
-        <p class="readout" id="r-gold-out"></p>`
-      : "";
+  const plot = pts.length > 1 ? `<p class="sc-label gold-what">Gold held by all characters</p>${lineChart(pts.map((p) => [p.t * 1000, p.m]), "#d9b25f", 120, money)}` : "";
+  const nets = data.chars.map((c) => sum(c.sessions, (x) => x[2] - x[3]));
+  const swing = Math.max(...nets.map(Math.abs), 1);
+  const biggest = Math.max(...data.chars.map((c) => c.money || 0), data.warband, 1);
+  const share = (v) => {
+    const pct = total > 0 ? (v / total) * 100 : 0;
+    return pct >= 1 ? `${Math.round(pct)}%` : pct > 0 ? "Under 1%" : "";
+  };
+  const balance = (v) =>
+    `<div class="gl-bal"><div class="gl-t"><span data-to="${v}" data-as="money">${moneyHtml(v)}</span><b>${share(v)}</b></div><i style="--w:${v ? Math.max(1, (v / biggest) * 100) : 0}%"></i></div>`;
+  const flow = (v, cls, label) => (v ? `<span class="gl-${cls}" data-tip="${label}|${esc(money(v))}">${moneyHtml(v)} <small>${cls}</small></span>` : `<span class="gl-${cls} none">–</span>`);
+  const moved = data.chars.some((c) => c.received || c.sent);
   const rows = data.chars
-    .map((c) => {
-      const net = sum(c.sessions, (s) => s[2] - s[3]);
-      const flow = (v) => (v ? moneyHtml(v) : "–");
-      return `<tr><td>${named(c)}</td><td class="num">${c.money == null ? "–" : moneyHtml(c.money)}</td><td class="num">${signed(net)}</td><td class="num">${flow(c.sent)}</td><td class="num">${flow(c.received)}</td></tr>`;
+    .map((c, i) => {
+      const n = nets[i];
+      const side = n < 0 ? "neg" : "pos";
+      return `<div class="gl-row"><span class="gl-who">${named(c)}</span>${c.money == null ? `<span class="dim">–</span>` : balance(c.money)}
+        <div class="gl-net"><div class="gl-t">${signed(n)}</div><span class="gl-div"><i class="${side}" style="--w:${(Math.abs(n) / swing) * 50}%"></i></span></div>
+        ${moved ? `<div class="gl-io">${flow(c.received, "in", "Received from your other characters")}${flow(c.sent, "out", "Sent to your other characters")}</div>` : ""}</div>`;
     })
     .join("");
-  const warband = data.warband ? `<tr><td>Warband bank</td><td class="num">${moneyHtml(data.warband)}</td><td class="num">–</td><td class="num">–</td><td class="num">–</td></tr>` : "";
-  const table = `<div class="history"><table class="alts"><thead><tr><th>Character</th><th class="num">Balance</th><th class="num">Net without transfers</th><th class="num">Sent</th><th class="num">Received</th></tr></thead><tbody>${rows}${warband}</tbody></table></div>`;
-  return mod("w8 first", "Gold", `<p class="big">${moneyHtml(total)}</p>${plot}${table}`);
+  const warband = data.warband ? `<div class="gl-row"><span class="who-c">Warband bank</span>${balance(data.warband)}<span class="dim">–</span>${moved ? "<span></span>" : ""}</div>` : "";
+  const head = `<div class="gl-row gl-head"><span>Character</span><span>Balance and share</span><span>Net without transfers</span>${moved ? "<span>Received and sent</span>" : ""}</div>`;
+  const table = `<div class="gl-list${moved ? "" : " no-io"}">${head}${rows}${warband}</div>`;
+  return mod(data.transfers.length ? "w8 first" : "w12 first last", "Gold", `<p class="big">${moneyHtml(total)}</p><div class="gold-goals" id="r-gold-goals"></div>${plot}${table}`);
 }
 
-function wireGold(body) {
-  const svg = body.querySelector("#r-gold");
-  if (!svg) return;
-  const out = body.querySelector("#r-gold-out");
-  const pts = combined();
-  const lo = Math.min(...pts.map((p) => p.m));
-  const hi = Math.max(...pts.map((p) => p.m));
-  const gx = (i) => (i / (pts.length - 1)) * 300;
-  const gy = (m) => 94 - ((m - lo) / (hi - lo || 1)) * 86;
-  const line = pts.map((p, i) => `${i ? "L" : "M"}${gx(i).toFixed(1)} ${gy(p.m).toFixed(1)}`).join("");
-  svg.innerHTML = `<path d="${line}L300 100L0 100Z" class="g-area"/>
-    <path d="${line}" class="g-line" vector-effect="non-scaling-stroke"/>
-    <line id="r-gold-x" y1="0" y2="100" class="g-cross" vector-effect="non-scaling-stroke" visibility="hidden"/>`;
-  const rest = () => {
-    out.innerHTML = `Between ${moneyHtml(lo)} and ${moneyHtml(hi)} across all characters`;
-    svg.querySelector("#r-gold-x").setAttribute("visibility", "hidden");
-  };
-  svg.addEventListener("pointermove", (e) => {
-    const r = svg.getBoundingClientRect();
-    const i = Math.max(0, Math.min(pts.length - 1, Math.round(((e.clientX - r.left) / r.width) * (pts.length - 1))));
-    const cross = svg.querySelector("#r-gold-x");
-    cross.setAttribute("x1", gx(i));
-    cross.setAttribute("x2", gx(i));
-    cross.setAttribute("visibility", "visible");
-    out.innerHTML = `<b>${day(pts[i].t * 1000)} ${hm(pts[i].t * 1000)}</b> · ${moneyHtml(pts[i].m)}`;
-  });
-  svg.addEventListener("pointerleave", rest);
-  rest();
+function fillGoldGoals(body) {
+  const slot = body.querySelector("#r-gold-goals");
+  if (!slot) return;
+  const held = sum(data.chars, (c) => c.money || 0);
+  const [bestAt, best] = data.gold.best ?? [0, 0];
+  if (best > 0 && held > 0) {
+    if (held >= best) {
+      const line = el("p", "gold-best");
+      line.innerHTML = `<span>Gold held, characters</span><b>${moneyHtml(held)}</b><span>Best: now</span>`;
+      slot.append(line);
+    } else {
+      slot.append(goal(held, best, { label: "Gold held, characters", format: moneyHtml, note: `Best ${money(best)} on ${shortDay(bestAt * 1000)}`, count: false }));
+    }
+  }
+  const latest = account?.latest;
+  const rate = latest ? paceTiles(latest.paces.filter((p) => p.key === "gold_h"), latest.played, { onOpen: openAs(latest.character) }) : null;
+  if (rate) slot.append(elText("p", "sc-label", `${displayName(latest.character)}, run of ${shortDay(latest.from)}`), rate);
+}
+
+function recordsSheet() {
+  const list = account && recordTiles(account.records, { open: (r) => openAs(r.character), owner: (r) => displayName(r.character) });
+  if (!list) return null;
+  const sheet = el("div", "sheet goals-sheet");
+  const section = el("section", "mod w12 first last");
+  section.append(elText("h2", "", "Records"), list);
+  sheet.append(section);
+  return sheet;
 }
 
 function transfersMod() {
-  if (!data.transfers.length) return mod("w4 last", "Transfers between your characters", empty("No money moved between your characters"));
+  if (!data.transfers.length) return "";
   const shown = transfersAll ? data.transfers : data.transfers.slice(0, TRANSFER_ROWS);
   const rows = shown
     .map(
-      (t) => `<li><span class="mv-when">${day(t.ms)} ${hm(t.ms)} · ${t.via}</span><span class="mv-who">${nameOf(t.from)} → ${nameOf(t.to)}</span>
+      (t) => `<li><span class="mv-when">${stampHtml(t.ms)} · ${t.via}</span><span class="mv-who">${nameOf(t.from)} → ${nameOf(t.to)}</span>
 <span class="mv-amt">${moneyHtml(t.copper)}</span></li>`
     )
     .join("");
@@ -162,36 +181,50 @@ function transfersMod() {
 }
 
 
+const PAIRS_AS_BARS = 3;
+
 function pairsMod() {
-  if (!data.pairs.length) return mod("w12 first last", "Played together", empty("None of your characters were online or grouped together."));
+  if (!data.pairs.length) return "";
+  const longest = Math.max(...data.pairs.map((p) => p.together), 1);
+  const lead = (p) => (p.together ? `${longDur(p.together)} online together` : "No time online together");
+  const group = (p) => (p.grouped ? `, ${longDur(p.grouped)} grouped` : "");
+  if (data.pairs.length < PAIRS_AS_BARS) {
+    const lines = data.pairs
+      .map(
+        (p) => `<p class="pt-line"><span class="pt-who">${nameOf(p.a)}<small>and</small>${nameOf(p.b)}</span><span><b>${lead(p)}</b>${group(p)} · ${plural(p.sessions, "session", "sessions")}${p.last ? ` · ${stampHtml(p.last * 1000)}` : ""}</span></p>`
+      )
+      .join("");
+    return mod("w12 first last", "Played together", lines);
+  }
   const rows = data.pairs
     .map(
-      (p) => `<tr><td>${nameOf(p.a)} and ${nameOf(p.b)}</td><td class="num">${p.together ? longDur(p.together) : "–"}</td>
-        <td class="num">${p.grouped ? longDur(p.grouped) : "–"}</td><td class="num">${num(p.sessions)}</td>
-        <td class="num">${p.last ? `${day(p.last * 1000)} ${hm(p.last * 1000)}` : "–"}</td></tr>`
+      (p) => `<div class="pt-row"><span class="pt-who">${nameOf(p.a)}<small>and</small>${nameOf(p.b)}</span>
+        <div class="pt-bar"><span class="pt-t"><b>${lead(p)}</b>${group(p)}</span><i style="--w:${(p.together / longest) * 100}%;--g:${p.together ? Math.min(100, (p.grouped / p.together) * 100) : 0}%"></i></div>
+        <span class="pt-n">${plural(p.sessions, "session", "sessions")}</span><span class="pt-last">${p.last ? stampHtml(p.last * 1000) : "–"}</span></div>`
     )
     .join("");
-  return mod(
-    "w12 first last",
-    "Played together",
-    `<div class="history"><table class="alts"><thead><tr><th>Characters</th><th class="num">Online together</th><th class="num">Grouped</th><th class="num">Sessions</th><th class="num">Last time</th></tr></thead><tbody>${rows}</tbody></table></div>`
-  );
+  const key = `<ul class="key"><li><i style="background:var(--text)"></i>Online together</li><li><i style="background:var(--accent)"></i>Grouped</li></ul>`;
+  return mod("w12 first last", "Played together", `${key}<div class="pt-list">${rows}</div>`);
 }
 
 
 function dayBuckets() {
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - (DAYS - 1));
-  const days = Array.from({ length: DAYS }, (_, i) => {
-    const d = new Date(start);
-    d.setDate(start.getDate() + i);
-    return { t: d.getTime(), key: dateStr(d.getTime()), per: data.chars.map(() => 0), total: 0 };
+  const first = Math.min(...data.chars.flatMap((c) => c.sessions.map((x) => x[0] * 1000)));
+  const earliest = new Date();
+  earliest.setHours(0, 0, 0, 0);
+  earliest.setDate(earliest.getDate() - (DAYS - 1));
+  const begin = new Date(Number.isFinite(first) ? Math.max(first, earliest.getTime()) : earliest.getTime());
+  begin.setHours(0, 0, 0, 0);
+  const span = Math.floor((Date.now() - begin.getTime()) / 86_400_000) + 1;
+  const days = Array.from({ length: Math.min(DAYS, Math.max(1, span)) }, (_, i) => {
+    const d = new Date(begin);
+    d.setDate(begin.getDate() + i);
+    return { t: d.getTime(), key: dayKey(d.getTime()), per: data.chars.map(() => 0), total: 0 };
   });
   const at = new Map(days.map((d, i) => [d.key, i]));
   data.chars.forEach((c, ci) =>
     c.sessions.forEach(([t, p]) => {
-      const i = at.get(dateStr(t * 1000));
+      const i = at.get(dayKey(t * 1000));
       if (i === undefined) return;
       days[i].per[ci] += p;
       days[i].total += p;
@@ -203,18 +236,17 @@ function dayBuckets() {
 function daysMod() {
   const days = dayBuckets();
   const max = Math.max(...days.map((d) => d.total), 0);
-  if (!max) return mod("w12 first last", "Play time by day", empty(`No sessions in the last ${DAYS} days`));
+  if (!max) return "";
   const bars = days
     .map((d) => {
       const segs = d.per
-        .map((p, ci) => (p ? `<i style="height:${(p / max) * 100}%;background:${tone(ci)}"></i>` : ""))
+        .map((p, ci) => (p ? `<i style="height:${(p / max) * 100}%;background:${hue(ci)}"></i>` : ""))
         .join("");
       return `<div class="xp-bar">${segs}</div>`;
     })
     .join("");
-  const ticks = days
-    .map((d, i) => `<span>${(DAYS - 1 - i) % 5 === 0 && i < DAYS - 1 ? `${new Date(d.t).getDate()} ${new Date(d.t).toLocaleDateString([], { month: "short" })}` : ""}</span>`)
-    .join("");
+  const step = Math.max(1, Math.ceil(days.length / DAY_TICKS));
+  const ticks = days.map((d, i) => `<span>${i % step === 0 ? shortDay(d.t) : ""}</span>`).join("");
   return mod(
     "w12 first last",
     "Play time by day",
@@ -230,31 +262,35 @@ function wireDays(body) {
   if (!bars) return;
   const days = dayBuckets();
   const out = body.querySelector("#r-days-out");
-  const read = (i, live) => {
+  const rest = () => {
+    [...bars.children].forEach((b) => b.classList.remove("on"));
+    bars.classList.remove("has-on");
+    out.textContent = "";
+  };
+  const read = (i) => {
     [...bars.children].forEach((b, k) => b.classList.toggle("on", k === i));
-    bars.classList.toggle("has-on", !!live);
+    bars.classList.add("has-on");
     const d = days[i];
     const who = d.per
       .map((p, ci) => [p, ci])
       .filter(([p]) => p)
       .sort((a, b) => b[0] - a[0])
       .map(([p, ci]) => `${esc(displayName(data.chars[ci].name))} ${playTime(p)}`);
-    out.innerHTML = d.total ? `<b>${day(d.t)}</b> · ${playTime(d.total)} · ${who.join(" · ")}` : `<b>${day(d.t)}</b> · not played`;
+    out.innerHTML = d.total ? `<b>${weekdayDay(d.t)}</b> · ${playTime(d.total)} · ${who.join(" · ")}` : `<b>${weekdayDay(d.t)}</b> · not played`;
   };
   const at = (e) => {
     const r = bars.getBoundingClientRect();
     return Math.max(0, Math.min(days.length - 1, Math.floor(((e.clientX - r.left) / r.width) * days.length)));
   };
-  bars.addEventListener("pointermove", (e) => read(at(e), true));
-  bars.addEventListener("pointerleave", () => read(days.length - 1));
-  read(days.length - 1);
+  bars.addEventListener("pointermove", (e) => read(at(e)));
+  bars.addEventListener("pointerleave", rest);
 }
 
 
 function levelsMod() {
   const cap = Math.max(...data.chars.map((c) => Math.max(c.cap, c.level)), 0);
   const top = Math.max(...data.chars.flatMap((c) => c.levels.map((l) => l[1])), 0);
-  if (cap < 2 || !top) return mod("w12 first last", "Time per level", empty("No full level recorded from start to finish."));
+  if (cap < 2 || !top) return "";
   const X = (lv) => ((lv - 1) / (cap - 1)) * 1000;
   const Y = (p) => 10 + (1 - p / top) * 200;
   const lines = data.chars
@@ -262,8 +298,8 @@ function levelsMod() {
       const pts = [...c.levels].sort((a, b) => a[0] - b[0]);
       const path = pts.map(([lv, p], k) => `${k ? "L" : "M"}${X(lv).toFixed(1)} ${Y(p).toFixed(1)}`).join("");
       const dots = pts.map(([lv, p]) => `M${X(lv).toFixed(1)} ${Y(p).toFixed(1)}h0.01`).join("");
-      return `<path d="${path}" class="lv-line" style="stroke:${tone(i)}" vector-effect="non-scaling-stroke"/>
-        <path d="${dots}" class="lv-dot" style="stroke:${tone(i)}" vector-effect="non-scaling-stroke"/>`;
+      return `<path d="${path}" class="lv-line" style="stroke:${hue(i)}" vector-effect="non-scaling-stroke"/>
+        <path d="${dots}" class="lv-dot" style="stroke:${hue(i)}" vector-effect="non-scaling-stroke"/>`;
     })
     .join("");
   const marks = [1, ...Array.from({ length: Math.floor(cap / 10) }, (_, k) => (k + 1) * 10)];
@@ -315,21 +351,23 @@ function professionsMod() {
   const counts = new Map();
   for (const c of data.chars) for (const s of c.professions) counts.set(s.name, (counts.get(s.name) || 0) + 1);
   const names = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a) || a.localeCompare(b));
-  if (!names.length) return mod("w12 first last", "Professions", empty("No professions recorded"));
-  const rows = data.chars
-    .map((c) => {
-      const cells = names
-        .map((n) => {
-          const s = c.professions.find((p) => p.name === n);
-          if (!s) return `<td class="dim">–</td>`;
-          return `<td><span class="skill">${num(s.rank)}<span class="dim">/${num(s.max)}</span><span class="mini"><i style="width:${Math.min(100, (s.rank / (s.max || 1)) * 100)}%"></i></span></span></td>`;
+  if (!names.length) return "";
+  const cards = names
+    .map((n) => {
+      const skills = data.chars
+        .map((c) => [c, c.professions.find((p) => p.name === n)])
+        .filter(([, p]) => p)
+        .sort((a, b) => b[1].rank / (b[1].max || 1) - a[1].rank / (a[1].max || 1));
+      const rows = skills
+        .map(([c, p]) => {
+          const full = p.max > 0 && p.rank >= p.max;
+          return `<div class="pf-row${full ? " full" : ""}"><span>${named(c)}</span><b>${num(p.rank)}<small>/${num(p.max)}</small></b><i style="--w:${Math.min(100, (p.rank / (p.max || 1)) * 100)}%"></i></div>`;
         })
         .join("");
-      return `<tr><td>${named(c)}</td>${cells}</tr>`;
+      return `<div class="pf-card"><h3>${esc(n)}</h3>${rows}</div>`;
     })
     .join("");
-  const cols = names.map((n) => `<th>${esc(n)}</th>`).join("");
-  return mod("w12 first last", "Professions", `<div class="history"><table class="alts"><thead><tr><th>Character</th>${cols}</tr></thead><tbody>${rows}</tbody></table></div>`);
+  return mod("w12 first last", "Professions", `<div class="pf-grid">${cards}</div>`);
 }
 
 
@@ -340,14 +378,19 @@ function draw(body) {
     body.innerHTML = `<section class="panel"><h3>Characters</h3>${empty("No characters recorded yet")}</section>`;
     return;
   }
+  const records = recordsSheet();
+  if (records) body.append(records);
   body.insertAdjacentHTML(
     "beforeend",
-    `${totals()}<div class="sheet">${data.group_by_account ? data.groups.map(groupMod).join("") : charactersMod()}${goldMod()}${transfersMod()}${pairsMod()}${daysMod()}${levelsMod()}${professionsMod()}</div>`
+    `${totals()}<div class="sheet">${data.group_by_account ? data.groups.map(groupMod).join("") : charactersMod()}${[goldMod(), transfersMod(), pairsMod(), daysMod(), levelsMod(), professionsMod()].join("")}</div>`
   );
-  wireGold(body);
+  fillCaps(body);
+  fillGoldGoals(body);
+  countMarked(body, { money: moneyHtml, num });
+  wireLineCharts(body);
   wireDays(body);
   wireLevels(body);
-  body.querySelectorAll("tr[data-pick]").forEach((row) => {
+  body.querySelectorAll("[data-pick]").forEach((row) => {
     const go = () => pick(row.dataset.pick);
     row.onclick = go;
     row.onkeydown = (e) => {
@@ -365,9 +408,15 @@ function draw(body) {
     };
   }
   body.scrollTop = top;
+  if (entering) {
+    entering = false;
+    play(body);
+  }
 }
 
 export async function render(body) {
-  [data, clients] = await Promise.all([invoke("roster"), invoke("wow_clients").catch(() => 0)]);
+  wireTips();
+  [data, account] = await Promise.all([invoke("roster"), invoke("account_goals").catch(() => null)]);
+  entering = true;
   draw(body);
 }

@@ -22,6 +22,21 @@ pub const SOURCE_MASTERCRAFT: &str = "Mastercraft";
 
 const DAY_MS: i64 = 86_400_000;
 const AUCTION_WINDOW_MS: i64 = 48 * 3_600_000;
+
+pub(crate) fn same_auction(
+    same_item: bool,
+    qty: i64,
+    other_qty: i64,
+    amounts: Option<(i64, i64)>,
+    ms: i64,
+    other_ms: i64,
+) -> bool {
+    same_item
+        && qty == other_qty
+        && amounts.is_none_or(|(a, b)| (a - b).abs() <= qty.max(2))
+        && (ms - other_ms).abs() <= AUCTION_WINDOW_MS
+}
+
 const VENDOR_WINDOW_MS: i64 = 60_000;
 const MONEY_WINDOW_MS: i64 = 90_000;
 const GOLD_WINDOW_MS: i64 = 15 * 60_000;
@@ -614,7 +629,6 @@ impl<'a> Native<'a> {
         if name.is_empty() {
             return false;
         }
-        let tol = r.qty.max(2);
         let list = if sell {
             &mut self.av_sell
         } else {
@@ -623,11 +637,7 @@ impl<'a> Native<'a> {
         let hit = list
             .iter_mut()
             .filter(|(t, nm, q, amt, used)| {
-                !*used
-                    && *nm == name
-                    && *q == r.qty
-                    && (amt - r.copper).abs() <= tol
-                    && (t - r.ms).abs() <= AUCTION_WINDOW_MS
+                !*used && same_auction(*nm == name, *q, r.qty, Some((*amt, r.copper)), *t, r.ms)
             })
             .min_by_key(|(t, ..)| (t - r.ms).abs());
         match hit {
@@ -641,16 +651,11 @@ impl<'a> Native<'a> {
 
     fn take_auction_buy(&mut self, r: &Rec) -> bool {
         let id = r.item.unwrap_or(0);
-        let tol = r.qty.max(2);
         let hit = self
             .au_buy
             .iter_mut()
             .filter(|(t, i, q, paid, used)| {
-                !*used
-                    && *i == id
-                    && *q == r.qty
-                    && (paid - r.copper).abs() <= tol
-                    && (t - r.ms).abs() <= AUCTION_WINDOW_MS
+                !*used && same_auction(*i == id, *q, r.qty, Some((*paid, r.copper)), *t, r.ms)
             })
             .min_by_key(|(t, ..)| (t - r.ms).abs());
         match hit {

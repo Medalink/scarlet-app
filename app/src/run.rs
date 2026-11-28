@@ -3,8 +3,9 @@
 
 use crate::commands;
 use crate::launch;
+use crate::recap::{self, SessionRecap};
+use crate::session_groups::{Part, SessionMode, groups, parts_between};
 use crate::store::Store;
-use scarlet::events::{Ev, event_parts};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -22,8 +23,6 @@ pub struct Run {
 static PENDING: Mutex<Option<Run>> = Mutex::new(None);
 
 const SLACK_MS: i64 = 60_000;
-
-const HIGHLIGHTS: [&str; 6] = ["L", "Q", "AC", "D", "LV", "PK"];
 
 const POLL: Duration = Duration::from_secs(3);
 
@@ -60,6 +59,13 @@ pub fn from_args() -> Option<Run> {
     })
 }
 
+fn zones_in<'a>(st: &'a Store, part: &Part) -> &'a [String] {
+    st.sessions
+        .iter()
+        .find(|s| s.ch == part.ch && s.start <= part.start && s.end >= part.end)
+        .map_or(&[], |s| s.zones.as_slice())
+}
+
 #[derive(Serialize)]
 pub struct RunSession {
     char_name: String,
@@ -67,14 +73,7 @@ pub struct RunSession {
     end: i64,
     duration: i64,
     zones: Vec<String>,
-}
-
-#[derive(Serialize)]
-pub struct Highlight {
-    ms: i64,
-    char_name: String,
-    word: String,
-    text: String,
+    title: String,
 }
 
 #[derive(Serialize)]
@@ -84,93 +83,138 @@ pub struct RunSummary {
     sessions: Vec<RunSession>,
     played: i64,
     chars: Vec<String>,
-    stats: commands::Stats,
-    highlights: Vec<Highlight>,
+    recaps: Vec<SessionRecap>,
+    /// How each recap's character did on its rates against its WoW runs, one list for each recap.
+    paces: Vec<Vec<scarlet::goals::Pace>>,
 }
 
 /// The summary of the run `[from, to]`, computed from the current store so a view
 /// re-rendering on `store-changed` picks up a late export. A run covers every
-/// character: an event belongs to it when its character's picked session holds its
-/// time, and never clipped to the process times, since a run holds several sessions.
-pub fn summary(st: &Store, from: i64, to: i64) -> RunSummary {
-    let picked = pick(st, from, to);
-    let spans: Vec<(u32, i64, i64)> = picked
-        .iter()
-        .map(|i| {
-            let s = &st.sessions[*i];
-            (s.ch, s.start, s.end)
-        })
-        .collect();
-    let in_span = |ms: i64, ch: u32| {
-        spans
+/// character, one recap each. With `group` the recaps and rows hold only that session's parts, for
+/// `ch` alone when given; without it a run is never clipped to the process times, since a run holds several sessions.
+pub fn summary(
+    st: &Store,
+    from: i64,
+    to: i64,
+    ch: Option<u32>,
+    group: Option<&[Part]>,
+) -> RunSummary {
+    let mut rows: Vec<(u32, i64, i64, &[String])> = if let Some(parts) = group {
+        parts
             .iter()
-            .any(|(c, start, end)| *c == ch && *start <= ms && ms <= *end)
+            .filter(|p| ch.is_none_or(|c| p.ch == c))
+            .map(|p| (p.ch, p.start, p.end, zones_in(st, p)))
+            .collect()
+    } else {
+        pick(st, from, to)
+            .into_iter()
+            .map(|i| {
+                let s = &st.sessions[i];
+                (s.ch, s.start, s.end, s.zones.as_slice())
+            })
+            .collect()
     };
-    let mut order = picked.clone();
-    order.sort_by_key(|i| (st.sessions[*i].start, st.sessions[*i].end));
-    let mut sessions: Vec<RunSession> = Vec::new();
-    let mut chars: Vec<String> = Vec::new();
-    for i in order {
-        let s = &st.sessions[i];
-        let name = st.chars.get(s.ch as usize).cloned().unwrap_or_default();
-        if !chars.contains(&name) {
-            chars.push(name.clone());
+    rows.sort_by_key(|r| (r.1, r.2, r.0));
+    rows.dedup_by_key(|r| (r.0, r.1, r.2));
+    let mut chars: Vec<u32> = Vec::new();
+    for r in &rows {
+        if !chars.contains(&r.0) {
+            chars.push(r.0);
         }
-        sessions.push(RunSession {
-            char_name: name,
-            start: s.start,
-            end: s.end,
-            duration: (s.end - s.start).max(0) / 1000,
-            zones: s.zones.clone(),
-        });
     }
-    let played = picked
+    let name_of = |c: u32| st.chars.get(c as usize).cloned().unwrap_or_default();
+    let sessions = rows
         .iter()
-        .map(|i| (st.sessions[*i].end - st.sessions[*i].start).max(0) / 1000)
-        .sum();
-    let highlights = st
-        .events
-        .iter()
-        .filter(|r| HIGHLIGHTS.contains(&r.code.as_str()) && in_span(r.ms, r.ch))
-        .map(|r| {
-            let ev = Ev {
-                cs: r.ms / 10,
-                code: r.code.clone(),
-                fields: r.fields.clone(),
-            };
-            let (word, text) = event_parts(&ev, &st.names);
-            Highlight {
-                ms: r.ms,
-                char_name: st.chars.get(r.ch as usize).cloned().unwrap_or_default(),
-                word,
-                text,
-            }
+        .map(|&(c, start, end, zones)| RunSession {
+            char_name: name_of(c),
+            start,
+            end,
+            duration: (end - start).max(0) / 1000,
+            zones: zones.to_vec(),
+            title: recap::title_of(st, c, (start, end)).text,
         })
         .collect();
-    let stats = commands::build_stats(
-        st,
-        |r| in_span(r.ms, r.ch),
-        |s| {
-            spans
+    let all: Vec<(i64, i64)> = rows.iter().map(|r| (r.1, r.2)).collect();
+    let played = scarlet::recap::union_spans(&all)
+        .iter()
+        .map(|s| (s.1 - s.0) / 1000)
+        .sum();
+    let (recaps, paces) = chars
+        .iter()
+        .filter_map(|&c| {
+            let mine: Vec<(i64, i64)> = rows
                 .iter()
-                .any(|(c, start, _)| *c == s.ch && *start == s.start)
-        },
-    );
+                .filter(|r| r.0 == c)
+                .map(|r| (r.1, r.2))
+                .collect();
+            Some((
+                recap::build_spans(st, c, &mine)?,
+                recap::paces(st, c, &mine),
+            ))
+        })
+        .unzip();
     RunSummary {
         from,
         to,
         sessions,
         played,
-        chars,
-        stats,
-        highlights,
+        chars: chars.into_iter().map(name_of).collect(),
+        recaps,
+        paces,
     }
 }
 
-/// The summary of a run, computed on demand.
+/// The summary of a run, computed on demand. `ch` limits it to one character. `clip` cuts it to the session of the
+/// chosen mode that starts at `from`; when the chosen mode has no session starting there, such as after the mode
+/// changed, the summary is empty and never the whole run. `wow_run` cuts it to the WoW run of `ch` that is exactly
+/// `[from, to]`, whatever the chosen mode, when there is one: the span a record of `scarlet::goals` names. `span` cuts
+/// it to the sessions of `ch` that start inside `[from, to]`, the days a play time record names.
 #[tauri::command]
-pub async fn run_summary(app: AppHandle, from: i64, to: i64) -> RunSummary {
-    commands::blocking(move || commands::with_store(&app, |st| summary(st, from, to))).await
+pub async fn run_summary(
+    app: AppHandle,
+    from: i64,
+    to: i64,
+    ch: Option<String>,
+    clip: Option<bool>,
+    wow_run: Option<bool>,
+    span: Option<bool>,
+) -> RunSummary {
+    commands::blocking(move || {
+        let (mode, marks) = {
+            let s = commands::state(&app)
+                .settings
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            (s.session_mode, s.session_marks.clone())
+        };
+        commands::with_store(&app, |st| {
+            let c = ch.and_then(|n| st.char_index(&n));
+            let own_run = wow_run
+                .unwrap_or(false)
+                .then(|| {
+                    c.and_then(|c| {
+                        groups(st, SessionMode::Auto, &[], Some(c), 0)
+                            .into_iter()
+                            .find(|g| g.from == from && g.to == to)
+                            .map(|g| g.parts)
+                    })
+                })
+                .flatten();
+            let spanned = span
+                .unwrap_or(false)
+                .then(|| parts_between(st, c, from, to));
+            let clipped = own_run.or(spanned).or_else(|| {
+                clip.unwrap_or(false).then(|| {
+                    groups(st, mode, &marks, c, now_ms())
+                        .into_iter()
+                        .find(|g| g.from == from)
+                        .map_or_else(Vec::new, |g| g.parts)
+                })
+            });
+            summary(st, from, to, c, clipped.as_deref())
+        })
+    })
+    .await
 }
 
 /// Returns and clears the pending run.

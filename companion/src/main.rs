@@ -39,7 +39,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
     }
     let Some(cmd) = words.first().cloned() else {
-        err!("usage: scarlet <export|watch|logs|upload> [--wow <dir>]... [--out <dir>]");
+        err!("usage: scarlet <export|watch|logs|sales|upload> [--wow <dir>]... [--out <dir>]");
         std::process::exit(2);
     };
     let out = out
@@ -52,6 +52,15 @@ fn run() -> Result<(), Box<dyn Error>> {
             .or_else(|| std::env::var("SCARLET_SETTINGS").ok().map(PathBuf::from))
             .unwrap_or_else(default_settings);
         return Ok(cli::run(up)?);
+    }
+    if cmd == "sales" {
+        if words.len() > 1 {
+            return Err("unexpected argument".into());
+        }
+        if !scarlet::sales::report(&out)? {
+            return Err("sales do not add up".into());
+        }
+        return Ok(());
     }
     if words.len() > 1 {
         return Err("unexpected argument".into());
@@ -69,9 +78,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         "export" => export::export_all(&wows, &out),
         "watch" => export::watch_all(&wows, &out),
         "logs" => export::logs_all(&wows, &out),
-        other => {
-            Err(format!("unknown command '{other}' (use export, watch, logs or upload)").into())
-        }
+        other => Err(format!(
+            "unknown command '{other}' (use export, watch, logs, sales or upload)"
+        )
+        .into()),
     }
 }
 

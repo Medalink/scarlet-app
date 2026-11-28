@@ -47,7 +47,7 @@ export const CHARACTERS = [
         [52, "K", 113, 1],
         [52, "F", 0, 8],
         [52, "X", 95, 1295, 2800, "k", 113],
-        [53, "LO", "c", 113, 2, "769x1,2589x2", 0],
+        [53, "LO", "c", 113, 3, "769x1,2589x2,2592x1", 0],
         [53, "IN", 769, "Chunk of Boar Meat"],
         [53, "O", 769, 1, 0, "", ""],
         [53, "I", 769, 1, "l", 113, 4],
@@ -55,6 +55,14 @@ export const CHARACTERS = [
         [53, "O", 2589, 2, 0, "", ""],
         [53, "I", 2589, 2, "l", 113, 13],
         [53, "M", 37, 0, 3537],
+        [53, "IQ", 769, 1],
+        [53, "IQ", 2589, 1],
+        [53, "RL", 1, 769],
+        [53, "RW", "w", 769],
+        [54, "IQ", 2592, 2],
+        [54, "IQ", 4306, 3],
+        [54, "LT", "x", "Fixture Stranger", 2592, 1],
+        [54, "LT", "x", "Fixture Stranger", 4306, 1],
         [60, "N", 38, "Defias Thug"],
         [60, "NS", 38, 6, "normal", "Humanoid", 7, "", 0, 2, ELWYNN, 46, 69],
         [61, "F", 1],
@@ -105,9 +113,22 @@ export const CHARACTERS = [
         [1, "SZ", WESTFALL, "Sentinel Hill", 5650, 4760],
         [3, "TP", 5540, 20],
         [4, "TY", 161, "Arms"],
+        [4, "TY", 162, "Fury"],
         [4, "SN", 7001, "Improved Heroic Strike"],
         [4, "SN", 7002, "Deflection"],
-        [5, "TG", "s", 1, 1, "", "", 1, "161:3:2", 0, 1, 1, ""],
+        [4, "SN", 7003, "Overpower"],
+        [4, "SN", 7004, "Slam"],
+        [4, "SN", 7005, "Whirlwind"],
+        [4, "SN", 7010, "Rampage"],
+        [4, "SN", 7011, "Bloodthirst"],
+        [4, "TV", 1, 1, 6, "a1b2c3d4"],
+        [4, "TD", 1, 9001, 1020, 2130, 1, 3, 161, "9001:7001:3", "9002:0"],
+        [4, "TD", 1, 9002, 1020, 2730, 0, 2, 161, "9002:7002:2", ""],
+        [4, "TD", 1, 9003, 1620, 2730, 0, 1, 161, "9003:7003:1", ""],
+        [4, "TD", 1, 9004, 2820, 33300, 2, 1, 161, "9004:7004:1,9005:7005:1", ""],
+        [4, "TD", 1, 9010, 5020, 2130, 0, 1, 162, "9010:7010:1", "9011:0"],
+        [4, "TD", 1, 9011, 5620, 3330, 0, 2, 162, "9011:7011:2", ""],
+        [5, "TG", "s", 1, 1, "", "", 1, "161:3:0,162:0:3", 0, 1, 1, ""],
         [5, "TA", 1, 9001, 9001, 1, "", 3, 7001, 161, "s"],
         [5, "TA", 1, 9002, 9002, 2, "", 2, 7002, 161, "s"],
         [6, "TA", 1, 9001, 9001, 2, 1, 3, 7001, 161, "c"],
@@ -198,18 +219,273 @@ export const CHARACTERS = [
   },
 ];
 
+const GRIND_START = new Date(2026, 10, 13, 12).getTime() / 1000;
+const GRIND_DAY = 86400;
+const GRIND_RUN = 1500;
+const ALT_RUN = 1200;
+const ALT_OFFSET = 600;
+
+const grindSession = (n, { offset = 0, run = GRIND_RUN } = {}) => {
+  const kills = Array.from({ length: 10 }, (_, k) => [100 * (k + 1), [["K", 6, 1], ["X", 50 * (n + 1), 360, 1400, "k", 6]]]).flatMap(([at, rows]) => rows.map((row) => [at, ...row]));
+  const death = n % 2 ? [[200, "D"], [200, "DL", ELWYNN, 4990, 4060], [210, "R"]] : [];
+  return session(GRIND_START + offset + n * GRIND_DAY, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    ...kills,
+    ...death,
+    [run, "ES"],
+  ]);
+};
+
+/** A character that played six runs of 25 minutes on six days, each earning more experience an hour than the last. */
+export const GRIND = { name: "Grind-Lane", account: "E2EGRIND", sessions: Array.from({ length: 6 }, (_, n) => grindSession(n)) };
+
+/** A second character that played 20 minutes on each of the same six days, starting 10 minutes into the run of `GRIND`. */
+export const ALT = { name: "Alt-Lane", account: "E2EALT", sessions: Array.from({ length: 6 }, (_, n) => grindSession(n, { offset: ALT_OFFSET, run: ALT_RUN })) };
+
+const noonDaysAgo = (now, days) => {
+  const d = new Date(now);
+  return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate() - days, 12).getTime() / 1000);
+};
+
+const FULL_TALENTS = [
+  [9001, 7001, "Improved Heroic Strike", 3, 161, 1020, 2130, "9002:0"],
+  [9002, 7002, "Deflection", 2, 161, 1020, 2730, ""],
+  [9003, 7003, "Overpower", 1, 161, 1620, 2730, ""],
+  [9010, 7010, "Rampage", 1, 162, 5020, 2130, "9011:0"],
+  [9011, 7011, "Bloodthirst", 2, 162, 5620, 3330, ""],
+];
+
+const FULL_LEGACY = [
+  [1187, 110289, 1225457, "Master Chef", 5],
+  [1187, 110290, 1225451, "Working Overtime", 5],
+  [1187, 110286, 1225459, "Bartering", 2],
+  [1188, 110305, 1225477, "High Alert", 2],
+  [1188, 110301, 1225478, "Well Rested", 5],
+  [1188, 110298, 1225474, "Talented", 1],
+  [1189, 110313, 1225499, "Gourmand", 3],
+  [1189, 110316, 1225502, "Permanence", 2],
+  [1189, 110319, 1225501, "For Great Honor", 5],
+];
+
+const fullSession = (start) =>
+  session(start, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [4, "TY", 161, "Arms"],
+    [4, "TY", 162, "Fury"],
+    ...FULL_TALENTS.map(([, spell, name]) => [4, "SN", spell, name]),
+    [4, "TV", 1, 1, 6, "a1b2c3d4"],
+    ...FULL_TALENTS.map(([node, spell, , max, tab, x, y, edges]) => [4, "TD", 1, node, x, y, 1, max, tab, `${node}:${spell}:${max}`, edges]),
+    [5, "TG", "s", 1, 1, "", "Arms", 1, "161:6:0,162:3:0", 0, 0, 1, ""],
+    ...FULL_TALENTS.map(([node, spell, , max, tab]) => [5, "TA", 1, node, node, max, "", max, spell, tab, "s"]),
+    ...FULL_LEGACY.map(([, , spell, name]) => [6, "SN", spell, name]),
+    [6.1, "LB", 30, 0, 30, 30, 30, 12, 8, 10, "s"],
+    ...[1187, 1188, 1189].flatMap((tree, i) =>
+      FULL_LEGACY.filter(([t]) => t === tree).map(([, node, spell, , max]) => [6.4 + i * 0.7, "LN", tree, node, node + 1000, max, "", max, max, spell, "s", ""]),
+    ),
+    [60, "ES"],
+  ]);
+
+/** A character first read with every talent and Legacy rank already taken, in two sessions that read the same build; its times are counted back from `now`. */
+export const fullBuild = (now = Date.now()) => ({
+  name: "Full-Build",
+  account: "E2EFULL",
+  sessions: [fullSession(noonDaysAgo(now, 4)), fullSession(noonDaysAgo(now, 2))],
+});
+
+const TRADES = [
+  [171, "Alchemy", 11],
+  [182, "Herbalism", 11],
+  [186, "Mining", 11],
+  [43, "Swords", 6],
+];
+
+const tradesSession = (start, held) =>
+  session(start, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    ...held.flatMap(([id, rank, max]) => {
+      const [, name, category] = TRADES.find(([n]) => n === id);
+      return [[5, "KN", id, name, category], [6, "SL", id, rank, max, 0, "s"]];
+    }),
+    [60, "ES"],
+  ]);
+
+/**
+ * A character that listed Alchemy, Herbalism, Mining and Swords, then Herbalism, Mining and Swords without Alchemy, then
+ * only Swords: the header of the professions was collapsed, so the third read says nothing about them. Its times are
+ * counted back from `now`.
+ */
+export const trades = (now = Date.now()) => ({
+  name: "Trades-Fixture",
+  account: "E2ETRADES",
+  sessions: [
+    tradesSession(noonDaysAgo(now, 5), [[171, 225, 225], [182, 100, 300], [186, 150, 225], [43, 90, 200]]),
+    tradesSession(noonDaysAgo(now, 3), [[182, 120, 300], [186, 160, 225], [43, 92, 200]]),
+    tradesSession(noonDaysAgo(now, 1), [[43, 95, 200]]),
+  ],
+});
+
+const HEADED = [
+  [43, "Swords", 6],
+  [171, "Alchemy", 11],
+  [2937, "Alchemy", 11],
+  [185, "Cooking", 9],
+  [2939, "Cooking", 9],
+];
+
+const headedSession = (start, headers) =>
+  session(start, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    ...headers.flatMap(([title, expanded, held]) => [
+      ...held.flatMap(([id, rank, max]) => {
+        const [, name, category] = HEADED.find(([n]) => n === id);
+        return [[5, "KN", id, name, category], [6, "SL", id, rank, max, 0, "s"]];
+      }),
+      [6, "SV", title, expanded ? 0 : 1, [...new Set(held.map(([id]) => HEADED.find(([n]) => n === id)[2]))].sort((a, b) => a - b).join(",")],
+    ]),
+    [60, "ES"],
+  ]);
+
+const ALCHEMY = [[171, 225, 225], [2937, 225, 225]];
+const COOKING = [[185, 120, 225], [2939, 120, 225]];
+const SWORDS = [[43, 90, 200]];
+
+/**
+ * A character that listed Swords, Alchemy and Cooking under the headers of the skills list with every header expanded,
+ * then listed only Swords with the Professions header expanded and empty and the Secondary Skills header collapsed.
+ * Its times are counted back from `now`.
+ */
+export const dropped = (now = Date.now()) => ({
+  name: "Dropped-Fixture",
+  account: "E2EDROPPED",
+  sessions: [
+    headedSession(noonDaysAgo(now, 4), [["Weapon Skills", true, SWORDS], ["Secondary Skills", true, COOKING], ["Professions", true, ALCHEMY]]),
+    headedSession(noonDaysAgo(now, 2), [["Weapon Skills", true, SWORDS], ["Secondary Skills", false, []], ["Professions", true, []]]),
+  ],
+});
+
+/** The same first session as `dropped`, then a read with the Professions header collapsed. */
+export const collapsed = (now = Date.now()) => ({
+  name: "Collapsed-Fixture",
+  account: "E2ECOLLAPSED",
+  sessions: [
+    headedSession(noonDaysAgo(now, 4), [["Weapon Skills", true, SWORDS], ["Secondary Skills", true, COOKING], ["Professions", true, ALCHEMY]]),
+    headedSession(noonDaysAgo(now, 2), [["Weapon Skills", true, SWORDS], ["Secondary Skills", true, COOKING], ["Professions", false, []]]),
+  ],
+});
+
+const GERMAN = [
+  [43, "Schwerter", 6],
+  [171, "Alchimie", 11],
+  [2937, "Alchimie", 11],
+  [182, "Kräuterkunde", 11],
+  [2944, "Kräuterkunde", 11],
+];
+
+
+
+const germanSession = (start, held) =>
+  session(start, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    ...held.flatMap(([id, rank, max]) => {
+      const [, name, category] = GERMAN.find(([n]) => n === id);
+      return [[5, "KN", id, name, category], [6, "SL", id, rank, max, 0, "s"]];
+    }),
+    [60, "ES"],
+  ]);
+
+/**
+ * A character on a German client, with no header lines (an older addon): Schwerter, Alchimie and Kräuterkunde, then
+ * Schwerter and Kräuterkunde. The names its skills carry differ from the ones other characters wrote for the same ids.
+ */
+export const german = (now = Date.now()) => ({
+  name: "Deutsch-Fixture",
+  account: "E2EGERMAN",
+  sessions: [
+    germanSession(noonDaysAgo(now, 4), [[43, 90, 200], ...[171, 2937].map((id) => [id, 225, 225]), ...[182, 2944].map((id) => [id, 100, 300])]),
+    germanSession(noonDaysAgo(now, 2), [[43, 92, 200], ...[182, 2944].map((id) => [id, 110, 300])]),
+  ],
+});
+
+const relabeledSession = (start, name, rank) =>
+  session(start, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [5, "KN", 43, "Swords", 6],
+    [6, "SL", 43, 90, 200, 0, "s"],
+    [7, "KN", 186, name, 11],
+    [8, "SL", 186, rank, 225, 0, "s"],
+    [60, "ES"],
+  ]);
+
+/**
+ * A character whose client switched language between reads: skill 186 is named Bergbau in the first read and Mining in the
+ * two after it, and every read lists it. Its times are counted back from `now`.
+ */
+export const relabeled = (now = Date.now()) => ({
+  name: "Relabeled-Fixture",
+  account: "E2ERELABELED",
+  sessions: [
+    relabeledSession(noonDaysAgo(now, 5), "Bergbau", 150),
+    relabeledSession(noonDaysAgo(now, 3), "Mining", 170),
+    relabeledSession(noonDaysAgo(now, 1), "Mining", 190),
+  ],
+});
+
+/**
+ * A character whose first read after the addon wrote header lines showed the Professions header expanded and empty, who
+ * then learned Mining, and whose next read has the Professions header collapsed.
+ */
+export const upgraded = (now = Date.now()) => ({
+  name: "Upgraded-Fixture",
+  account: "E2EUPGRADED",
+  sessions: [
+    session(noonDaysAgo(now, 4), [
+      [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+      [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+      [5, "KN", 43, "Swords", 6],
+      [6, "SL", 43, 90, 200, 0, "s"],
+      [6, "SV", "Weapon Skills", 0, "6"],
+      [6, "SV", "Professions", 0, ""],
+      [30, "KN", 186, "Mining", 11],
+      [31, "SL", 186, 1, 75, 0, ""],
+      [60, "ES"],
+    ]),
+    session(noonDaysAgo(now, 2), [
+      [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+      [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+      [5, "KN", 43, "Swords", 6],
+      [6, "SL", 43, 92, 200, 0, "s"],
+      [6, "SV", "Weapon Skills", 0, "6"],
+      [6, "SV", "Professions", 1, ""],
+      [60, "ES"],
+    ]),
+  ],
+});
+
 const ADDON_LINES = [[20, "gm", "N", ELWYNN, 4390, 6700, 2447]];
 
 const text = (lines) => {
   let last = 0;
   return lines.map(([at, ...fields]) => {
-    const dt = (at - last) * 100;
+    const dt = Math.round((at - last) * 100);
     last = at;
     return [dt, ...fields].join("\t");
   });
 };
 
+class Raw {
+  constructor(source) {
+    this.source = source;
+  }
+}
+
 const lua = (value, depth = 0) => {
+  if (value instanceof Raw) return value.source;
   if (typeof value === "number") return String(value);
   if (typeof value === "string") return '"' + value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n") + '"';
   const pad = "\t".repeat(depth + 1);
@@ -347,6 +623,263 @@ export function writeWow(wow, { later = false } = {}) {
   fs.mkdirSync(path.dirname(charFile), { recursive: true });
   fs.writeFileSync(charFile, FISHING.char);
   fs.writeFileSync(path.join(account, "SavedVariables", "TheFishingLog.lua"), FISHING.account);
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
+const JOINED_START = 1796000000;
+const joinedSession = (start, seconds) =>
+  session(start, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 5, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [seconds, "ES"],
+  ]);
+
+/**
+ * A character who played two hours as two loads with a /reload ten seconds apart, then one two-hour session a day later.
+ * The addon's rows of the two loads carry `o`, the key of the first; the row ring the later file holds has forgotten them.
+ */
+export const JOINED = {
+  name: "Joined-Fixture",
+  account: "E2EJOINED",
+  loads: [joinedSession(JOINED_START, 3600), joinedSession(JOINED_START + 3610, 3600)],
+  single: joinedSession(JOINED_START + 86400, 7200),
+};
+
+/**
+ * Writes the World of Warcraft folder of `JOINED`: the two loads, and with `stage` "later" the two-hour session as well.
+ * `marked` false leaves `o` off the rows (what the addon wrote before it joined loads); `floats` adds a `resume` table
+ * with the raw floats the addon's saved state holds, `1e-05` and `-2.5E+3`.
+ */
+export function writeJoined(wow, stage, { marked = true, floats = false } = {}) {
+  const sessions = stage === "later" ? [...JOINED.loads, JOINED.single] : JOINED.loads;
+  const chunks = sessions.map((s, i) => chunk(i + 1, JOINED.name, s.start, text(s.lines), i % 2 ? "txt" : "d64"));
+  const rows =
+    stage === "later"
+      ? [{ t: JOINED.single.start, p: 7200 }]
+      : JOINED.loads.map((s) => ({ t: s.start, p: 3600, ...(marked ? { o: JOINED_START } : {}) }));
+  const character = { v: 1, ov: { sess: rows } };
+  if (floats) character.resume = { c: JOINED.name, at: JOINED_START + 3600, g: new Raw("1e-05"), drift: new Raw("-2.5E+3") };
+  const file = savedVariablesPath(wow, JOINED);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, ["", `ScarletDB = ${lua({ v: 1, seq: chunks.length, chunks, buf: [], chars: { [JOINED.name]: character } })}`, ""].join("\n"));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
+/** Writes a World of Warcraft folder that holds `GRIND`, and `ALT` with `alt`. */
+export function writeGrind(wow, { alt = false } = {}) {
+  for (const character of alt ? [GRIND, ALT] : [GRIND]) {
+    const file = savedVariablesPath(wow, character);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, savedVariables(character, null));
+  }
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
+const resetSession = (start, level) =>
+  session(start, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", level, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [20, "ES"],
+  ]);
+
+/**
+ * A character whose saved store started over: three sessions at levels 2 to 4 numbered q 1 to 3, then a new store
+ * that numbers three later sessions at levels 5 to 7 from q 1 again, so both runs are named 1-3 and 1-1 (addons).
+ */
+export const RESET = {
+  name: "Reset-Fixture",
+  account: "E2ERESET",
+  before: [resetSession(1795400000, 2), resetSession(1795407200, 3), resetSession(1795414400, 4)],
+  after: [resetSession(1795500000, 5), resetSession(1795507200, 6), resetSession(1795514400, 7)],
+  addon: { before: { start: 1795400000, lines: [[20, "gm", "N", ELWYNN, 4390, 6700, 2447]] }, after: { start: 1795500000, lines: [[20, "gm", "N", ELWYNN, 4400, 6710, 2447]] } },
+};
+
+/** Writes the World of Warcraft folder of `RESET` as the first store (`stage` "before") or the one that began again ("after"); `unreadable` adds a chunk in an encoding no reader knows. */
+export function writeReset(wow, stage, { unreadable = false } = {}) {
+  const sessions = RESET[stage];
+  const chunks = sessions.map((s, i) => chunk(i + 1, RESET.name, s.start, text(s.lines), i % 2 ? "txt" : "d64"));
+  if (unreadable) chunks.push({ ...chunk(chunks.length + 1, RESET.name, sessions[0].start + 86400, ["0\tES"], "txt"), e: "zz" });
+  const addons = { v: 1, seq: 1, chunks: [chunk(1, RESET.name, RESET.addon[stage].start, text(RESET.addon[stage].lines), "txt")], buf: [] };
+  const tables = [
+    `ScarletDB = ${lua({ v: 1, seq: chunks.length, chunks, buf: [], chars: { [RESET.name]: { v: 1 } } })}`,
+    `ScarletAddonsDB = ${lua(addons)}`,
+  ];
+  const file = savedVariablesPath(wow, RESET);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, ["", ...tables, ""].join("\n"));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
+/**
+ * A character whose chunks are numbered 9 and 10 while the clock stepped back between them, so chunk 10 starts 50 s before
+ * chunk 9; then a store that started over (q 1 and 2, much later).
+ */
+export const CLOCK = {
+  name: "Clock-Fixture",
+  account: "E2ECLOCK",
+  before: [[9, resetSession(1795600200, 2)], [10, resetSession(1795600150, 3)]],
+  after: [[1, resetSession(1795700000, 4)], [2, resetSession(1795700600, 5)]],
+};
+
+/** A character whose chunk 2 was written with the clock days ahead, then a store that started over and numbered five chunks, so its `seq` passed the old highest `q` (3) before the app saw it. */
+export const AHEAD = {
+  name: "Ahead-Fixture",
+  account: "E2EAHEAD",
+  before: [[1, resetSession(1795900000, 2)], [2, resetSession(1795900000 + 5 * 86400, 3)], [3, resetSession(1795907200, 4)]],
+  after: [1, 2, 3, 4, 5].map((q) => [q, resetSession(1795950000 + (q - 1) * 7200, q + 4)]),
+};
+
+/** Writes the World of Warcraft folder of a numbered scenario (`CLOCK` or `AHEAD`) with the chunks of `stage` (`before` or `after`). */
+export function writeClock(wow, stage, scenario = CLOCK) {
+  const numbered = scenario[stage];
+  const chunks = numbered.map(([q, s]) => chunk(q, scenario.name, s.start, text(s.lines), q % 2 ? "txt" : "d64"));
+  const seq = Math.max(...numbered.map(([q]) => q));
+  const file = savedVariablesPath(wow, scenario);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, ["", `ScarletDB = ${lua({ v: 1, seq, chunks, buf: [], chars: { [scenario.name]: { v: 1 } } })}`, ""].join("\n"));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
+/** A character whose recording holds lines with one empty field (`EM` and `AO`, and an addon line), in two chunks. */
+export const BLANK = {
+  name: "Blank-Fixture",
+  account: "E2EBLANK",
+  sessions: [
+    session(1795800000, [
+      [0, "S", "1.15.8", "WARRIOR", "Human", 5, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+      [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+      [2, "EM", ""],
+      [3, "AO", ""],
+      [20, "ES"],
+    ]),
+    session(1795807200, [
+      [0, "S", "1.15.8", "WARRIOR", "Human", 6, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+      [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+      [2, "EM", ""],
+      [20, "ES"],
+    ]),
+  ],
+  addon: { start: 1795800000, lines: [[20, "gm", "N", ELWYNN, 4390, 6700, ""], [21, "gm", "X", ""]] },
+};
+
+/** Writes the World of Warcraft folder of `BLANK`. */
+export function writeBlank(wow) {
+  const chunks = BLANK.sessions.map((s, i) => chunk(i + 1, BLANK.name, s.start, text(s.lines), i % 2 ? "txt" : "d64"));
+  const addons = { v: 1, seq: 1, chunks: [chunk(1, BLANK.name, BLANK.addon.start, text(BLANK.addon.lines), "txt")], buf: [] };
+  const file = savedVariablesPath(wow, BLANK);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(
+    file,
+    ["", `ScarletDB = ${lua({ v: 1, seq: chunks.length, chunks, buf: [], chars: { [BLANK.name]: { v: 1 } } })}`, `ScarletAddonsDB = ${lua(addons)}`, ""].join("\n"),
+  );
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
+/** Writes a World of Warcraft folder that holds `fullBuild(now)` alone. */
+export function writeFullBuild(wow, now = Date.now()) {
+  const character = fullBuild(now);
+  const file = savedVariablesPath(wow, character);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(character, null));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
+/** Writes a World of Warcraft folder that holds `trades(now)`, `dropped(now)`, `collapsed(now)`, `german(now)`, `upgraded(now)` and `relabeled(now)`. */
+export function writeTrades(wow, now = Date.now()) {
+  for (const character of [trades(now), dropped(now), collapsed(now), german(now), upgraded(now), relabeled(now)]) {
+    const file = savedVariablesPath(wow, character);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, savedVariables(character, null));
+  }
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
+const HERB = 2447;
+const ORE = 2770;
+const BOLT = 2996;
+const TRINKET = 9999;
+
+const salesSession = (start, lines) =>
+  session(start, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [2, "TP", 100000, 0],
+    ...lines,
+    [118, "TP", 100116, 0],
+    [120, "ES"],
+  ]);
+
+/**
+ * A character whose haul sells in later sessions, counted back from `now`.
+ * Session 1: 20 herbs and 10 ore are looted, 5 herbs are mailed away, 4 ore go to a vendor, 6 ore go to the bank and come
+ * back, and 5 herbs are posted.
+ * Session 2: 10 herbs are posted and sell for 2850 after the cut, 4 ore are looted, 3 bolts are crafted, posted and sell at
+ * once, and the 5 herbs' auction runs out.
+ * Session 3, three days later: the 5 herbs come back, are posted again and sell for 1330, the invoice of the 3 bolts, 900,
+ * is read, 10 ore go to a vendor for 500 (6 of session 1, 4 of session 2), and one trinket nobody here looted sells for 475.
+ * The sales add up to 6255 copper: 5780 credited to sessions 1 and 2 and 475 to no session.
+ */
+export const sales = (now = Date.now()) => ({
+  name: "Sales-Fixture",
+  account: "E2ESALES",
+  sessions: [
+    salesSession(noonDaysAgo(now, 6), [
+      [10, "IN", HERB, "Fixture Herb"],
+      [10, "I", HERB, 20, "l", 113, ""],
+      [11, "IN", ORE, "Fixture Ore"],
+      [11, "I", ORE, 10, "l", 113, ""],
+      [20, "I", ORE, -4, "v", 54, 50],
+      [20, "M", 200, 0, 3000],
+      [21, "I", ORE, -6, "b"],
+      [22, "I", ORE, 6, "b"],
+      [30, "ML", "s", "Fixture Friend", 0, 0, `${HERB}:5`, 0],
+      [30, "I", HERB, -5, "m"],
+      [41, "I", HERB, -5, "a"],
+      [41, "AU", "p", 1002, HERB, 5, 1500, 1500, 48, 0],
+    ]),
+    salesSession(noonDaysAgo(now, 4), [
+      [10, "I", HERB, -10, "a"],
+      [10, "AU", "p", 1001, HERB, 10, 3000, 3000, 48, 0],
+      [20, "AU", "s", 1001, HERB, 10],
+      [25, "AV", "seller", "Fixture Herb", 10, 3000, 3000, 100, 150, "i"],
+      [30, "IN", ORE, "Fixture Ore"],
+      [30, "I", ORE, 4, "l", 113, ""],
+      [40, "IN", BOLT, "Fixture Bolt"],
+      [40, "I", BOLT, 3, "c"],
+      [45, "I", BOLT, -3, "a"],
+      [45, "AU", "p", 1004, BOLT, 3, 950, 950, 48, 0],
+      [50, "AU", "s", 1004, BOLT, 3],
+    ]),
+    salesSession(noonDaysAgo(now, 1), [
+      [5, "AU", "e", 1002, HERB, 5],
+      [6, "I", HERB, 5, "m"],
+      [10, "I", HERB, -5, "a"],
+      [10, "AU", "p", 1003, HERB, 5, 1400, 1400, 48, 0],
+      [20, "AU", "s", 1003, HERB, 5],
+      [22, "AV", "seller", "Fixture Herb", 5, 1400, 1400, 60, 70, "i"],
+      [4, "AV", "seller", "Fixture Bolt", 3, 950, 950, 40, 50, "i"],
+      [50, "I", ORE, -10, "v", 54, 50],
+      [60, "IN", TRINKET, "Fixture Trinket"],
+      [60, "AU", "s", 1005, TRINKET, 1],
+      [61, "AV", "seller", "Fixture Trinket", 1, 500, 500, 25, 25, "i"],
+    ]),
+  ],
+});
+
+/** Writes a World of Warcraft folder that holds `sales(now)` alone. */
+export function writeSales(wow, now = Date.now()) {
+  const character = sales(now);
+  const file = savedVariablesPath(wow, character);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(character, null));
   fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
   return wow;
 }

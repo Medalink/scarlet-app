@@ -32,7 +32,4 @@ The `scarlet` command (`companion/`) and the Windows desktop app (`app/`, Tauri)
   (`docs/ADDONS.md` in the addon repo), OpenMap, and the sites it publishes to (CurseForge, Wago, GitHub).
 - Change only the surface the report or design names. A piece several views share changes for all of them: list its
   users, make the change opt-in for the view named, and check one other user in the running app before shipping.
-- The beta UI rebuild is on the branch `feat/beta-ui-parity-rebuild` and stays off main until the owner says in so many
-  words to ship the rebuild (held since 2026-11-23). Push that branch only: no `ship`, no merge into main, no deploy of
-  it. Approval of how one part looks is not approval to ship. The ship that lands the rebuild deletes this bullet.
 - Land every change with `ship`. Open no pull request and run no push to main by hand.

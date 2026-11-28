@@ -22,25 +22,34 @@ macro_rules! err {
 }
 
 pub mod addons;
+pub mod agg;
 pub mod archive;
+pub mod art;
 pub mod counts;
 pub mod dungeonjournal;
 pub mod events;
 pub mod export;
+pub mod feats_catalog;
+pub mod featscore;
 pub mod fishing;
 pub mod foreverfishing;
 pub mod gamedir;
+pub mod goals;
 pub mod import;
 pub mod importarchive;
 pub mod inventory;
+pub mod joins;
 pub mod legacy;
 pub mod lifetime;
 pub mod loot;
 pub mod lua;
+pub mod marks;
 pub mod mastercraft;
 pub mod naowhforever;
 pub mod overview;
+pub mod recap;
 pub mod rxp;
+pub mod sales;
 pub mod tables;
 pub mod talents;
 pub mod upload;

@@ -1,20 +1,22 @@
 // The toasts for feats a character earned or upgraded since the player last saw them: one at a time, bottom right.
-// A feat is reported to the website as seen when its toast shows, never before.
+// A feat is reported as seen when its toast shows, never before; with `local` there is nothing to report to.
 
 import { invoke, el } from "./lib.js";
-import { seal, tierChip } from "./featcard.js";
+import { BY_KEY } from "./feats-catalog.js";
+import { crest, tierChip } from "./featcard.js";
 
 const MAX_TOASTS = 5;
-const STAY_MS = 4200;
+const STAY_MS = 4800;
 const GAP_MS = 300;
-const LEAVE_MS = 200;
-const TIER_SWAP_MS = 280;
+const LEAVE_MS = 400;
+const ACCOUNT = "\u0000account";
 
 const shown = new Map();
 let stopCurrent = null;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const seenKey = (character, key) => `${character}\n${key}`;
+const seenKey = (owner, key) => `${owner}\n${key}`;
+const ownerOf = (character, n) => (n.account ? ACCOUNT : character);
 
 /** Ends the toasts now on screen and the ones waiting; what already showed stays seen. */
 export function stopToasts() {
@@ -22,45 +24,62 @@ export function stopToasts() {
   stopCurrent = null;
 }
 
-const markSeen = (character, entries) => {
-  for (const [key, tier] of entries) shown.set(seenKey(character, key), tier);
-  invoke("feats_seen", { character, shown: Object.fromEntries(entries) }).catch(() => {});
+const markSeen = (items, character, local) => {
+  const groups = new Map();
+  for (const n of items) {
+    const owner = ownerOf(character, n);
+    shown.set(seenKey(owner, n.key), n.tier);
+    groups.set(owner, { ...groups.get(owner), [n.key]: n.tier });
+  }
+  if (local) return;
+  for (const [owner, tiers] of groups) {
+    const args = owner === ACCOUNT ? { character: "", account: true, shown: tiers } : { character: owner, shown: tiers };
+    invoke("feats_seen", args).catch(() => {});
+  }
 };
 
 function featToast(n) {
   const upgraded = n.from > 0;
-  const lead = seal(n.icon, upgraded ? n.from : n.tier);
-  lead.append(el("span", "sweep"));
+  const scope = n.account ? "account" : (n.crest ?? BY_KEY.get(n.key)?.crest ?? "character");
+  const lead = el("span", "toast-crest");
+  const mark = crest(n.icon, n.tier, { size: 64, progress: n.progress ?? 0, scope, state: "earned", label: `${n.name}, ${n.tier_name}` });
+  lead.append(el("span", "toast-glow"), mark);
+  const subject = n.account ? "Account feat" : "Feat";
   const label = el("p", "toast-l");
-  label.textContent = upgraded ? `Upgraded from ${n.from_name}` : "Feat earned";
+  label.textContent = upgraded ? `${subject} upgraded from ${n.from_name}` : `${subject} earned`;
   const name = el("p", "toast-n");
   name.append(document.createTextNode(n.name), tierChip(n.tier, n.tier_name));
-  const text = el("div");
+  const text = el("div", "toast-text");
   text.append(label, name);
-  const swap = upgraded ? () => setTimeout(() => (lead.className = `seal t${n.tier}`), TIER_SWAP_MS) : null;
-  return { lead, text, tier: n.tier, swap };
+  if (n.counted) {
+    const count = el("p", "toast-c");
+    count.textContent = n.counted;
+    text.append(count);
+  }
+  return { lead, text, tier: n.tier };
 }
 
 function moreToast(rest, viewAll) {
-  const lead = el("span", "seal t2");
+  const lead = el("span", "toast-more");
   lead.textContent = `+${rest.length}`;
   const name = el("p", "toast-n");
   name.textContent = `${rest.length} more ${rest.length === 1 ? "feat" : "feats"}`;
-  const button = el("button", "btn", "View all");
+  const button = el("button", "sc-btn quiet small", "View all");
   button.type = "button";
   button.onclick = viewAll;
   const text = el("div");
   text.append(name, button);
-  return { lead, text, tier: 2, swap: null, button };
+  return { lead, text, tier: 2, button };
 }
 
 /**
- * Plays the toasts for `news` (the website's `new` list of one character) and calls `viewAll` when the player picks
- * "View all" on the last one. A feat shown in this run of the app is not shown again, whatever the website says.
+ * Plays the toasts for `news` (the website's `new` list of one character, with the account's entries flagged
+ * `account`) and calls `viewAll` when the player picks "View all" on the last one. A feat shown in this run of the
+ * app is not shown again, whatever the website says.
  */
-export function playToasts(character, news, viewAll) {
+export function playToasts(character, news, viewAll, { local = false } = {}) {
   stopToasts();
-  const fresh = news.filter((n) => (shown.get(seenKey(character, n.key)) ?? -1) < n.tier);
+  const fresh = news.filter((n) => (shown.get(seenKey(ownerOf(character, n), n.key)) ?? -1) < n.tier);
   if (!fresh.length) return;
   const queue = fresh.slice(0, MAX_TOASTS).map((n) => ({ feat: n }));
   const rest = fresh.slice(MAX_TOASTS);
@@ -140,13 +159,9 @@ export function playToasts(character, news, viewAll) {
       requestAnimationFrame(() => {
         if (!alive || gone) return;
         toast.append(parts.lead, parts.text, close);
-        parts.swap?.();
       });
       begin();
-      markSeen(
-        character,
-        item.feat ? [[item.feat.key, item.feat.tier]] : item.rest.map((n) => [n.key, n.tier]),
-      );
+      markSeen(item.feat ? [item.feat] : item.rest, character, local);
     });
 
   (async () => {

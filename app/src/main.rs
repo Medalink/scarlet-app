@@ -9,7 +9,9 @@ mod browse;
 mod classpage;
 mod commands;
 mod discover;
+mod farm;
 mod feats;
+mod feats_catalog;
 mod items;
 mod launch;
 mod layers;
@@ -19,8 +21,11 @@ mod loot;
 mod mapart;
 mod openmap;
 mod ops;
+mod playtime;
+mod recap;
 mod roster;
 mod run;
+mod session_groups;
 mod settings;
 mod store;
 mod talents;
@@ -50,6 +55,8 @@ fn home_from_args() {
         }
     }
 }
+
+const WINDOW_ZOOM: f64 = 1.15;
 
 fn main() {
     home_from_args();
@@ -106,12 +113,17 @@ fn main() {
             addons::addons,
             commands::overview,
             roster::roster,
+            farm::account_goals,
             commands::stats,
             run::run_summary,
             run::take_wow_run,
             commands::heatmap,
+            playtime::playtime,
             commands::timeline,
             commands::sessions,
+            commands::session_cards,
+            commands::goals,
+            commands::session_list,
             commands::map_list,
             commands::map_data,
             commands::map_image,
@@ -139,9 +151,14 @@ fn main() {
             ops::get_settings,
             ops::set_settings,
             browse::browse_wow,
+            browse::browse_data,
+            browse::open_folder,
             ops::save_view,
             ops::set_open_with_wow,
             ops::set_group_by_account,
+            ops::set_session_mode,
+            ops::session_start,
+            ops::session_stop,
             updater::update_info,
             updater::update_check,
             updater::update_install,
@@ -161,6 +178,8 @@ fn main() {
             upload::upload_now,
             upload::upload_linked,
             upload::upload_link,
+            upload::session_on_web,
+            upload::open_session_on_web,
             classpage::class_icon,
             classpage::class_page_get,
             classpage::class_page_open,
@@ -179,13 +198,14 @@ fn main() {
             .decorations(false)
             .shadow(true)
             .background_color(tauri::window::Color(0x14, 0x14, 0x16, 255))
-            .inner_size(1280.0, 840.0)
-            .min_inner_size(960.0, 620.0);
+            .inner_size(1280.0 * WINDOW_ZOOM, 840.0 * WINDOW_ZOOM)
+            .min_inner_size(960.0, 620.0)
+            .zoom_hotkeys_enabled(true);
             if let Some(dir) = settings::webview_data() {
                 let _ = std::fs::create_dir_all(&dir);
                 window = window.data_directory(dir);
             }
-            window.build()?;
+            window.build()?.set_zoom(WINDOW_ZOOM)?;
 
             scarlet::upload::api::set_agent(
                 "scarlet-app",
@@ -198,6 +218,7 @@ fn main() {
                 .unwrap_or_else(|e| e.into_inner())
                 .clone();
             scarlet::overview::set_group_by_account(s.group_by_account);
+            upload::init_web();
             if s.watch {
                 watch::set_watch(app.handle(), true);
             }

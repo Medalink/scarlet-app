@@ -1,106 +1,128 @@
-// Sessions: S..ES runs with duration, zones, kills, xp, money and casts.
-// Click a row to open its range in the timeline; a run summary opens for the
-// session's route, and covers every character played in the run.
+// Sessions: one card for each session of the chosen kind, newest first. A card opens the recap of its time range.
 
-import { invoke, el, state, num, dur, moneyHtml, dateTime, esc, displayName, clock } from "../lib.js";
-import { renderStats } from "./stats.js";
+import { invoke, el, elText, state, sessionCard, wireTips, dayHeading, clockTime, dayTime } from "../lib.js";
+import { renderRecaps } from "./recap.js";
+import { linkPrompt } from "../link.js";
 
-export async function render(body, sub) {
-  if (/^\d+-\d+$/.test(sub ?? "")) return renderRun(body, sub);
-  const rows = await invoke("sessions", { ch: state.ch });
+const PAGE = 40;
+
+const MODES = [
+  ["auto", "WoW runs"],
+  ["day", "Days"],
+  ["manual", "Manual"],
+];
+
+const button = (cls, text, onClick) => {
+  const b = elText("button", cls, text);
+  b.type = "button";
+  b.onclick = onClick;
+  return b;
+};
+
+function liveCard(c, onOpen) {
+  const card = el("a", "sc-session");
+  card.href = "#";
+  card.onclick = (e) => {
+    e.preventDefault();
+    onOpen();
+  };
+  card.append(elText("p", "sc-session-d", `${dayHeading(c.from)} · ${clockTime(c.from)} to now`), elText("h3", "sc-session-t", "In progress"), elText("p", "sc-session-n", "Nothing recorded yet."));
+  return card;
+}
+
+let drawn = 0;
+let changes = Promise.resolve();
+
+const change = (command, args) => {
+  const run = changes.then(() => invoke(command, args));
+  changes = run.catch(() => {});
+  return run;
+};
+
+function controls(prefs, redraw) {
+  const bar = el("div", "sc-modes");
+  const seg = el("div", "sc-seg");
+  for (const [mode, name] of MODES) {
+    seg.append(
+      button(mode === prefs.mode ? "on" : "", name, async () => {
+        if (mode === prefs.mode) return;
+        await change("set_session_mode", { mode });
+        redraw();
+      }),
+    );
+  }
+  bar.append(seg);
+  if (prefs.mode !== "manual") return bar;
+  const open = prefs.marks.find((m) => m.to == null);
+  if (open) {
+    bar.append(
+      button("sc-btn", "Stop session", async () => {
+        await change("session_stop");
+        redraw();
+      }),
+      elText("span", "sc-sub", `Started ${dayTime(open.from)}`),
+    );
+  } else {
+    bar.append(
+      button("sc-btn", "Start session", async () => {
+        await change("session_start");
+        redraw();
+      }),
+    );
+  }
+  return bar;
+}
+
+async function draw(body, hash) {
+  const mine = ++drawn;
+  const { prefs, cards } = await invoke("session_cards", { ch: state.ch });
+  if (mine !== drawn || hash !== location.hash || !body.isConnected) return;
   body.innerHTML = "";
-  if (!rows.length) {
-    body.appendChild(el("div", "empty", "No sessions yet."));
+  body.append(controls(prefs, () => draw(body, hash)));
+  if (!cards.length) {
+    body.appendChild(el("div", "empty", prefs.mode === "manual" ? "Press Start session, play, then press Stop session." : "No sessions yet."));
     return;
   }
-
-  const wrap = el("div", "scroll-x");
-  const t = el("table");
-  t.innerHTML = `<thead><tr>
-    <th>Start</th><th>Character</th><th>Played</th><th>Zones</th>
-    <th class="num">Kills</th><th class="num">XP</th><th class="num">Gold</th><th class="num">Casts</th><th></th>
-  </tr></thead><tbody></tbody>`;
-  const tb = t.querySelector("tbody");
-  for (const s of rows.slice().reverse()) {
-    const tr = el("tr", "click");
-    tr.tabIndex = 0;
-    tr.innerHTML = `<td>${dateTime(s.start)}</td>
-      <td class="dim">${esc(displayName(s.char_name))}</td>
-      <td>${dur(s.duration)}</td>
-      <td class="zones">${s.zones.map(esc).join(" · ") || "—"}</td>
-      <td class="num">${num(s.kills)}</td>
-      <td class="num">${num(s.xp)}</td>
-      <td class="num ${s.money >= 0 ? "pos" : "neg"}">${moneyHtml(s.money, s.money !== 0)}</td>
-      <td class="num">${num(s.casts)}</td>`;
-    const summary = el("button", "linkbtn", "Summary");
-    summary.type = "button";
-    summary.onclick = (e) => {
-      e.stopPropagation();
-      window.__nav(`sessions/${s.start}-${s.end}`);
-    };
-    summary.onkeydown = (e) => e.stopPropagation();
-    const cell = el("td");
-    cell.appendChild(summary);
-    tr.appendChild(cell);
-    const openSession = () => {
-      window.__tlSession = { index: s.index, from: s.start - 1000, to: s.end + 1000 };
-      window.__nav("timeline");
-    };
-    tr.onclick = openSession;
-    tr.onkeydown = (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        openSession();
-      }
-    };
-    tb.appendChild(tr);
-  }
-  wrap.appendChild(t);
-  body.appendChild(wrap);
+  const list = el("div", "sc-sessions");
+  const more = elText("button", "sc-btn quiet small", "");
+  more.type = "button";
+  let count = 0;
+  const add = () => {
+    for (const c of cards.slice(count, count + PAGE)) {
+      const onOpen = () => window.__nav(`sessions/${c.from}-${c.to}`);
+      list.append(c.recap ? sessionCard(c.recap, { who: !state.ch, others: c.chars.slice(1), live: c.live, onOpen }) : liveCard(c, onOpen));
+    }
+    count = Math.min(cards.length, count + PAGE);
+    more.textContent = `Show more (${cards.length - count} left)`;
+    if (count >= cards.length) more.remove();
+  };
+  more.onclick = add;
+  add();
+  body.append(list);
+  if (count < cards.length) body.append(more);
 }
+
+export async function render(body, sub) {
+  if (/^\d+-\d+(-days)?$/.test(sub ?? "")) return renderRun(body, sub);
+  wireTips();
+  await draw(body, location.hash);
+}
+
+const overlap = (c, from, to) => Math.min(c.to, to) - Math.max(c.from, from);
 
 async function renderRun(body, sub) {
   const [from, to] = sub.split("-").map(Number);
-  const run = await invoke("run_summary", { from, to });
-  body.innerHTML = "";
-  document.querySelector("#pagetitle").textContent = "WoW run";
-  if (!run.sessions.length) {
-    body.appendChild(el("div", "empty", "Nothing was recorded while WoW ran."));
+  const span = sub.endsWith("-days");
+  const { prefs, sessions: cards } = await invoke("session_list", { ch: state.ch });
+  const exact = span ? null : cards.find((c) => c.from === from && (c.to === to || c.live));
+  const current = exact ?? cards.filter((c) => overlap(c, from, to) > 0).sort((a, b) => overlap(b, from, to) - overlap(a, from, to))[0] ?? null;
+  const run = exact ? await invoke("run_summary", { from: exact.from, to: exact.to, ch: state.ch, clip: true }) : await invoke("run_summary", { from, to, ch: state.ch, ...(span ? { span: true } : { wowRun: true }) });
+  if (!run.recaps.length) {
+    body.innerHTML = "";
+    body.appendChild(el("div", "empty", exact?.live ? "Nothing recorded yet." : "Nothing was recorded while WoW ran."));
     return;
   }
-
-  const head = el("p", "run-head");
-  const sameDay = new Date(run.from).toDateString() === new Date(run.to).toDateString();
-  const end = sameDay ? clock(run.to).slice(0, 5) : dateTime(run.to);
-  head.innerHTML = `${dateTime(run.from)} – ${end} · ${dur(run.played)} played · ${run.chars
-    .map((c) => esc(displayName(c)))
-    .join(", ")}`;
-  body.appendChild(head);
-
-  if (run.highlights.length) {
-    body.appendChild(el("h3", "section-title", "Levels, quests, achievements and deaths"));
-    const list = el("div", "run-highlights");
-    list.innerHTML = run.highlights
-      .map(
-        (h) => `<div class="run-row">
-          <span class="tl-time">${clock(h.ms)}</span>
-          <span class="run-char">${esc(displayName(h.char_name))}</span>
-          <span class="tl-word">${esc(h.word)}</span>
-          <span class="tl-text">${esc(h.text)}</span>
-        </div>`
-      )
-      .join("");
-    body.appendChild(list);
-  }
-
-  const zones = [];
-  for (const s of run.sessions) {
-    for (const z of s.zones) {
-      if (!zones.includes(z)) zones.push(z);
-    }
-  }
-  body.appendChild(el("h3", "section-title", "Zones visited"));
-  body.appendChild(el("div", "run-zones", zones.map(esc).join(" · ") || "—"));
-
-  renderStats(body, run.stats);
+  await renderRecaps(body, run, { cards: current ? cards : [], current, mode: prefs.mode, exact: Boolean(exact) });
+  const row = await linkPrompt("recap");
+  if (row && body.isConnected) body.append(row);
 }

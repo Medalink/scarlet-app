@@ -22,23 +22,26 @@ const ATTACH_MS = 15000;
 const ANSWER_MS = 2000;
 const CLOSE_MS = 10000;
 
-const ownEnvironment = (home, port) => {
+const ownEnvironment = (home, port, reducedMotion) => {
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(SCARLET_OUT|SCARLET_SETTINGS|WEBVIEW2_.*)$/i.test(name)));
-  return { ...inherited, SCARLET_HOME: home, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --lang=en-US` };
+  return { ...inherited, SCARLET_HOME: home, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --lang=en-US${reducedMotion ? " --force-prefers-reduced-motion" : ""}` };
 };
 
 /**
- * Starts `exe` on a desktop of its own with `home` as its SCARLET_HOME and returns the page's handle:
- * `evaluate(expression)`, `until(expression, what, ms)`, `screenshot(file)`, `problems`, `close()`, `pid` and
+ * Starts `exe` on a desktop of its own with `home` as its SCARLET_HOME (`reducedMotion` skips the entrances, so numbers
+ * are final when a check reads them) and returns the page's handle:
+ * `evaluate(expression)`, `until(expression, what, ms)`, `screenshot(file, { full, clip })` (`clip` is a `{ x, y, width,
+ * height }` of the page, the rest of it left out), `viewport(width, height)` (the page
+ * lays out at that size, for a narrow-window check), `problems`, `close()`, `pid` and
  * `exitCode()` (the launcher's, null while it runs; 3 means a window of the app was found on the desktop in use).
  * `close()` clicks the window's close button and returns the launcher's exit code, or null when the app had not
  * ended after 10 s and the launcher was killed. The launcher ends the app when this process is gone. An error thrown
  * while starting carries the launcher's exit code as `launcherExit`.
  */
-export async function launch({ exe, home }) {
+export async function launch({ exe, home, reducedMotion = false }) {
   const port = await freePort();
   const launcher = spawn("pwsh", ["-NoProfile", "-File", LAUNCHER, "-Parent", String(process.pid), "-Exe", exe], {
-    env: ownEnvironment(home, port),
+    env: ownEnvironment(home, port, reducedMotion),
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
@@ -156,10 +159,23 @@ export async function launch({ exe, home }) {
     }
   };
 
-  const screenshot = async (file) => {
-    const { result, error } = await send("Page.captureScreenshot", { format: "png" });
+  const screenshot = async (file, { full = false, clip = null } = {}) => {
+    let params = { format: "png" };
+    if (clip) {
+      params = { format: "png", captureBeyondViewport: true, clip: { ...clip, scale: 1 } };
+    } else if (full) {
+      const { result: metrics } = await send("Page.getLayoutMetrics");
+      const { width, height } = metrics.cssContentSize ?? metrics.contentSize;
+      params = { format: "png", captureBeyondViewport: true, clip: { x: 0, y: 0, width, height: Math.min(height, 16000), scale: 1 } };
+    }
+    const { result, error } = await send("Page.captureScreenshot", params);
     if (!result?.data) throw new Error(`screenshot failed: ${JSON.stringify(error)}`);
     fs.writeFileSync(file, Buffer.from(result.data, "base64"));
+  };
+
+  const viewport = async (width, height) => {
+    const { error } = await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    if (error) throw new Error(`viewport failed: ${JSON.stringify(error)}`);
   };
 
   const close = async () => {
@@ -174,5 +190,5 @@ export async function launch({ exe, home }) {
     return code === "late" ? null : code;
   };
 
-  return { evaluate, until, screenshot, problems, close, pid, exitCode: () => exitCode };
+  return { evaluate, until, screenshot, viewport, problems, close, pid, exitCode: () => exitCode };
 }

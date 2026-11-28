@@ -363,7 +363,7 @@ fn round_s(ms: i64) -> i64 {
 /// balances (`S` field 13, `M` field 3) and the `ST` snapshot's copper; `M`
 /// lines without a balance move the last known one, and lines before the first
 /// anchor are walked back from it.
-fn balances(evs: &[Ev]) -> Vec<Option<i64>> {
+pub fn balances(evs: &[Ev]) -> Vec<Option<i64>> {
     let mut out = vec![None; evs.len()];
     let mut cur: Option<i64> = None;
     let mut first: Option<usize> = None;
@@ -1480,7 +1480,6 @@ fn commas(n: i64) -> String {
     if n < 0 { format!("-{out}") } else { out }
 }
 
-/// "Fri 28 Nov", with the year when it is not the year of `now`.
 fn date_text(ts: i64, now: i64) -> String {
     use chrono::{Datelike, Local, TimeZone};
     let (Some(t), Some(n)) = (
@@ -1489,7 +1488,7 @@ fn date_text(ts: i64, now: i64) -> String {
     ) else {
         return String::new();
     };
-    let mut text = t.format("%a %-d %b").to_string();
+    let mut text = t.format("%a %b %-d").to_string();
     if t.year() != n.year() {
         text.push_str(&format!(" {}", t.year()));
     }
@@ -1862,6 +1861,27 @@ pub fn alts_of(me: &str, ov: &Overview, all: &[(String, Overview)]) -> Vec<AltRo
     rows
 }
 
+/// What Digest.lua says about the website: uploading, the link, the address and when each character last uploaded.
+#[derive(Clone, Default)]
+pub struct WebDigest {
+    pub upload: bool,
+    pub linked: bool,
+    pub host: String,
+    pub shared: BTreeMap<String, bool>,
+    pub sync: i64,
+    pub synced: BTreeMap<String, i64>,
+}
+
+static WEB: std::sync::Mutex<Option<WebDigest>> = std::sync::Mutex::new(None);
+
+pub fn set_web(web: Option<WebDigest>) {
+    *WEB.lock().unwrap_or_else(|e| e.into_inner()) = web;
+}
+
+pub fn web() -> Option<WebDigest> {
+    WEB.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 static GROUP_BY_ACCOUNT: AtomicBool = AtomicBool::new(false);
 
 /// Whether the digest asks the addon to list characters by game account. Off by default: the
@@ -1876,6 +1896,7 @@ fn render_digest(
     sessions: Option<usize>,
     accounts: &BTreeMap<String, Vec<String>>,
 ) -> String {
+    let shown = web().filter(|w| w.upload);
     let mut root = serde_json::Map::new();
     for (name, ov) in chars {
         let mut view = ov.clone();
@@ -1901,6 +1922,16 @@ fn render_digest(
         view.sessions.truncate(keep);
         if let Ok(mut v) = serde_json::to_value(&view) {
             if let Some(m) = v.as_object_mut() {
+                if let Some(w) = shown.as_ref().filter(|w| w.shared.get(name) == Some(&true)) {
+                    m.insert(
+                        "web".into(),
+                        serde_json::json!({
+                            "page": format!("{}/c/{name}", w.host),
+                            "public": true,
+                            "sync": w.synced.get(name).copied().unwrap_or(0),
+                        }),
+                    );
+                }
                 m.insert("first".into(), Value::from(first));
                 if let Ok(r) = serde_json::to_value(&recent) {
                     m.insert("recent".into(), r);
@@ -1920,6 +1951,15 @@ fn render_digest(
         }
     }
     let mut out = format!("ScarletDigest = {{\n  v = 1, made = {made},\n");
+    if let Some(w) = web() {
+        let host = serde_json::to_value(&w.host).unwrap_or_default();
+        out.push_str(&format!(
+            "  web = {{ upload = {}, linked = {}, host = ",
+            w.upload, w.linked
+        ));
+        lua_write(&host, 1, &mut out);
+        out.push_str(&format!(", sync = {} }},\n", w.sync));
+    }
     if GROUP_BY_ACCOUNT.load(Ordering::Relaxed) {
         out.push_str("  groupByAccount = true,\n");
     }

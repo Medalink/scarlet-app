@@ -6,10 +6,13 @@ use crate::layers::{self, Layers};
 use scarlet::addons;
 use scarlet::archive::{self, Event};
 use scarlet::events::{self, Ev};
+use scarlet::goals::Goals;
 use scarlet::lifetime::{self, Lifetime};
+use scarlet::recap::Tally;
+use scarlet::sales::Sales;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// One event with its character index.
 pub struct Row {
@@ -53,6 +56,12 @@ pub struct Store {
     pub data_dir: PathBuf,
     pub chars: Vec<String>,
     pub events: Vec<Row>,
+    /// The `P` positions (map, x, y) of every character in time order, kept apart from `events` for the recap's route.
+    pub paths: Vec<Row>,
+    tallies: Mutex<HashMap<u32, Arc<[Tally]>>>,
+    goals: Mutex<HashMap<u32, Arc<Goals>>>,
+    sales: Mutex<HashMap<u32, Arc<Sales>>>,
+    worth: Mutex<HashMap<Option<u32>, crate::items::Worth>>,
     pub lifetimes: Vec<Lifetime>,
     /// Formatted timeline rows, built lazily on first Timeline access.
     lines: OnceLock<Vec<TLine>>,
@@ -104,6 +113,7 @@ impl Store {
     pub fn load(dir: &Path) -> Store {
         let mut chars: Vec<String> = Vec::new();
         let mut rows: Vec<Row> = Vec::new();
+        let mut paths: Vec<Row> = Vec::new();
         let mut names: HashMap<String, String> = HashMap::new();
         let mut zones: BTreeMap<u32, String> = BTreeMap::new();
         let mut code_counts: BTreeMap<String, u64> = BTreeMap::new();
@@ -138,32 +148,30 @@ impl Store {
             // Pass 1: names and zones, so pass 2 renders with them.
             let mut parsed: Vec<Event> = Vec::new();
             let mut fishing: HashSet<String> = HashSet::new();
-            for p in &payloads {
-                let Ok(pl) = archive::read_payload(p) else {
-                    continue;
-                };
-                for e in pl.events {
-                    if e.code == "SN"
-                        && let [id, name, ..] = e.fields.as_slice()
-                        && name == "Fishing"
-                    {
-                        fishing.insert(id.clone());
-                    }
-                    if let Some((kind, id, n)) = archive::name_of(&e) {
-                        names.insert(events::name_key(kind, &id), n);
-                    } else if e.code == "Z"
-                        && let (Some(map), Some(zone)) =
-                            (e.fields.first(), e.fields.get(4).filter(|z| !z.is_empty()))
-                        && let Ok(m) = map.parse::<u32>()
-                    {
-                        zones.entry(m).or_insert_with(|| zone.clone());
-                    }
-                    parsed.push(e);
+            let read = payloads
+                .iter()
+                .filter_map(|p| archive::read_payload(p).ok())
+                .map(|pl| pl.events);
+            for e in archive::merge(read) {
+                if e.code == "SN"
+                    && let [id, name, ..] = e.fields.as_slice()
+                    && name == "Fishing"
+                {
+                    fishing.insert(id.clone());
                 }
+                if let Some((kind, id, n)) = archive::name_of(&e) {
+                    names.insert(events::name_key(kind, &id), n);
+                } else if e.code == "Z"
+                    && let (Some(map), Some(zone)) =
+                        (e.fields.first(), e.fields.get(4).filter(|z| !z.is_empty()))
+                    && let Ok(m) = map.parse::<u32>()
+                {
+                    zones.entry(m).or_insert_with(|| zone.clone());
+                }
+                parsed.push(e);
             }
 
             parsed.sort_by_key(|e| e.ms);
-            parsed.dedup_by(|a, b| a.ms == b.ms && a.code == b.code && a.fields == b.fields);
 
             // Pass 2: rows, sessions and polylines.
             let mut cur_session: u32 = u32::MAX;
@@ -197,6 +205,13 @@ impl Store {
                                 }),
                             }
                         }
+                        e.fields.truncate(3);
+                        paths.push(Row {
+                            ms: e.ms,
+                            ch,
+                            code: std::mem::take(&mut e.code),
+                            fields: std::mem::take(&mut e.fields),
+                        });
                         continue;
                     }
                     // TE fromMap fromX fromY toMap toX toY: a teleport inside one map is a dashed jump.
@@ -276,6 +291,7 @@ impl Store {
         }
 
         rows.sort_by_key(|r| r.ms);
+        paths.sort_by_key(|r| r.ms);
         polylines.sort_by_key(|p| p.session);
 
         // Merge consecutive P points into one polyline per (map, session).
@@ -316,6 +332,11 @@ impl Store {
             data_dir: dir.to_path_buf(),
             chars,
             events: rows,
+            paths,
+            tallies: Mutex::default(),
+            goals: Mutex::default(),
+            sales: Mutex::default(),
+            worth: Mutex::default(),
             lifetimes,
             lines: OnceLock::new(),
             line_count,
@@ -362,6 +383,11 @@ impl Store {
             data_dir: dir.to_path_buf(),
             chars: vec![],
             events: vec![],
+            paths: vec![],
+            tallies: Mutex::default(),
+            goals: Mutex::default(),
+            sales: Mutex::default(),
+            worth: Mutex::default(),
             lifetimes: vec![],
             lines: OnceLock::new(),
             line_count: 0,
@@ -374,6 +400,52 @@ impl Store {
             first_ms: 0,
             last_ms: 0,
         }
+    }
+
+    pub fn tallies(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Arc<[Tally]>>> {
+        self.tallies.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn goals(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Arc<Goals>>> {
+        self.goals.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What character `ch`'s sales credit to the sessions of its haul, built once from its lines and its imported history.
+    pub fn sales(&self, ch: u32) -> Arc<Sales> {
+        if let Some(done) = self
+            .sales
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&ch)
+        {
+            return done.clone();
+        }
+        let imports = self
+            .chars
+            .get(ch as usize)
+            .map(|name| scarlet::sales::import_events(&self.data_dir.join(name)))
+            .unwrap_or_default();
+        let own = self
+            .events
+            .iter()
+            .filter(|r| r.ch == ch)
+            .map(|r| (r.ms, r.code.as_str(), r.fields.as_slice()));
+        let made = Arc::new(Sales::build(
+            own.chain(
+                imports
+                    .iter()
+                    .map(|e| (e.ms, e.code.as_str(), e.fields.as_slice())),
+            ),
+        ));
+        self.sales
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(ch, made.clone());
+        made
+    }
+
+    pub fn worth(&self) -> std::sync::MutexGuard<'_, HashMap<Option<u32>, crate::items::Worth>> {
+        self.worth.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn char_index(&self, name: &str) -> Option<u32> {

@@ -6,23 +6,30 @@ use crate::archive;
 use crate::counts;
 use crate::dungeonjournal;
 use crate::events;
+use crate::featscore;
 use crate::fishing;
 use crate::foreverfishing;
 use crate::import;
 use crate::importarchive::Archive;
 use crate::inventory::{self, Inventory};
+use crate::joins;
 use crate::lua::{self, Lua};
+use crate::marks::{self, Cursor, Seen};
 use crate::mastercraft;
 use crate::naowhforever;
 use crate::overview::{self, Overview};
+use crate::recap;
 use crate::rxp;
+use crate::sales;
 use crate::tables;
 use flate2::read::{DeflateDecoder, ZlibDecoder};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fs::{self, File};
+use std::hash::{Hash, Hasher};
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -123,10 +130,11 @@ struct CharRun {
     events: u64,
     first_q: u64,
     last_q: u64,
+    first_t: i64,
 }
 
 impl CharRun {
-    fn new(q: u64) -> Self {
+    fn new(q: u64, t: i64) -> Self {
         Self {
             txt: String::new(),
             scl: String::new(),
@@ -135,7 +143,91 @@ impl CharRun {
             events: 0,
             first_q: q,
             last_q: q,
+            first_t: t,
         }
+    }
+}
+
+/// What the exports so far saw of the game's saved store: when it started over, and the chunks
+/// that would not decode.
+pub fn store_notes(out: &Path) -> marks::StoreNotes {
+    marks::notes(&load_state(&out.join("state.json")).0)
+}
+
+fn seq_of(db: &Lua) -> Option<u64> {
+    db.get("seq")?.as_int().and_then(|n| u64::try_from(n).ok())
+}
+
+fn report_store(sv: &Path, addons: bool, cursor: &Cursor) {
+    if let Some((at, since)) = cursor.restarted_at() {
+        out!(
+            "{}: {}",
+            sv.display(),
+            marks::restart_line(at, since, addons)
+        );
+    }
+    if cursor.unreadable_count() > 0 {
+        err!(
+            "scarlet: {}: {}",
+            sv.display(),
+            marks::unreadable_line(cursor.unreadable_count())
+        );
+    }
+}
+
+fn line_id(ms: i64, code: &str, fields: &[String]) -> u64 {
+    let mut h = DefaultHasher::new();
+    (ms, code, fields.join("\t")).hash(&mut h);
+    h.finish()
+}
+
+struct Archived<'a> {
+    out: &'a Path,
+    main: HashMap<String, HashSet<u64>>,
+    addon: HashMap<String, HashSet<u64>>,
+}
+
+impl<'a> Archived<'a> {
+    fn new(out: &'a Path) -> Self {
+        Self {
+            out,
+            main: HashMap::new(),
+            addon: HashMap::new(),
+        }
+    }
+
+    fn holds_chunk(&mut self, ch: &Chunk) -> bool {
+        let Some(text) = decode(&ch.e, &ch.z) else {
+            return true;
+        };
+        let held = self.main.entry(ch.c.clone()).or_insert_with(|| {
+            load_events(&self.out.join(&ch.c), &ch.c)
+                .unwrap_or_default()
+                .iter()
+                .map(|e| line_id(e.ms, &e.code, &e.fields))
+                .collect()
+        });
+        events::parse_chunk_text(&text, ch.t)
+            .iter()
+            .all(|e| held.contains(&line_id(e.cs * 10, &e.code, &e.fields)))
+    }
+
+    fn holds_addon_chunk(&mut self, ch: &Chunk) -> bool {
+        let Some(text) = decode(&ch.e, &ch.z) else {
+            return true;
+        };
+        let id = |cs: i64, key: &str, code: &str, fields: &[String]| {
+            line_id(cs * 10, &format!("{key}\t{code}"), fields)
+        };
+        let held = self.addon.entry(ch.c.clone()).or_insert_with(|| {
+            addons::read_payloads(&self.out.join(&ch.c))
+                .iter()
+                .map(|e| id(e.cs, &e.key, &e.code, &e.fields))
+                .collect()
+        });
+        addons::parse_chunk_text(&text, ch.t)
+            .iter()
+            .all(|e| held.contains(&id(e.cs, &e.key, &e.code, &e.fields)))
     }
 }
 
@@ -152,7 +244,8 @@ pub fn has_new_all(wows: &[PathBuf], out: &Path) -> bool {
     let done = fs::metadata(out.join("state.json"))
         .and_then(|m| m.modified())
         .ok();
-    wows.iter().any(|w| data_addon_missing(w))
+    wows.iter().any(|w| data_addon_stale(w))
+        || tables_rev_differs(out)
         || imports_stale(wows, out)
         || fishing_stale(wows, out)
         || counts_stale(wows, out)
@@ -196,9 +289,9 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
     let mut addon: BTreeMap<String, Vec<AddonRow>> = BTreeMap::new();
     let mut addon_runs: BTreeMap<String, addons::AddonRun> = BTreeMap::new();
 
+    let mut archived = Archived::new(out);
     for sv in &files {
         let key = state_key(sv);
-        let last = state.0.get(&key).copied().unwrap_or(0);
         let text = match fs::read_to_string(sv) {
             Ok(t) => t,
             Err(e) => {
@@ -211,11 +304,16 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
             match lua::parse_named(&text, "ScarletAddonsDB") {
                 Ok(Some(adb)) => {
                     let akey = format!("{key}#addons");
-                    let alast = state.0.get(&akey).copied().unwrap_or(0);
-                    let newest = addons::collect(&adb, alast, &mut addon_runs, &mut bad);
-                    if newest > alast {
-                        state.0.insert(akey, newest);
-                    }
+                    let mut cursor = Cursor::new(&state.0, &akey, seq_of(&adb));
+                    addons::collect(
+                        &adb,
+                        &mut cursor,
+                        &mut |ch| archived.holds_addon_chunk(ch),
+                        &mut addon_runs,
+                        &mut bad,
+                    );
+                    report_store(sv, true, &cursor);
+                    cursor.finish(&mut state.0);
                 }
                 Ok(None) => {}
                 Err(e) => err!("scarlet: {}: addons: {e}", sv.display()),
@@ -232,21 +330,26 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
         let Some(chunks) = db.get("chunks").and_then(Lua::items) else {
             continue;
         };
+        let mut cursor = Cursor::new(&state.0, &key, seq_of(&db));
         for item in chunks {
             let Some(ch) = chunk(&item.1) else { continue };
-            if ch.q <= last {
+            let seen = cursor.judge(&ch, || archived.holds_chunk(&ch));
+            if seen == Seen::Read {
+                cursor.skipped(&ch);
                 continue;
             }
             let Some(text) = decode(&ch.e, &ch.z) else {
                 bad += 1;
+                cursor.unreadable();
                 continue;
             };
             let evs = events::parse_chunk_text(&text, ch.t);
             let run = runs
                 .entry(ch.c.clone())
-                .or_insert_with(|| CharRun::new(ch.q));
+                .or_insert_with(|| CharRun::new(ch.q, ch.t));
             run.chunks += 1;
             run.last_q = run.last_q.max(ch.q);
+            run.first_t = run.first_t.min(ch.t);
             for ev in evs {
                 if let Some(kind) = events::name_kind(&ev.code)
                     && ev.fields.len() >= 2
@@ -262,8 +365,10 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
                 run.scl.push('\n');
                 run.events += 1;
             }
-            state.0.insert(key.clone(), ch.q);
+            cursor.took(&ch, seen);
         }
+        report_store(sv, false, &cursor);
+        cursor.finish(&mut state.0);
     }
 
     let mut own = roster(out);
@@ -284,14 +389,13 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
         }
         let payload =
             zstd::stream::encode_all(format!("scarlet\t1\t{name}\n{}", run.scl).as_bytes(), 19)?;
-        // Through a temp file: an upload or a reload reading the folder meanwhile never meets
-        // half a payload.
-        let dest = dir
-            .join("payloads")
-            .join(format!("{}-{}.scl", run.first_q, run.last_q));
-        let tmp = dest.with_extension("scl.tmp");
-        fs::write(&tmp, &payload)?;
-        fs::rename(&tmp, &dest)?;
+        archive::write_payload(
+            &dir.join("payloads"),
+            run.first_q,
+            run.last_q,
+            run.first_t,
+            &payload,
+        )?;
 
         // Rebuild the relational tables from every payload this character
         // has, in full, on each export.
@@ -304,6 +408,10 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
             err!("scarlet: {name}: overview: {e}");
         }
         write_inventory(&dir, name, &evs);
+        if let Some(rows) = addon.get(name) {
+            record_joins(&dir, rows);
+        }
+        write_recaps(&dir, name, &evs);
         if let Some(rows) = addon.get(name) {
             crosscheck(name, &ov, rows);
         }
@@ -324,8 +432,49 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
         );
     }
 
-    let touched: Vec<String> = runs.keys().cloned().collect();
+    let mut rejoined = false;
+    for (name, rows) in &addon {
+        let dir = out.join(name);
+        if runs.contains_key(name) || !dir.join("payloads").is_dir() || !record_joins(&dir, rows) {
+            continue;
+        }
+        if let Ok(evs) = load_events(&dir, name)
+            && !evs.is_empty()
+        {
+            write_recaps(&dir, name, &evs);
+        }
+        rejoined = true;
+    }
+
+    let mut touched: Vec<String> = runs.keys().cloned().collect();
+    let rebuild_tables = tables_rev_differs(out);
+    let mut tables_rebuilt = true;
+    if rebuild_tables {
+        for name in own.iter().filter(|n| !runs.contains_key(*n)) {
+            let dir = out.join(name);
+            if !dir.join("payloads").is_dir() {
+                continue;
+            }
+            let written = load_events(&dir, name)
+                .map_err(|e| e.to_string())
+                .and_then(|evs| {
+                    tables::write_char_tables(&evs, name, &dir.join("tables"))
+                        .map_err(|e| e.to_string())
+                });
+            if let Err(e) = written {
+                err!("scarlet: {name}: tables: {e}");
+                tables_rebuilt = false;
+            }
+            touched.push(name.clone());
+        }
+    }
     refresh_imports(wows, out, &mut state, &touched, &own);
+    if rebuild_tables
+        && tables_rebuilt
+        && let Err(e) = fs::write(out.join("tables.rev"), TABLES_REV)
+    {
+        err!("scarlet: tables.rev: {e}");
+    }
     let fishing_wrote = refresh_fishing(wows, out, &mut state);
     let counts_wrote = refresh_counts(wows, out, &mut state);
     for name in &own {
@@ -334,7 +483,8 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
         }
     }
     save_state(&state_path, &state)?;
-    let wrote = !runs.is_empty() || !addon_runs.is_empty() || fishing_wrote || counts_wrote;
+    let wrote =
+        !runs.is_empty() || !addon_runs.is_empty() || fishing_wrote || counts_wrote || rejoined;
     if runs.is_empty() && addon_runs.is_empty() {
         let fail = if bad > 0 {
             format!(", {bad} chunk(s) failed to decode")
@@ -365,14 +515,18 @@ pub fn set_group_by_account(wows: &[PathBuf], out: &Path, on: bool) {
 }
 
 /// Every payload of one character, in time order.
-fn load_events(dir: &Path, name: &str) -> std::io::Result<Vec<archive::Event>> {
-    let mut evs: Vec<archive::Event> = Vec::new();
-    for p in archive::char_payloads(dir)? {
-        match archive::read_payload(&p) {
-            Ok(pl) => evs.extend(pl.events),
-            Err(e) => err!("scarlet: {name}: {}: {e}", p.display()),
-        }
-    }
+pub(crate) fn load_events(dir: &Path, name: &str) -> std::io::Result<Vec<archive::Event>> {
+    let payloads =
+        archive::char_payloads(dir)?
+            .into_iter()
+            .filter_map(|p| match archive::read_payload(&p) {
+                Ok(pl) => Some(pl.events),
+                Err(e) => {
+                    err!("scarlet: {name}: {}: {e}", p.display());
+                    None
+                }
+            });
+    let mut evs = archive::merge(payloads);
     evs.sort_by_key(|e| e.ms);
     Ok(evs)
 }
@@ -386,7 +540,7 @@ fn build_overview(name: &str, evs: &[archive::Event], own: &[String]) -> Overvie
     )
 }
 
-fn roster(out: &Path) -> Vec<String> {
+pub(crate) fn roster(out: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(out)
         .into_iter()
         .flatten()
@@ -398,15 +552,165 @@ fn roster(out: &Path) -> Vec<String> {
     names
 }
 
-const OVERVIEW_REV: &str = "6";
+const OVERVIEW_REV: &str = "11";
+const TABLES_REV: &str = "1";
+
+fn overview_rev_differs(out: &Path) -> bool {
+    fs::read_to_string(out.join("overview.rev")).map_or(true, |t| t.trim() != OVERVIEW_REV)
+}
+
+fn tables_rev_differs(out: &Path) -> bool {
+    !roster(out).is_empty()
+        && fs::read_to_string(out.join("tables.rev")).map_or(true, |t| t.trim() != TABLES_REV)
+}
 
 fn overview_rev_stale(out: &Path) -> bool {
     let file = out.join("overview.rev");
-    let stale = fs::read_to_string(&file).map_or(true, |t| t.trim() != OVERVIEW_REV);
+    let stale = overview_rev_differs(out);
     if stale && let Err(e) = fs::write(&file, OVERVIEW_REV) {
         err!("scarlet: {}: {e}", file.display());
     }
     stale
+}
+
+fn write_recaps(dir: &Path, name: &str, evs: &[archive::Event]) {
+    let log = recap::Log::new(evs.iter().map(|e| recap::Rec {
+        ms: e.ms,
+        code: e.code.as_str(),
+        fields: e.fields.as_slice(),
+    }));
+    let sales = sales::for_events(evs, dir);
+    let (recaps, tallies) = recap::for_character(name, &log, &joins::Joins::read(dir), &sales);
+    let saved = featscore::saved(&featscore::score(&tallies));
+    for (file, text) in [
+        ("recaps.json", serde_json::to_string(&recaps)),
+        ("feats.json", serde_json::to_string(&saved)),
+    ] {
+        let written = text
+            .map_err(|e| e.to_string())
+            .and_then(|text| write_atomic(&dir.join(file), &text).map_err(|e| e.to_string()));
+        if let Err(e) = written {
+            err!("scarlet: {name}: {file}: {e}");
+        }
+    }
+}
+
+fn read_feats(dir: &Path) -> Option<featscore::Saved> {
+    serde_json::from_str(&fs::read_to_string(dir.join("feats.json")).ok()?).ok()
+}
+
+fn read_kept(wow: &Path) -> BTreeMap<String, featscore::Kept> {
+    let mut kept = BTreeMap::new();
+    for sv in find_sv_all(&[wow.to_path_buf()]).unwrap_or_default() {
+        let Ok(text) = fs::read_to_string(&sv) else {
+            continue;
+        };
+        let Ok(db) = lua::parse_main(&text) else {
+            continue;
+        };
+        for (name, ch) in db.get("chars").and_then(Lua::items).unwrap_or_default() {
+            let lifetime = ch
+                .items()
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_int()?)))
+                .collect();
+            let seen = ch.get("featSeen").and_then(Lua::items).map(|rows| {
+                rows.iter()
+                    .filter_map(|(k, v)| Some((k.clone(), v.as_int()?)))
+                    .collect()
+            });
+            kept.insert(name.clone(), featscore::Kept { lifetime, seen });
+        }
+    }
+    kept
+}
+
+const SEEN_SENT: &str = "feats-seen-sent.json";
+
+fn load_seen_sent(out: &Path) -> BTreeMap<String, BTreeMap<String, u8>> {
+    fs::read_to_string(out.join(SEEN_SENT))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// The feat tiers the player has been shown in game since the last time they were sent to the website, one entry
+/// for each character that has any.
+pub fn feats_seen_unsent(wows: &[PathBuf], out: &Path) -> Vec<(String, BTreeMap<String, u8>)> {
+    let sent = load_seen_sent(out);
+    let mut shown: BTreeMap<String, BTreeMap<String, u8>> = BTreeMap::new();
+    for wow in wows {
+        for (name, kept) in read_kept(wow) {
+            let entry = shown.entry(name).or_default();
+            for (key, tier) in kept.seen.unwrap_or_default() {
+                if !crate::feats_catalog::FEATS.iter().any(|f| f.key == key) {
+                    continue;
+                }
+                let tier = tier.clamp(0, 5) as u8;
+                let at = entry.entry(key).or_insert(0);
+                *at = (*at).max(tier);
+            }
+        }
+    }
+    shown
+        .into_iter()
+        .filter_map(|(name, tiers)| {
+            let done = sent.get(&name);
+            let fresh: BTreeMap<String, u8> = tiers
+                .into_iter()
+                .filter(|(key, tier)| *tier > done.and_then(|d| d.get(key)).copied().unwrap_or(0))
+                .collect();
+            (!fresh.is_empty()).then_some((name, fresh))
+        })
+        .collect()
+}
+
+/// Records that `shown` reached the website for `character`, so the next export does not send it again.
+pub fn feats_seen_sent(out: &Path, character: &str, shown: &BTreeMap<String, u8>) {
+    let mut sent = load_seen_sent(out);
+    let entry = sent.entry(character.to_string()).or_default();
+    for (key, tier) in shown {
+        let at = entry.entry(key.clone()).or_insert(0);
+        *at = (*at).max(*tier);
+    }
+    let written = serde_json::to_string(&sent)
+        .map_err(|e| e.to_string())
+        .and_then(|text| write_atomic(&out.join(SEEN_SENT), &text).map_err(|e| e.to_string()));
+    if let Err(e) = written {
+        err!("scarlet: {SEEN_SENT}: {e}");
+    }
+}
+
+fn refresh_web_sync(out: &Path) {
+    let Some(mut web) = overview::web() else {
+        return;
+    };
+    let state = crate::upload::state::load(out);
+    web.synced = state
+        .characters
+        .iter()
+        .map(|(name, c)| (name.clone(), c.last_sync as i64))
+        .collect();
+    web.sync = web.synced.values().copied().max().unwrap_or(0);
+    overview::set_web(Some(web));
+}
+
+/// Sets what the digest says about the website and writes it again at once, as `set_group_by_account` does.
+pub fn set_web(wows: &[PathBuf], out: &Path, web: Option<overview::WebDigest>) {
+    let _one = EXPORT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    overview::set_web(web);
+    let accounts = save_accounts(wows, out);
+    for wow in wows {
+        write_digest(wow, out, &accounts);
+    }
+}
+
+fn read_recaps(dir: &Path) -> Vec<serde_json::Value> {
+    fs::read_to_string(dir.join("recaps.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
 }
 
 fn write_inventory(dir: &Path, name: &str, evs: &[archive::Event]) {
@@ -834,9 +1138,14 @@ fn refresh_imports(
             }
         };
         let built = import::build(&archive, &evs, today);
+        let held = fs::read(imports_file(&dir, "payloads").join("import.scl")).ok();
         if let Err(e) = import::write(&dir, name, &built) {
             err!("scarlet: {name}: import: {e}");
             continue;
+        }
+        let changed = fs::read(imports_file(&dir, "payloads").join("import.scl")).ok() != held;
+        if changed && !evs.is_empty() {
+            write_recaps(&dir, name, &evs);
         }
         if !built.kept.is_empty() || built.view.dropped != import::Dropped::default() {
             out!(
@@ -870,6 +1179,7 @@ struct AddonRow {
     g: i64,
     s: i64,
     r: i64,
+    o: Option<i64>,
 }
 
 fn addon_rows(db: &Lua, into: &mut BTreeMap<String, Vec<AddonRow>>) {
@@ -899,7 +1209,22 @@ fn addon_rows(db: &Lua, into: &mut BTreeMap<String, Vec<AddonRow>>) {
                 g: n("g"),
                 s: n("s"),
                 r: n("r"),
+                o: row.get("o").and_then(Lua::as_num).map(|v| v.round() as i64),
             });
+        }
+    }
+}
+
+fn record_joins(dir: &Path, rows: &[AddonRow]) -> bool {
+    let mut joins = joins::Joins::read(dir);
+    if !joins.add(rows.iter().filter_map(|r| Some((r.t, r.o?)))) {
+        return false;
+    }
+    match write_atomic(&dir.join(joins::FILE), &joins.text()) {
+        Ok(()) => true,
+        Err(e) => {
+            err!("scarlet: {}: {e}", dir.join(joins::FILE).display());
+            false
         }
     }
 }
@@ -989,7 +1314,7 @@ fn save_accounts(wows: &[PathBuf], out: &Path) -> BTreeMap<String, Vec<String>> 
 }
 
 const DATA_ADDON: &str = "ScarletData";
-const DATA_FILES: [&str; 2] = ["Digest.lua", "Items.lua"];
+const DATA_FILES: [&str; 4] = ["Digest.lua", "Items.lua", "Recaps.lua", "Feats.lua"];
 const FALLBACK_INTERFACE: &str = "16001";
 
 fn write_digest(wow: &Path, out: &Path, accounts: &BTreeMap<String, Vec<String>>) {
@@ -1011,6 +1336,8 @@ fn write_digest(wow: &Path, out: &Path, accounts: &BTreeMap<String, Vec<String>>
     let own = roster(out);
     let rebuild = overview_rev_stale(out);
     let mut chars: Vec<(String, Overview)> = Vec::new();
+    let mut recaps: Vec<(String, Vec<serde_json::Value>)> = Vec::new();
+    let mut saved: BTreeMap<String, featscore::Saved> = BTreeMap::new();
     for d in dirs {
         let Some(name) = d.file_name().map(|n| n.to_string_lossy().to_string()) else {
             continue;
@@ -1019,6 +1346,8 @@ fn write_digest(wow: &Path, out: &Path, accounts: &BTreeMap<String, Vec<String>>
         if rebuild
             || !file.is_file()
             || !d.join("inventory.json").is_file()
+            || !d.join("recaps.json").is_file()
+            || !d.join("feats.json").is_file()
             || overview_is_stale(&d, &file)
         {
             match load_events(&d, &name) {
@@ -1027,6 +1356,7 @@ fn write_digest(wow: &Path, out: &Path, accounts: &BTreeMap<String, Vec<String>>
                         err!("scarlet: {name}: overview: {e}");
                     }
                     write_inventory(&d, &name, &evs);
+                    write_recaps(&d, &name, &evs);
                 }
                 _ => continue,
             }
@@ -1035,7 +1365,13 @@ fn write_digest(wow: &Path, out: &Path, accounts: &BTreeMap<String, Vec<String>>
             .ok()
             .and_then(|t| serde_json::from_str::<Overview>(&t).ok());
         match ov {
-            Some(ov) if !ov.sessions.is_empty() => chars.push((name, ov)),
+            Some(ov) if !ov.sessions.is_empty() => {
+                recaps.push((name.clone(), read_recaps(&d)));
+                if let Some(s) = read_feats(&d) {
+                    saved.insert(name.clone(), s);
+                }
+                chars.push((name, ov));
+            }
             Some(_) => {}
             None => err!("scarlet: {name}: overview.json unreadable"),
         }
@@ -1072,6 +1408,9 @@ fn write_digest(wow: &Path, out: &Path, accounts: &BTreeMap<String, Vec<String>>
         return;
     }
     write_items(&data, &chars, out, made);
+    write_recap_file(&data, &recaps, made);
+    write_feats_file(&data, wow, &chars, saved, made);
+    refresh_web_sync(out);
     let text = overview::digest_lua_with(&chars, made, &accounts);
     let dest = data.join("Digest.lua");
     match write_atomic(&dest, &text) {
@@ -1099,13 +1438,18 @@ fn write_digest(wow: &Path, out: &Path, accounts: &BTreeMap<String, Vec<String>>
     }
 }
 
-fn data_addon_missing(wow: &Path) -> bool {
+fn data_addon_current(addons: &Path, data: &Path) -> bool {
+    DATA_FILES.iter().all(|f| data.join(f).is_file())
+        && fs::read_to_string(data.join(format!("{DATA_ADDON}.toc"))).ok() == Some(data_toc(addons))
+}
+
+fn data_addon_stale(wow: &Path) -> bool {
     let addons = crate::gamedir::game_dir(wow)
         .join("Interface")
         .join("AddOns");
     let data = addons.join(DATA_ADDON);
     addons.join("Scarlet").is_dir()
-        && !data.join(format!("{DATA_ADDON}.toc")).is_file()
+        && !data_addon_current(&addons, &data)
         && fs::symlink_metadata(&data).map_or(true, |m| m.is_dir() && !is_link(&m))
         && !data.join(".git").exists()
 }
@@ -1186,6 +1530,41 @@ fn write_atomic(dest: &Path, text: &str) -> std::io::Result<()> {
     fs::rename(&tmp, dest).inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
     })
+}
+
+fn write_recap_file(data: &Path, recaps: &[(String, Vec<serde_json::Value>)], made: i64) {
+    let text = recap::recaps_lua(recaps, made);
+    let dest = data.join("Recaps.lua");
+    match write_atomic(&dest, &text) {
+        Ok(()) => out!("recaps: {} bytes -> {}", text.len(), dest.display()),
+        Err(e) => out!("recaps: could not write {}: {e}", dest.display()),
+    }
+}
+
+fn write_feats_file(
+    data: &Path,
+    wow: &Path,
+    chars: &[(String, Overview)],
+    mut saved: BTreeMap<String, featscore::Saved>,
+    made: i64,
+) {
+    let mut kept = read_kept(wow);
+    let rows: Vec<(String, featscore::Saved, featscore::Kept)> = chars
+        .iter()
+        .filter_map(|(name, _)| {
+            Some((
+                name.clone(),
+                saved.remove(name)?,
+                kept.remove(name).unwrap_or_default(),
+            ))
+        })
+        .collect();
+    let text = featscore::feats_lua(&rows, made);
+    let dest = data.join("Feats.lua");
+    match write_atomic(&dest, &text) {
+        Ok(()) => out!("feats: {} bytes -> {}", text.len(), dest.display()),
+        Err(e) => out!("feats: could not write {}: {e}", dest.display()),
+    }
 }
 
 fn write_items(data: &Path, chars: &[(String, Overview)], out: &Path, made: i64) {

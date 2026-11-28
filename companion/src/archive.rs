@@ -3,7 +3,10 @@
 //! export's payload writer.
 
 use crate::events;
+use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::path::Path;
 
@@ -60,6 +63,43 @@ pub fn parse_payload_text(text: &str) -> Payload {
     Payload { character, events }
 }
 
+/// The events of `payloads` in the order given, leaving out each event a payload holds again from an earlier one: an
+/// export that lost its state reads the whole recording a second time and writes it as one more payload. An event that
+/// repeats inside one payload stays; it is only a repeat when an earlier payload held it as often.
+pub fn merge(payloads: impl IntoIterator<Item = Vec<Event>>) -> Vec<Event> {
+    merge_by(payloads, |e, h| (e.ms, &e.code, &e.fields).hash(h))
+}
+
+/// `merge` for any line type, with `identity` hashing what makes two lines the same line.
+pub fn merge_by<T>(
+    payloads: impl IntoIterator<Item = Vec<T>>,
+    identity: impl Fn(&T, &mut DefaultHasher),
+) -> Vec<T> {
+    let hashed = |e: &T| {
+        let mut h = DefaultHasher::new();
+        identity(e, &mut h);
+        h.finish()
+    };
+    let mut held: HashMap<u64, usize> = HashMap::new();
+    let mut out = Vec::new();
+    for events in payloads {
+        let mut here: HashMap<u64, usize> = HashMap::new();
+        for e in events {
+            let key = hashed(&e);
+            let n = here.entry(key).or_insert(0);
+            *n += 1;
+            if *n > held.get(&key).copied().unwrap_or(0) {
+                out.push(e);
+            }
+        }
+        for (key, n) in here {
+            let most = held.entry(key).or_insert(0);
+            *most = (*most).max(n);
+        }
+    }
+    out
+}
+
 /// Every .scl payload for one character directory (`<out>/<Name-Surname>/payloads`).
 pub fn char_payloads(char_dir: &Path) -> std::io::Result<Vec<std::path::PathBuf>> {
     let mut out = Vec::new();
@@ -74,6 +114,39 @@ pub fn char_payloads(char_dir: &Path) -> std::io::Result<Vec<std::path::PathBuf>
     }
     out.sort();
     Ok(out)
+}
+
+/// Writes one run's payload into `dir` as `<first_q>-<last_q>.scl`. When that name holds other
+/// bytes, which a store that started over makes by numbering its chunks again, the name gains
+/// the run's first chunk time (`<first_q>-<last_q>-<first_t>.scl`, then `-2`, `-3`) so nothing
+/// already exported is overwritten. A file holding the same bytes is left as it is.
+pub fn write_payload(
+    dir: &Path,
+    first_q: u64,
+    last_q: u64,
+    first_t: i64,
+    bytes: &[u8],
+) -> std::io::Result<std::path::PathBuf> {
+    fs::create_dir_all(dir)?;
+    let base = format!("{first_q}-{last_q}");
+    let names = std::iter::once(format!("{base}.scl"))
+        .chain(std::iter::once(format!("{base}-{first_t}.scl")))
+        .chain((2..).map(|n| format!("{base}-{first_t}-{n}.scl")));
+    for name in names {
+        let dest = dir.join(name);
+        match fs::read(&dest) {
+            Ok(held) if held == bytes => return Ok(dest),
+            Ok(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let tmp = dest.with_extension("scl.tmp");
+                fs::write(&tmp, bytes)?;
+                fs::rename(&tmp, &dest)?;
+                return Ok(dest);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!("the name list never ends")
 }
 
 /// `Name-Surname` from the payload header, without decoding the body. Used to

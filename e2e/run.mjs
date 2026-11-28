@@ -2,7 +2,7 @@
 //   node e2e/run.mjs [--only cli|app] [--no-build] [--exe <scarlet-app.exe>] [--cli <scarlet>] [--keep <dir>]
 // Exit 0 when every check passes, 1 when one fails, 2 on a usage error, 3 when a window of the app was found on the
 // desktop in use.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -11,45 +11,83 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { launch } from "./cdp.mjs";
 import zlib from "node:zlib";
-import { CHARACTERS, ELWYNN, FISHING, GUILD, LATER, WESTFALL, lineCount, savedVariablesPath, writeWow } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, FISHING, GRIND, GUILD, JOINED, LATER, RESET, WESTFALL, collapsed, dropped, fullBuild, german, relabeled, sales, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeFullBuild, writeGrind, writeJoined, writeReset, writeSales, writeTrades, writeWow } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const WINDOWS = process.platform === "win32";
 const USAGE = "usage: node e2e/run.mjs [--only cli|app] [--no-build] [--exe <scarlet-app.exe>] [--cli <scarlet>] [--keep <dir>]";
 const TESTA = CHARACTERS[0].name;
 const PROBE = CHARACTERS[1].name;
-const SHOWN = { testa: TESTA.replace("-", " "), probe: PROBE.replace("-", " ") };
+const SHOWN = { testa: TESTA.replace("-", " "), probe: PROBE.replace("-", " "), grind: GRIND.name.replace("-", " "), alt: ALT.name.replace("-", " ") };
+const OTHER_GRIND = new RegExp(SHOWN.alt);
 const OTHER_CHARACTER = new RegExp(`${SHOWN.probe}|Kobold Vermin`);
-const OTHER_CHARACTER_ONLY = new Set(["overview", "sessions", "timeline", "map", "loot", "addons"]);
+const OTHER_CHARACTER_ONLY = new Set(["character", "sessions", "log", "map", "loot", "data"]);
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const shortDay = (ms) => {
+  const d = new Date(ms);
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}${d.getFullYear() === new Date().getFullYear() ? "" : ` ${d.getFullYear()}`}`;
+};
+const exactStamp = (ms) => {
+  const d = new Date(ms);
+  const two = (n) => String(n).padStart(2, "0");
+  return `${WEEKDAYS[d.getDay()]} ${MONTHS[d.getMonth()]} ${d.getDate()} ${d.getFullYear()} ${d.getHours() % 12 || 12}:${two(d.getMinutes())}:${two(d.getSeconds())} ${d.getHours() < 12 ? "AM" : "PM"}`;
+};
+const startOfDay = (ms) => {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+};
+const daysAgo = (ms) => Math.round((startOfDay(Date.now()) - startOfDay(ms)) / 86400000);
+const MOMENT = String.raw`(?:just now|\d+ (?:seconds?|minutes?|hours?|days?) ago|yesterday|in \d+ (?:seconds?|minutes?|hours?|days?)|[A-Z][a-z]{2} \d{1,2}(?: \d{4})?)`;
+const OLD_DATE_SHAPE = /\d{4}-\d\d-\d\d|\b\d{1,2}:\d\d(?::\d\d)?(?![:\d])(?! ?[AP]M)/;
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const BODY = `document.querySelector("#body").innerText.replace(/\\s+/g, " ")`;
 
-const FEATS_OFF = /Feats are counted on the website from what you upload\. Website settings/;
+const ACCOUNT_ROW = /(?=.*Account \d+ of \d+)(?!.*Account holds)/.source;
+const FEATS_LOCAL = new RegExp(String.raw`^${ACCOUNT_ROW}(?=.*Testa Fixture [1-9]\d* of \d+)(?=.*Closest to the next tier)(?=.*Every feat Testa can hold)(?=.*\d+ more feats are counted on the website Website settings)`);
+const FEATS_LOCAL_ALL = new RegExp(String.raw`^${ACCOUNT_ROW}(?=.*Probe Lane [1-9]\d* of \d+)(?=.*Testa Fixture [1-9]\d* of \d+)(?=.*\d+ more feats are counted on the website)`);
 
 const VIEWS = [
   {
-    key: "overview",
-    shows: /^(?=.*Testa Fixture Level 6 Human Warrior Alliance in Westfall)(?=.*Whole life .* Quests completed 1,234 .* Titles known 3 .* Zone maps explored 3 .* Instance locks .* Blackfathom Deeps normal 1\/4 .* Lord Kazzak World boss)(?!.*Gnomeregan)/,
+    key: "character",
+    shows: /^(?=.*Testa Fixture Level 6 Human Warrior Alliance in Westfall)(?=.*Whole life Quests completed 1,234 .* Titles known 3 .* Zone maps explored 3 .* Instance locks Blackfathom Deeps normal 1\/4 .* Lord Kazzak World boss)(?!.*Gnomeregan)/,
     never: /No characters recorded yet/,
   },
-  { key: "feats", shows: FEATS_OFF, never: /No feats counted|Could not|refused/ },
-  { key: "stats", shows: /1,605 Experience .* 2 Kills/, never: /No recorded time yet/ },
-  { key: "heatmap", shows: /Peak: [1-9]\d* events in an hour/, never: /Peak: 0 events|No events yet/ },
-  { key: "timeline", shows: /kill Stonetusk Boar \(113\) by you/, never: /No events|Nothing recorded/ },
-  { key: "sessions", shows: /Testa Fixture 2m 5s Westfall 0 0 0c 0 .* Testa Fixture 2m 10s Elwynn Forest 2 1,605 \+3s43c 1/, never: /No sessions yet\./ },
-  { key: "map", shows: /Elwynn Forest 12 points Westfall 10 points/, never: /No path points yet/ },
-  { key: "charts", shows: /Experience over time 95 1,605 .* Top spells cast Heroic Strike 1 /, never: /Experience over time No data/ },
-  { key: "loot", shows: /Drop rates .* Solo Stonetusk Boar .* Chunk of Boar Meat 100% 1\/1 .* Testa Fixture Solo 3 /, never: /No creature loot with an item list|No loot recorded yet/ },
-  { key: "legacy", shows: /Progression Gourmand · rank 1 of 3 .* Well Fed duration .* 0 1 15\.0 min — — .* 1 1 20\.0 min \+33% 33% /, never: /No Legacy lines recorded|Select a character/ },
-  { key: "talents", shows: /Arms · 3 points, 2 available .* Improved Heroic Strike 2\/3 Deflection 2\/2 .* Picked 1→2\/3/, never: /No talent lines recorded|Select a character/ },
+  { key: "characters", shows: /^(?=.*Last session)(?=.*Testa Fixture)(?=.*Probe Lane)/, never: /No characters recorded yet/ },
+  { key: "feats", shows: FEATS_LOCAL, never: /No feats counted|Could not|refused|Copper|Silver|Legend\b|Poor/ },
+  { key: "stats", shows: /^(?=.*Experience 1,605)(?=.*Kills 2)(?=.*Travel and time)(?=.*Experience over time)(?=.*Top spells cast Heroic Strike 1)(?=.*Moving and standing)(?=.*Time by zone)/, never: /No recorded time yet/ },
+  { key: "activity", shows: /Busiest hour: (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2}:00 (AM|PM)/, never: /No play time recorded yet|events in an hour/ },
+  { key: "log", shows: /kill Stonetusk Boar \(113\) by you/, never: /No events|Nothing recorded/ },
+  { key: "sessions", shows: /^(?=.*2m in Westfall)(?=.*Level 5 to 6 in Elwynn Forest)(?=.*2m 10s · 2 kills · 1 quest · 1,605 XP)/, never: /No sessions yet\./ },
+  { key: "map", shows: /Elwynn Forest 2m 9s Westfall 2m 4s Paths Flights and teleports Deaths Creatures met/, never: /No paths recorded yet/ },
+  { key: "loot", shows: /^(?=.*Drop rates .* Stonetusk Boar 1 corpse Chunk of Boar Meat 1 of 1 Linen Cloth 1 of 1)(?=.*Items received Common 3 Uncommon 1 Rare 1 Received Rolls won Testa Fixture Solo 3 1 Group members \(1\) 1 player 2)/, never: /No creature loot with an item list|No loot recorded yet/ },
+  { key: "character", hash: "character/class", shows: /Spells cast most Heroic Strike 1/, never: /Select a character|Loading the class section/ },
+  { key: "character", hash: "character/talents", shows: /Points spent 3 \/ 4 .* Unspent 1 0 class · 1 spec Arms 3 Fury 0 Arms · 3 points I 2\/3 D 2\/2 .* Fury · 0 points .* Order points were taken Level 6 3 points already spent in 2 talents when Scarlet first read group 1 .* Improved Heroic Strike Picked · point 4 · Arms .* 1→2\/3/, never: /No talent lines recorded|Select a character/ },
+  { key: "legacy", shows: /^(?=.*Earned 2 \/ 65)(?=.*Spent 0 To spend 2 Next rank 1 Can afford)(?!.*Next ranks)(?!.*Ranks bought)(?=.*Professions · 0 points .* Adventure · 0 points .* Progression · 0 points)(?=.*Progression G Gourmand 1 \/ 3 33% Next rank costs 1 · Can afford Increases the duration of beneficial effects from eating food by 33\/67\/100%\.)(?!.*Rank 2 Increases)(?=.*Well Fed duration)(?=.*Rank 0 15\.0 min measured in 1 buffs)(?=.*Rank 1 20\.0 min measured in 1 buffs · \+33% against rank 0 · tooltip 33%)/, never: /No Legacy lines recorded|Select a character/ },
   {
     key: "items",
-    shows: /^(?=.*Linen Cloth 2589 28 1s ?50c \d{4}-\d\d-\d\d \d\d:\d\d Testa Fixture 3 in bags Warband bank \(E2EONE\) 20 Warband bank \(E2ETWO\) 5 Wool Cloth 2592 7 – Guild bank 7 .* Warband bank \(E2EONE\) Testa Fixture 1 .* 12g ?34s Warband bank \(E2ETWO\) Probe Lane 1 .* 5g ?00s Guild bank Probe Lane 1 .* 98g ?76s)(?=.*Recipes Recipe Known by Makes Needs Bolt of Linen Cloth Testa Fixture Bolt of Linen Cloth x1 Linen Cloth x2)(?!.*1s ?25c)/,
+    shows: new RegExp(String.raw`^(?=.*Linen Cloth 3 looted Testa Fixture 3 Warband bank \(E2EONE\) 20 Warband bank \(E2ETWO\) 5 28 42s 1s ?50c each Wool Cloth Guild bank 7 7 –)(?=.*Recipes Makes Needs Known by 1× Bolt of Linen Cloth 2× Linen Cloth Testa Fixture)(?=.*Probe Lane 1 item Bags .* · Not read: bank, mailbox, auctions)(?=.*Warband and guild banks Warband bank \(E2EONE\) 12g ?34s 20 items · 1 kind · Last read ${MOMENT} by Testa Fixture Warband bank \(E2ETWO\) 5g 5 items · 1 kind · Last read .* by Probe Lane Guild bank 98g ?76s 7 items · 1 kind · Last read .* by Probe Lane)(?!.*1s ?25c)`),
     never: /No bags or bank recorded yet|No items match|Guild bank \(|account unknown/,
   },
-  { key: "addons", shows: /GatherMate2 1 .* GatherMate2 Testa Fixture \(2447\) map 1429 at 43\.9, 67\.0/, never: /No lines from other addons/ },
-  { key: "compress", shows: /Export now .* 2 files .* Payloads .* [1-9]\d* events loaded/, never: /Data folder .* · 0 events loaded/ },
+  {
+    key: "data",
+    shows: /^(?=.*Export now .* 2 files .* Payloads .* [1-9]\d* events loaded)(?=.*Lines from other addons .* GatherMate2 1 .* GatherMate2 Testa Fixture \(2447\) map 1429 at 43\.9, 67\.0)/,
+    never: /Data folder .* · 0 events loaded|No lines from other addons/,
+  },
   { key: "settings", shows: /WoW folders .* E2EONE .* E2ETWO/, never: /No game accounts yet/ },
+];
+
+const OLD_ADDRESSES = [
+  ["overview", "character"],
+  ["classpage", "character/class"],
+  ["talents", "character/talents"],
+  ["charts", "stats"],
+  ["timeline", "log"],
+  ["heatmap", "activity"],
+  ["compress", "data"],
+  ["addons", "data"],
 ];
 
 const mismatch = (what, want, saw) => new Error(`${what}\n  expected ${want}\n  saw      ${saw}`);
@@ -82,12 +120,45 @@ const site = (root) => ({ wow: path.join(root, "wow"), out: path.join(root, "out
 const listenWebsite = () =>
   new Promise((resolve) => {
     const seen = [];
+    const icons = [];
     const server = http.createServer((request, answer) => {
-      seen.push(`${request.method} ${request.url}`);
+      (request.method === "GET" && /^\/spell-icons\/\d+\.png$/.test(request.url) ? icons : seen).push(`${request.method} ${request.url}`);
       answer.statusCode = 404;
       answer.end();
     });
-    server.listen(0, "127.0.0.1", () => resolve({ server, seen, url: `http://127.0.0.1:${server.address().port}` }));
+    server.listen(0, "127.0.0.1", () => resolve({ server, seen, icons, url: `http://127.0.0.1:${server.address().port}` }));
+  });
+
+const listenUploads = () =>
+  new Promise((resolve) => {
+    const parts = [];
+    const bodyOf = (request) =>
+      new Promise((done) => {
+        const pieces = [];
+        request.on("data", (piece) => pieces.push(piece));
+        request.on("end", () => done(Buffer.concat(pieces)));
+      });
+    const server = http.createServer(async (request, answer) => {
+      const body = await bodyOf(request);
+      const reply = (json) => {
+        answer.setHeader("content-type", "application/json");
+        answer.end(JSON.stringify(json));
+      };
+      const route = request.url.replace("/api/v1", "");
+      if (route === "/installs") return reply({ install: { id: "e2e-install" } });
+      if (route === "/upload/sync") return reply({ match: false });
+      if (route === "/upload/manifest") return reply({ need: JSON.parse(zlib.zstdDecompressSync(body).toString()).parts.map((part) => part.id) });
+      if (route === "/upload/parts") {
+        const raw = zlib.zstdDecompressSync(body);
+        const here = [];
+        for (let at = 0; at < raw.length; at += 4 + raw.readUInt32LE(at)) here.push(raw.subarray(at + 4, at + 4 + raw.readUInt32LE(at)).toString());
+        parts.push(...here);
+        return reply({ stored: here.map((_, i) => i) });
+      }
+      answer.statusCode = 404;
+      return answer.end("{}");
+    });
+    server.listen(0, "127.0.0.1", () => resolve({ server, parts, url: `http://127.0.0.1:${server.address().port}` }));
   });
 
 const read = (file) => fs.readFileSync(file, "utf8");
@@ -99,6 +170,84 @@ const hashOf = (dir) =>
       .sort()
       .map((name) => [name, crypto.createHash("sha256").update(fs.readFileSync(path.join(dir, name))).digest("hex")]),
   );
+
+const stateFile = (site) => path.join(site.out, "state.json");
+
+const readState = (site) => JSON.parse(read(stateFile(site)));
+
+const NEW_MARKS = /#(?:t|qt|restart|since|bad)$/;
+
+const dropNewMarks = (site) => {
+  const old = Object.fromEntries(Object.entries(readState(site)).filter(([key]) => !NEW_MARKS.test(key)));
+  fs.writeFileSync(stateFile(site), JSON.stringify(old, null, 2) + "\n");
+};
+
+const resetPayloads = (site) => ({
+  main: hashOf(path.join(site.out, RESET.name, "payloads")),
+  addons: hashOf(path.join(site.out, RESET.name, "addons", "payloads")),
+});
+
+const storeMarks = (site, account) => {
+  const marks = readState(site);
+  const key = Object.keys(marks).find((k) => k.endsWith("Scarlet.lua") && k.includes(account));
+  return { marks, key };
+};
+
+const keptFiles = (site, character) => ({
+  payloads: hashOf(path.join(site.out, character, "payloads")),
+  addons: fs.existsSync(path.join(site.out, character, "addons", "payloads")) ? hashOf(path.join(site.out, character, "addons", "payloads")) : {},
+  text: read(path.join(site.out, character, "scarlet.txt")),
+});
+
+const resetSessions = (site) => csvRows(path.join(site.out, RESET.name, "tables/sessions.csv"));
+
+const resetLevel = (site) => JSON.parse(read(path.join(site.out, RESET.name, "overview.json"))).level;
+
+const RESTARTED = /The game's Scarlet store started over on [A-Z][a-z]{2} \d{1,2}(?: \d{4})?; 3 recordings read since\./;
+const ADDONS_RESTARTED = /The game's Scarlet addon store started over on [A-Z][a-z]{2} \d{1,2}(?: \d{4})?; 1 recording read since\./;
+const UNREADABLE = /1 recording in SavedVariables could not be read\./;
+
+function expectOldFilesKept(what, before, now) {
+  for (const [name, hash] of Object.entries(before)) expectEqual(`${what}: ${name} is still there, unchanged`, now[name], hash);
+}
+
+function expectRestartAfterClockAhead(ctx, s, { withoutHighestQTime }) {
+  writeClock(s.wow, "before", AHEAD);
+  const first = exportSite(ctx, s);
+  expectEqual("exit code", first.code, 0);
+  expectMatch("the first export", first.out, /Ahead-Fixture: 3 chunks, 9 events/);
+  const kept = keptFiles(s, AHEAD.name);
+  expectEqual("payload files of the first export", Object.keys(kept.payloads), ["1-3.scl"]);
+  const { marks, key } = storeMarks(s, AHEAD.account);
+  expectEqual("the marks after the first export", [marks[key], marks[`${key}#t`], marks[`${key}#qt`]], [3, 1796332000, 1795907200]);
+  if (withoutHighestQTime) {
+    delete marks[`${key}#qt`];
+    fs.writeFileSync(stateFile(s), JSON.stringify(marks, null, 2) + "\n");
+  } else {
+    const again = exportSite(ctx, s);
+    expectMatch("the second export", again.out, /no new chunks/);
+    expectEqual("files after the second export", keptFiles(s, AHEAD.name), kept);
+  }
+
+  writeClock(s.wow, "after", AHEAD);
+  const restarted = exportSite(ctx, s);
+  expectEqual("exit code after the store started over", restarted.code, 0);
+  expectMatch("the export of the new store", restarted.out, /Ahead-Fixture: 5 chunks, 15 events/);
+  expectMatch("the line for the store", restarted.out, /The game's Scarlet store started over on [A-Z][a-z]{2} \d{1,2}(?: \d{4})?; 5 recordings read since\./);
+  const now = keptFiles(s, AHEAD.name);
+  expectOldFilesKept("payloads", kept.payloads, now.payloads);
+  expectEqual("payload files after the restart", Object.keys(now.payloads).sort(), ["1-3.scl", "1-5.scl"]);
+  const after = storeMarks(s, AHEAD.account);
+  expectEqual("the marks after the restart", [after.marks[after.key], after.marks[`${after.key}#t`], after.marks[`${after.key}#qt`], after.marks[`${after.key}#since`]], [5, 1795978800, 1795978800, 5]);
+  const last = exportSite(ctx, s);
+  expectMatch("the export after that", last.out, /no new chunks/);
+  expectNoMatch("the export after that", last.out, /started over/);
+  expectEqual("files after the export after that", keptFiles(s, AHEAD.name), now);
+}
+
+const longHaul = (site) => JSON.parse(read(path.join(site.out, JOINED.name, "feats.json"))).values["long-haul"];
+
+const newestRecapEarned = (site) => JSON.parse(read(path.join(site.out, JOINED.name, "recaps.json")))[0].feats.earned.map((e) => e.key);
 
 const csvRows = (file) => read(file).trim().split(/\r?\n/).length - 1;
 
@@ -136,12 +285,12 @@ const selectCharacter = (app, name) =>
 
 const patternExpression = (pattern) => `new RegExp(${JSON.stringify(pattern.source)}, ${JSON.stringify(pattern.flags)})`;
 
-async function open(app, key, shows, gone = null) {
-  await app.evaluate(`location.hash = ${JSON.stringify(key)}`);
+async function open(app, key, shows, gone = null, hash = key) {
+  await app.evaluate(`location.hash = ${JSON.stringify(hash)}`);
   const without = gone ? ` && !${patternExpression(gone)}.test(${BODY})` : "";
   await app.until(
-    `document.querySelector("#nav .item.active")?.dataset.key === ${JSON.stringify(key)} && ${patternExpression(shows)}.test(${BODY})${without}`,
-    `${key} shows ${shows}${gone ? ` and no longer ${gone}` : ""}`,
+    `document.querySelector("#nav .item.active")?.dataset.key === ${JSON.stringify(key)} && document.querySelector("#body")?.dataset.ready === "1" && ${patternExpression(shows)}.test(${BODY})${without}`,
+    `${hash} shows ${shows}${gone ? ` and no longer ${gone}` : ""}`,
   );
 }
 
@@ -154,8 +303,7 @@ const appState = (app) => app.evaluate(`(async () => (await import("/bridge.js")
 
 const headEvents = (app) => app.evaluate(`Number(/([\\d,]+) events/.exec(document.querySelector("#head-stats").textContent)?.[1].replace(/,/g, "") ?? NaN)`);
 
-async function startApp(ctx) {
-  const s = ctx.site.app;
+function prepareSite(ctx, s) {
   fs.mkdirSync(s.home, { recursive: true });
   writeWow(s.wow);
   const exported = exportSite(ctx, s);
@@ -172,9 +320,120 @@ async function startApp(ctx) {
       upload: { enabled: false, server: ctx.website.url },
     }),
   );
+}
+
+const booted = (app) => app.until(`document.querySelectorAll("#nav .item").length > 0 && document.querySelector("#pagetitle").textContent !== ""`, "the page booted", 10000);
+
+async function startApp(ctx) {
+  prepareSite(ctx, ctx.site.app);
   ctx.footprint = footprint();
-  ctx.app = await launch({ exe: ctx.exe, home: s.home });
-  await ctx.app.until(`document.querySelectorAll("#nav .item").length > 0 && document.querySelector("#pagetitle").textContent !== ""`, "the page booted", 10000);
+  ctx.app = await launch({ exe: ctx.exe, home: ctx.site.app.home, reducedMotion: true });
+  await booted(ctx.app);
+}
+
+const ENTRANCE_PAGES = [
+  ["characters", "characters", /Last session/],
+  ["sessions", null, /\d[smhd] played/],
+];
+
+
+async function grindApp(ctx) {
+  if (ctx.grind) return ctx.grind;
+  const s = ctx.site.grind;
+  fs.mkdirSync(s.home, { recursive: true });
+  writeGrind(s.wow, { alt: true });
+  expectEqual("exporting the grind fixture", exportSite(ctx, s).code, 0);
+  fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+  ctx.grind = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+  await booted(ctx.grind);
+  await selectCharacter(ctx.grind, GRIND.name);
+  return ctx.grind;
+}
+
+async function fullApp(ctx) {
+  if (ctx.full) return ctx.full;
+  const s = ctx.site.full;
+  fs.mkdirSync(s.home, { recursive: true });
+  writeFullBuild(s.wow, ctx.now);
+  expectEqual("exporting the full build fixture", exportSite(ctx, s).code, 0);
+  fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+  ctx.full = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+  await booted(ctx.full);
+  await selectCharacter(ctx.full, fullBuild(ctx.now).name);
+  return ctx.full;
+}
+
+async function tradesApp(ctx) {
+  if (ctx.trades) return ctx.trades;
+  const s = ctx.site.trades;
+  fs.mkdirSync(s.home, { recursive: true });
+  writeTrades(s.wow, ctx.now);
+  expectEqual("exporting the trades fixture", exportSite(ctx, s).code, 0);
+  fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+  ctx.trades = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+  await booted(ctx.trades);
+  await selectCharacter(ctx.trades, trades(ctx.now).name);
+  return ctx.trades;
+}
+
+async function salesApp(ctx) {
+  if (ctx.sales) return ctx.sales;
+  const s = ctx.site.sales;
+  fs.mkdirSync(s.home, { recursive: true });
+  writeSales(s.wow, ctx.now);
+  expectEqual("exporting the sales fixture", exportSite(ctx, s).code, 0);
+  fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+  ctx.sales = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+  await booted(ctx.sales);
+  await selectCharacter(ctx.sales, sales(ctx.now).name);
+  return ctx.sales;
+}
+
+const tradesSkills = async (app, pick, ch = "Trades-Fixture") =>
+  JSON.parse(await app.evaluate(`(async () => { const skills = (await (await import("/bridge.js")).invoke("goals", { ch: ${JSON.stringify(ch)} })).caps.skills; return JSON.stringify(${pick}); })()`));
+
+const skillGroups = (app) =>
+  app.evaluate(`(() => {
+    const groups = {};
+    let title = "";
+    const mod = [...document.querySelectorAll("#body section.mod")].find((m) => m.querySelector("h2")?.textContent === "Skills");
+    for (const node of mod.children) {
+      if (node.classList.contains("sc-label")) groups[(title = node.textContent)] = [];
+      else if (title && node.classList.contains("goal-list")) for (const row of node.children) groups[title].push(row.innerText.replace(/\\s+/g, " ").trim());
+    }
+    return groups;
+  })()`);
+
+const text = (app, selector) => app.evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((n) => n.innerText.replace(/\\s+/g, " ").trim())`);
+
+async function openGrind(ctx, key, shows) {
+  const app = await grindApp(ctx);
+  await open(app, key, shows);
+  return app;
+}
+
+async function entrancePages(ctx, reducedMotion) {
+  const app = await launch({ exe: ctx.exe, home: ctx.site.motion.home, reducedMotion });
+  const pages = {};
+  const played = {};
+  try {
+    await booted(app);
+    const first = await app.evaluate(`(async () => (await (await import("/bridge.js")).invoke("session_list", { ch: null })).sessions[0])()`);
+    await app.evaluate(`location.hash = "data"`);
+    await app.until(`document.querySelector("#nav .item.active")?.dataset.key === "data" && document.querySelector("#body.play, #body .play") === null`, "the first page draw is over");
+    await app.evaluate(`window.__sawPlay = false; new MutationObserver(() => { if (document.querySelector("#body.play, #body .play")) window.__sawPlay = true; }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] })`);
+    for (const [key, hash, shows] of ENTRANCE_PAGES) {
+      await app.evaluate(`window.__sawPlay = false`);
+      await open(app, key, shows, null, hash ?? `sessions/${first.from}-${first.to}`);
+      if (!reducedMotion) await app.until(`window.__sawPlay`, `${key} starts its entrance`, 1500).catch(() => null);
+      await app.until(`!document.querySelector("#body.play, #body .play")`, `${key} finishes its entrance`, 6000);
+      pages[key] = await app.evaluate(BODY);
+      played[key] = await app.evaluate(`window.__sawPlay`);
+    }
+  } finally {
+    if ((await app.close()) === 3) ctx.breach = true;
+  }
+  return { pages, played };
 }
 
 const CHECKS = [
@@ -246,11 +505,20 @@ const CHECKS = [
     name: "the addon files are written",
     run(ctx) {
       const dir = path.join(ctx.site.cli.wow, "_forever_", "Interface", "AddOns", "ScarletData");
-      for (const file of ["Digest.lua", "Items.lua", "ScarletData.toc"]) {
+      for (const file of ["Digest.lua", "Items.lua", "Recaps.lua", "Feats.lua", "ScarletData.toc"]) {
         if (!fs.existsSync(path.join(dir, file))) throw mismatch("a file the export writes for the addon", file, "missing");
       }
       const digest = read(path.join(dir, "Digest.lua"));
       for (const c of CHARACTERS) expectMatch(`Digest.lua names ${c.name}`, digest, new RegExp(`\\["${c.name}"\\]`));
+      const recaps = read(path.join(dir, "Recaps.lua"));
+      expectMatch("Recaps.lua holds the fixture sessions", recaps, /^ScarletRecaps = \{[\s\S]*\["Testa-Fixture"\][\s\S]*Level 5 to 6 in Elwynn Forest/);
+      expectMatch("the toc lists Recaps.lua", read(path.join(dir, "ScarletData.toc")), /^Recaps\.lua$/m);
+      const feats = read(path.join(dir, "Feats.lua"));
+      expectMatch("Feats.lua is counted locally for the fixture character", feats, /^ScarletFeats = \{[\s\S]*source = "local"[\s\S]*\["Testa-Fixture"\] = \{[\s\S]*held = \d+, total = \d+, score = \d+/);
+      expectMatch("Feats.lua gives a counter feat the addon's own count as b", feats, /\["slayer"\] = \{ v = \d+, s = \d+, b = \d+ \}/);
+      expectNoMatch("Feats.lua gives a feat that is not a counter no b", feats, /\["veteran"\] = \{[^}]*\bb = /);
+      expectMatch("the toc lists Feats.lua", read(path.join(dir, "ScarletData.toc")), /^Feats\.lua$/m);
+      expectNoMatch("Digest.lua says nothing of the website when the CLI wrote it", digest, /\bweb = /);
     },
   },
   {
@@ -281,14 +549,281 @@ const CHECKS = [
   },
   {
     lane: "cli",
+    name: "a saved store that started over is read again, and nothing exported before is overwritten",
+    run(ctx) {
+      const s = ctx.site.reset;
+      writeReset(s.wow, "before");
+      const first = exportSite(ctx, s);
+      expectEqual("exit code", first.code, 0);
+      expectMatch("the first export", first.out, /Reset-Fixture: 3 chunks, 9 events/);
+      expectNoMatch("the first export", first.out, /started over/);
+      const old = resetPayloads(s);
+      expectEqual("payload files of the first store", Object.keys(old.main), ["1-3.scl"]);
+      expectEqual("addon payload files of the first store", Object.keys(old.addons), ["1-1.scl"]);
+      expectEqual("level after the first store", resetLevel(s), 4);
+      expectEqual("sessions after the first store", resetSessions(s), 3);
+
+      writeReset(s.wow, "after", { unreadable: true });
+      const again = exportSite(ctx, s);
+      expectEqual("exit code after the store started over", again.code, 0);
+      expectMatch("the export of the new store", again.out, /Reset-Fixture: 3 chunks, 9 events/);
+      expectMatch("the export of the new addon store", again.out, /Reset-Fixture: 1 addon chunks, 1 addon lines/);
+      expectMatch("the line for the store", again.out, RESTARTED);
+      expectMatch("the line for the addon store", again.out, ADDONS_RESTARTED);
+      expectMatch("the line for the chunk that did not decode", again.err, UNREADABLE);
+      const now = resetPayloads(s);
+      expectOldFilesKept("main payloads", old.main, now.main);
+      expectOldFilesKept("addon payloads", old.addons, now.addons);
+      expectEqual("payload files after the restart", Object.keys(now.main).sort(), ["1-3-1795500000.scl", "1-3.scl"]);
+      expectEqual("addon payload files after the restart", Object.keys(now.addons).sort(), ["1-1-1795500000.scl", "1-1.scl"]);
+      expectEqual("level after the restart", resetLevel(s), 7);
+      expectEqual("sessions after the restart", resetSessions(s), 6);
+      const marks = readState(s);
+      const key = Object.keys(marks).find((k) => k.endsWith("Scarlet.lua") && k.includes("E2ERESET"));
+      expectEqual("the marks of the store", [marks[key], marks[`${key}#t`], marks[`${key}#since`], marks[`${key}#bad`]], [3, 1795514400, 3, 1]);
+    },
+  },
+  {
+    lane: "cli",
+    name: "a second export after the store started over reads nothing new",
+    run(ctx) {
+      const s = ctx.site.reset;
+      const before = resetPayloads(s);
+      const run = exportSite(ctx, s);
+      expectEqual("exit code", run.code, 0);
+      expectMatch("the output", run.out, /no new chunks \(1 SavedVariables file\(s\), 1 chunk\(s\) failed to decode\)/);
+      expectNoMatch("the output", run.out, /started over/);
+      expectEqual("payload files after the second export", resetPayloads(s), before);
+      expectEqual("sessions after the second export", resetSessions(s), 6);
+    },
+  },
+  {
+    lane: "cli",
+    name: "a state.json from before the store's times were kept is migrated, and still reads a store that started over",
+    run(ctx) {
+      const s = ctx.site.legacy;
+      writeReset(s.wow, "before");
+      expectEqual("exit code of the first export", exportSite(ctx, s).code, 0);
+      const old = resetPayloads(s);
+      dropNewMarks(s);
+      for (const key of Object.keys(readState(s))) if (NEW_MARKS.test(key)) throw mismatch("a state.json in the old shape", "no marks with times", key);
+
+      const migrated = exportSite(ctx, s);
+      expectEqual("exit code of the export that migrates", migrated.code, 0);
+      expectMatch("the export that migrates", migrated.out, /no new chunks/);
+      expectNoMatch("the export that migrates", migrated.out, /started over/);
+      expectEqual("payload files after the migration", resetPayloads(s), old);
+      const key = Object.keys(readState(s)).find((k) => k.endsWith("Scarlet.lua") && k.includes("E2ERESET"));
+      expectEqual("the marks of the store after the migration", [readState(s)[key], readState(s)[`${key}#t`], readState(s)[`${key}#addons#t`]], [3, 1795414400, 1795400000]);
+
+      dropNewMarks(s);
+      writeReset(s.wow, "after");
+      const again = exportSite(ctx, s);
+      expectEqual("exit code after the store started over", again.code, 0);
+      expectMatch("the export of the new store", again.out, /Reset-Fixture: 3 chunks, 9 events/);
+      expectMatch("the line for the store", again.out, RESTARTED);
+      expectMatch("the line for the addon store", again.out, ADDONS_RESTARTED);
+      const now = resetPayloads(s);
+      expectOldFilesKept("main payloads", old.main, now.main);
+      expectOldFilesKept("addon payloads", old.addons, now.addons);
+      expectEqual("payload files after the restart", Object.keys(now.main).sort(), ["1-3-1795500000.scl", "1-3.scl"]);
+      expectEqual("level after the restart", resetLevel(s), 7);
+      expectEqual("sessions after the restart", resetSessions(s), 6);
+      const last = exportSite(ctx, s);
+      expectMatch("the export after that", last.out, /no new chunks/);
+      expectEqual("payload files after the export after that", resetPayloads(s), now);
+    },
+  },
+  {
+    lane: "cli",
+    name: "a clock that stepped back between two chunks reads nothing again, and a store that started over after that is still read",
+    run(ctx) {
+      const s = ctx.site.clock;
+      writeClock(s.wow, "before");
+      const first = exportSite(ctx, s);
+      expectEqual("exit code", first.code, 0);
+      expectMatch("the first export", first.out, /Clock-Fixture: 2 chunks, 6 events/);
+      expectNoMatch("the first export", first.out, /started over/);
+      const kept = keptFiles(s, CLOCK.name);
+      expectEqual("payload files of the first export", Object.keys(kept.payloads), ["9-10.scl"]);
+      const { marks, key } = storeMarks(s, CLOCK.account);
+      expectEqual("the marks after the first export", [marks[key], marks[`${key}#t`]], [10, 1795600200]);
+
+      for (const nth of ["second", "third"]) {
+        const again = exportSite(ctx, s);
+        expectEqual(`exit code of the ${nth} export`, again.code, 0);
+        expectMatch(`the ${nth} export`, again.out, /no new chunks/);
+        expectNoMatch(`the ${nth} export`, again.out, /started over/);
+        expectEqual(`files after the ${nth} export`, keptFiles(s, CLOCK.name), kept);
+        const now = storeMarks(s, CLOCK.account);
+        expectEqual(`the marks after the ${nth} export`, [now.marks[now.key], now.marks[`${now.key}#t`]], [10, 1795600200]);
+        expectEqual(`restart marks after the ${nth} export`, Object.keys(now.marks).filter((k) => /#(?:restart|since)$/.test(k)), []);
+      }
+
+      writeClock(s.wow, "after");
+      const restarted = exportSite(ctx, s);
+      expectEqual("exit code after the store started over", restarted.code, 0);
+      expectMatch("the export of the new store", restarted.out, /Clock-Fixture: 2 chunks, 6 events/);
+      expectMatch("the line for the store", restarted.out, /The game's Scarlet store started over on [A-Z][a-z]{2} \d{1,2}(?: \d{4})?; 2 recordings read since\./);
+      const now = keptFiles(s, CLOCK.name);
+      expectOldFilesKept("payloads", kept.payloads, now.payloads);
+      expectEqual("payload files after the restart", Object.keys(now.payloads).sort(), ["1-2.scl", "9-10.scl"]);
+      const after = storeMarks(s, CLOCK.account);
+      expectEqual("the marks after the restart", [after.marks[after.key], after.marks[`${after.key}#t`], after.marks[`${after.key}#since`]], [2, 1795700600, 2]);
+      const last = exportSite(ctx, s);
+      expectMatch("the export after that", last.out, /no new chunks/);
+      expectEqual("files after the export after that", keptFiles(s, CLOCK.name), now);
+    },
+  },
+  {
+    lane: "cli",
+    name: "a store that started over, first seen after its seq passed the old mark and with one chunk of the old store written by a clock days ahead, is read in full once",
+    run: (ctx) => expectRestartAfterClockAhead(ctx, ctx.site.ahead, { withoutHighestQTime: false }),
+  },
+  {
+    lane: "cli",
+    name: "a state.json that kept the highest start time but not the time of the highest chunk still reads that restart",
+    run: (ctx) => expectRestartAfterClockAhead(ctx, ctx.site.aheadOld, { withoutHighestQTime: true }),
+  },
+  {
+    lane: "cli",
+    name: "a state.json from before the times were kept does not read lines with an empty field again",
+    run(ctx) {
+      const s = ctx.site.blank;
+      writeBlank(s.wow);
+      const first = exportSite(ctx, s);
+      expectEqual("exit code", first.code, 0);
+      expectMatch("the first export", first.out, /Blank-Fixture: 2 chunks, 9 events/);
+      expectMatch("the first export of the addon stream", first.out, /Blank-Fixture: 1 addon chunks, 2 addon lines/);
+      const kept = keptFiles(s, BLANK.name);
+      dropNewMarks(s);
+      for (const key of Object.keys(readState(s))) if (NEW_MARKS.test(key)) throw mismatch("a state.json in the old shape", "no marks with times", key);
+
+      const migrated = exportSite(ctx, s);
+      expectEqual("exit code of the export after the upgrade", migrated.code, 0);
+      expectMatch("the export after the upgrade", migrated.out, /no new chunks/);
+      expectNoMatch("the export after the upgrade", migrated.out, /started over|Blank-Fixture: \d+ (?:addon )?chunks/);
+      expectEqual("files after the export after the upgrade", keptFiles(s, BLANK.name), kept);
+      const { marks, key } = storeMarks(s, BLANK.account);
+      expectEqual("the marks after the upgrade", [marks[key], marks[`${key}#t`], marks[`${key}#addons#t`]], [2, 1795807200, 1795800000]);
+      expectEqual("restart marks after the upgrade", Object.keys(marks).filter((k) => /#(?:restart|since)$/.test(k)), []);
+    },
+  },
+  {
+    lane: "cli",
+    name: "two loads a reload joined count as one session for Long Haul, and a later two-hour session earns no new tier",
+    run(ctx) {
+      const s = ctx.site.joined;
+      writeJoined(s.wow, "reloaded");
+      const first = exportSite(ctx, s);
+      expectEqual("exit code of the first export", first.code, 0);
+      expectMatch("the first export", first.out, /Joined-Fixture: 2 chunks/);
+      expectEqual("two-hour sessions after 1 h and a /reload and 1 h", longHaul(s), 1);
+      expectEqual("what the export kept of the joined rows", JSON.parse(read(path.join(s.out, JOINED.name, "joins.json"))), { 1796000000: 1796000000, 1796003610: 1796000000 });
+      const feats = read(path.join(s.wow, "_forever_", "Interface", "AddOns", "ScarletData", "Feats.lua"));
+      expectMatch("Feats.lua counts the joined session", feats, /\["long-haul"\] = \{ v = 1,/);
+
+      writeJoined(s.wow, "later");
+      const later = exportSite(ctx, s);
+      expectEqual("exit code of the later export", later.code, 0);
+      expectMatch("the later export", later.out, /Joined-Fixture: 1 chunks/);
+      expectEqual("two-hour sessions after a single two-hour session as well", longHaul(s), 2);
+      expectEqual("feats earned by the two-hour session", newestRecapEarned(s).filter((key) => key === "long-haul"), []);
+    },
+  },
+  {
+    lane: "cli",
+    name: "loads the addon left unmarked keep counting one by one",
+    run(ctx) {
+      const s = ctx.site.joinedOld;
+      writeJoined(s.wow, "reloaded", { marked: false });
+      expectEqual("exit code of the export", exportSite(ctx, s).code, 0);
+      expectEqual("two-hour sessions after two unmarked one-hour loads", longHaul(s), 0);
+      if (fs.existsSync(path.join(s.out, JOINED.name, "joins.json"))) throw mismatch("joins.json for rows without o", "no file", "a file");
+      writeJoined(s.wow, "later", { marked: false });
+      expectEqual("exit code of the later export", exportSite(ctx, s).code, 0);
+      expectEqual("two-hour sessions once a single one is recorded", longHaul(s), 1);
+      expectEqual("feats earned by that session", newestRecapEarned(s).filter((key) => key === "long-haul"), ["long-haul"]);
+    },
+  },
+  {
+    lane: "cli",
+    name: "a SavedVariables file with a signed exponent in a number is read",
+    run(ctx) {
+      const s = ctx.site.floats;
+      writeJoined(s.wow, "reloaded", { floats: true });
+      const run = exportSite(ctx, s);
+      expectEqual("exit code of the export", run.code, 0);
+      expectNoMatch("the export", run.out + run.err, /skipping|bad number/);
+      expectMatch("the export", run.out, /Joined-Fixture: 2 chunks/);
+      expectEqual("two-hour sessions", longHaul(s), 1);
+    },
+  },
+  {
+    lane: "cli",
+    name: "an upload carries the skills header line in the professions part and in no other",
+    async run(ctx) {
+      const s = ctx.site.upload;
+      writeTrades(s.wow, ctx.now);
+      expectEqual("exit code of the export", exportSite(ctx, s).code, 0);
+      const uploads = await listenUploads();
+      const settings = path.join(s.home, "settings.json");
+      fs.mkdirSync(s.home, { recursive: true });
+      const env = { ...process.env, SCARLET_UPLOAD_CRED: `Scarlet e2e ${process.pid}` };
+      const upload = (...args) =>
+        new Promise((done) => {
+          const child = spawn(ctx.cli, ["upload", ...args, "--out", s.out, "--settings", settings], { env, timeout: 60_000, windowsHide: true });
+          const said = { code: null, out: "", err: "" };
+          child.stdout.on("data", (piece) => (said.out += piece));
+          child.stderr.on("data", (piece) => (said.err += piece));
+          child.on("close", (code) => done({ ...said, code }));
+        });
+      try {
+        expectEqual("exit code of turning uploading on", (await upload("set", "--enable", "--server", uploads.url)).code, 0);
+        const sent = await upload("sync", "--character", upgraded(ctx.now).name);
+        expectEqual(`exit code of the upload (${sent.err})`, sent.code, 0);
+        expectMatch("the upload", sent.out, /\d+ parts of 2 sessions/);
+      } finally {
+        await upload("forget-identity");
+        uploads.server.close();
+      }
+      const grouped = uploads.parts.map((text) => ({ group: text.split("\n")[0].split("\t")[4], lines: text.split("\n").slice(1).filter(Boolean).map((line) => line.split("\t").slice(1)) }));
+      const headers = (group) => grouped.filter((part) => part.group === group).flatMap((part) => part.lines.filter(([code]) => code === "SV"));
+      expectEqual("the skills header lines in the professions parts", headers("professions").sort(), [["SV", "Professions", "0", ""], ["SV", "Professions", "1", ""], ["SV", "Weapon Skills", "0", "6"], ["SV", "Weapon Skills", "0", "6"]].sort());
+      expectEqual("skills header lines in any other part", grouped.filter((part) => part.group !== "professions").flatMap((part) => part.lines.filter(([code]) => code === "SV")), []);
+    },
+  },
+  {
+    lane: "cli",
+    name: "a haul's sales are credited to the session it was looted or crafted in, and the sales add up to the copper",
+    run(ctx) {
+      const s = ctx.site.sales;
+      writeSales(s.wow, ctx.now);
+      expectEqual("exit code of the export", exportSite(ctx, s).code, 0);
+      const report = scarlet(ctx, "sales", "--out", s.out);
+      expectEqual(`exit code of sales (${report.err})`, report.code, 0);
+      expectMatch(
+        "the sales report",
+        report.out,
+        /Sales-Fixture\s+sales\s+4 auction, 2 vendor, 0 auction notices without money\s+total\s+0g 62s 55c\s+attributed\s+0g 57s 80c\s+unattributed\s+0g 04s 75c\s+conservation exact\s+sold in the session it came from 0g 02s 00c\s+session .* sold later 0g 44s 80c \(auction 0g 41s 80c, vendor 0g 03s 00c\), 0 unsold\s+session .* sold later 0g 11s 00c \(auction 0g 09s 00c, vendor 0g 02s 00c\), 0 unsold/,
+      );
+      const recaps = JSON.parse(read(path.join(s.out, "Sales-Fixture", "recaps.json")));
+      expectEqual("the sessions of the recaps", recaps.length, 3);
+      expectEqual("sold later by session, newest first", recaps.map((r) => r.sold_later ?? null), [null, { auction: 900, vendor: 200, held: 0 }, { auction: 4180, vendor: 300, held: 0 }]);
+      const lua = read(path.join(s.wow, "_forever_", "Interface", "AddOns", "ScarletData", "Recaps.lua"));
+      expectMatch("sold_later in Recaps.lua", lua, /sold_later=\{[^}]*auction=4180[^}]*\}/);
+    },
+  },
+  {
+    lane: "cli",
     name: "a bad invocation fails loudly",
     run(ctx) {
       const unknown = scarlet(ctx, "bogus", "--wow", ctx.site.cli.wow, "--out", ctx.site.cli.out);
       if (unknown.code === 0) throw mismatch("exit code of an unknown command", "not 0", "0");
-      expectMatch("the message for an unknown command", unknown.err, /unknown command 'bogus' \(use export, watch, logs or upload\)/);
+      expectMatch("the message for an unknown command", unknown.err, /unknown command 'bogus' \(use export, watch, logs, sales or upload\)/);
       const bare = scarlet(ctx);
       expectEqual("exit code with no command", bare.code, 2);
-      expectMatch("the usage line", bare.err, /usage: scarlet <export\|watch\|logs\|upload>/);
+      expectMatch("the usage line", bare.err, /usage: scarlet <export\|watch\|logs\|sales\|upload>/);
     },
   },
   {
@@ -297,10 +832,9 @@ const CHECKS = [
     async run(ctx) {
       await startApp(ctx);
       const page = await ctx.app.evaluate(
-        `({ items: document.querySelectorAll("#nav .item").length, classEntryHidden: document.querySelector('#nav .item[data-key="classpage"]').hidden, title: document.querySelector("#pagetitle").textContent, ver: document.querySelector("#ver").textContent })`,
+        `({ items: document.querySelectorAll("#nav .item").length, title: document.querySelector("#pagetitle").textContent, ver: document.querySelector("#ver").textContent })`,
       );
-      expectEqual("items in the nav", page.items, VIEWS.length + 1);
-      expectEqual("the class entry is hidden while the site has no page", page.classEntryHidden, true);
+      expectEqual("items in the nav", page.items, new Set(VIEWS.map((v) => v.key)).size);
       expectNoMatch("the page title", page.title, /^boot:/);
       expectEqual("the version", page.ver, "dev");
     },
@@ -315,27 +849,309 @@ const CHECKS = [
       expectEqual("sessions in app_state", store.sessions, 3);
       const foot = await app.evaluate(`document.querySelector("#foot").textContent`);
       expectMatch("the foot of the nav", foot, new RegExp(`${CHARACTERS.length} ${CHARACTERS.length === 1 ? "character" : "characters"}`));
+      expectMatch("the foot says uploading is off", foot, /Uploading is off/);
     },
   },
-  ...VIEWS.map(({ key, shows, never }) => ({
+  ...VIEWS.map(({ key, hash = key, shows, never }) => ({
     lane: "app",
-    name: `${key} shows the selected character`,
+    name: `${hash} shows the selected character`,
     async run(ctx) {
       const app = running(ctx);
       await selectCharacter(app, TESTA);
-      await open(app, key, shows, OTHER_CHARACTER_ONLY.has(key) ? OTHER_CHARACTER : null);
-      expectNoMatch(`${key} shows its empty state`, await app.evaluate(BODY), never);
+      await open(app, key, shows, OTHER_CHARACTER_ONLY.has(key) ? OTHER_CHARACTER : null, hash);
+      expectNoMatch(`${hash} shows its empty state`, await app.evaluate(BODY), never);
     },
   })),
+  {
+    lane: "app",
+    name: "old addresses land on the view that replaced them",
+    async run(ctx) {
+      const app = running(ctx);
+      await selectCharacter(app, TESTA);
+      for (const [old, now] of OLD_ADDRESSES) {
+        await app.evaluate(`location.hash = ${JSON.stringify(old)}`);
+        await app.until(`location.hash === ${JSON.stringify(`#${now}`)}`, `${old} lands on ${now}`);
+      }
+      await selectCharacter(app, "");
+      await app.evaluate(`location.hash = "overview"`);
+      await app.until(`location.hash === "#characters"`, "overview with no character picked lands on characters");
+      await selectCharacter(app, TESTA);
+    },
+  },
+  {
+    lane: "app",
+    name: "the component sheet draws every component",
+    async run(ctx) {
+      const app = running(ctx);
+      await app.evaluate(`location.hash = "system"`);
+      await app.until(`/Feat crest: the shield is the scope/.test(${BODY}) && /Link entry points/.test(${BODY})`, "the component sheet shows its sections");
+      const drawn = await app.evaluate(`({ crests: document.querySelectorAll("#body .sc-crest svg").length, charts: document.querySelectorAll("#body svg.sc-svg").length, cmp: document.querySelectorAll("#body .sc-cmp").length, rings: document.querySelectorAll("#body .sc-ring svg").length, active: document.querySelector("#nav .item.active")?.dataset.key ?? null })`);
+      expectEqual("the component sheet has no nav entry", drawn.active, null);
+      if (drawn.crests < 19 || drawn.charts < 3 || drawn.cmp < 3 || drawn.rings < 1) throw mismatch("components on the sheet", "19 crests, 3 charts, 3 compare strips, a ring", JSON.stringify(drawn));
+    },
+  },
   {
     lane: "app",
     name: "the run summary shows the run around a session",
     async run(ctx) {
       const app = running(ctx);
       await selectCharacter(app, PROBE);
-      const shows = /^(?=.*Testa Fixture)(?=.*level 6)(?=.*A Threat Within)(?=.*1,605 Experience)(?=.* 2 Kills)(?!.*Probe Lane)/;
+      const shows = /^(?=.*Level 5 to 6 in Elwynn Forest)(?=.*Testa Fixture)(?=.*1,605 XP in)(?=.*2 kills in)(?=.*Experience every 5 minutes)(?=.*Killed most)(?=.*Levels, deaths and feats)(?!.*Probe Lane)/;
       await app.evaluate(`location.hash = "sessions/1795000000000-1795000130000"`);
       await app.until(`${patternExpression(shows)}.test(${BODY})`, `the run summary shows ${shows}`);
+    },
+  },
+  {
+    lane: "app",
+    name: "the Character page leads with progress to the level cap and a Records row, and a session page shows its pace",
+    async run(ctx) {
+      const app = running(ctx);
+      await selectCharacter(app, TESTA);
+      await open(app, "character", /Records/);
+      const drawn = await app.evaluate(`({ levelBar: document.querySelectorAll("#body .goals-sheet .sc-goal.lg .sg-t > i").length, figure: document.querySelector("#body .goals-sheet .sc-goal.lg .sg-h")?.textContent.replace(/\\s+/g, " ").trim() ?? "", records: document.querySelectorAll("#body .goals-sheet .sc-record").length, first: document.querySelector("#body .goals-sheet > section")?.querySelector("h2")?.textContent ?? "" })`);
+      expectEqual("the level goal figure", drawn.figure, "6 / 60");
+      expectEqual("goal bars for the level", drawn.levelBar, 1);
+      expectEqual("the first module of the Character page", drawn.first, "Level");
+      if (drawn.records < 1) throw mismatch("tiles in the Records row", "at least one", String(drawn.records));
+      await app.evaluate(`location.hash = "sessions/1795000000000-1795000130000"`);
+      await app.until(`document.querySelectorAll("#body .sc-pace").length > 0`, "the session page shows its pace tiles");
+      const pace = await app.evaluate(`[...document.querySelectorAll("#body .sc-pace")].map((p) => p.innerText.replace(/\\s+/g, " ").trim())`);
+      if (!pace.some((p) => /Under 15 minutes|of 3 sessions to compare|Middle half/.test(p))) throw mismatch("a pace tile's comparison state", "Under 15 minutes, N of 3 sessions to compare or Middle half", JSON.stringify(pace));
+    },
+  },
+  {
+    lane: "app",
+    name: "the Characters page draws each character's progress to its caps and a gold goal",
+    async run(ctx) {
+      const app = running(ctx);
+      await selectCharacter(app, "");
+      await open(app, "characters", /Last session/);
+      const drawn = await app.evaluate(`({ cards: document.querySelectorAll("#body .ch-card").length, levels: [...document.querySelectorAll("#body .ch-card .ch-caps .sc-goal .sg-n")].map((n) => n.textContent.replace(/\\s+/g, " ").trim()), gold: document.querySelectorAll("#body #r-gold-goals .sc-goal, #body #r-gold-goals .gold-best").length })`);
+      expectEqual("character cards", drawn.cards, CHARACTERS.length);
+      for (const level of ["6 / 60", "3 / 60"]) if (!drawn.levels.includes(level)) throw mismatch("a card's level goal", level, JSON.stringify(drawn.levels));
+      if (drawn.gold < 1) throw mismatch("goals under the gold figure", "at least one", String(drawn.gold));
+    },
+  },
+  {
+    lane: "app",
+    name: "the Loot page draws a goal for a notable drop not yet received",
+    async run(ctx) {
+      const app = running(ctx);
+      await selectCharacter(app, "");
+      await open(app, "loot", /Drop rates/);
+      const drawn = await app.evaluate(`[...document.querySelectorAll("#body .lt-chase .lt-miss")].map((g) => g.innerText.replace(/\\s+/g, " ").trim())`);
+      if (!drawn.some((g) => /Wool Cloth/.test(g) && /^Wool Cloth 1 of 1 corpse$/.test(g))) throw mismatch("a row for Wool Cloth dropped and not received", "Wool Cloth 1 of 1 corpse", JSON.stringify(drawn));
+    },
+  },
+  {
+    lane: "app",
+    name: "the Items page draws the value held against its best and each item's farmed total",
+    async run(ctx) {
+      const app = running(ctx);
+      await selectCharacter(app, "");
+      await open(app, "items", /Value held/);
+      const drawn = await app.evaluate(`({ goal: document.querySelector("#body .it .sc-tile")?.innerText.replace(/\\s+/g, " ").trim() ?? "", farmed: [...document.querySelectorAll("#body .it-farm")].map((n) => n.textContent.trim()) })`);
+      if (!/^Carried by characters 4s ?50c Best 4s ?50c · .* Priced: 1 of 2 kinds$/.test(drawn.goal)) throw mismatch("the value held", "Carried by characters 4s 50c Best 4s 50c · day Priced: 1 of 2 kinds", drawn.goal);
+      expectEqual("a goal bar on the value held", await app.evaluate(`document.querySelectorAll("#body .it .sc-goal").length`), 0);
+      if (!drawn.farmed.includes("3 looted")) throw mismatch("the farmed total of Linen Cloth", "3 looted", JSON.stringify(drawn.farmed));
+    },
+  },
+  {
+    lane: "app",
+    name: "the Legacy page draws the three trees from the snapshot, locked placeholders, the arrows between talents and each talent once as a goal",
+    async run(ctx) {
+      const app = running(ctx);
+      await selectCharacter(app, TESTA);
+      await open(app, "legacy", /Earned/);
+      expectEqual("the points earned", (await text(app, "#body .legacy-sheet .leg-earned"))[0], "Earned 2 / 65 3%");
+      expectEqual("the points bar", await app.evaluate(`document.querySelector("#body .legacy-sheet .leg-pips").getAttribute("aria-label")`), "2 of 65 points earned, 0 spent, 2 to spend");
+      expectEqual("the trees", await text(app, "#body .tf-tab[data-tree] h3"), ["Professions · 0 points", "Adventure · 0 points", "Progression · 0 points"]);
+      expectEqual("rank texts that differ only in numbers read as one line, the held rank's number in bold", await app.evaluate(`(() => { const card = document.querySelector('#body .leg-card[data-node="110313"]'); return [...card.querySelectorAll(".leg-texts li")].map((li) => [li.textContent, [...li.querySelectorAll("b")].map((b) => b.textContent)]); })()`), [["Increases the duration of beneficial effects from eating food by 33/67/100%.", ["33"]]]);
+      expectEqual("slots drawn: 7 talents and 2 placeholders in each of 3 trees", await app.evaluate(`[document.querySelectorAll("#body .tf-slot").length, document.querySelectorAll("#body .tf-slot.locked").length]`), [27, 6]);
+      expectEqual("a talent never taken is drawn untaken", await app.evaluate(`document.querySelector('#body .tf-slot[data-node="110316"]').getAttribute("aria-label") + "|" + document.querySelector('#body .tf-slot[data-node="110316"]').dataset.state`), "Permanence, rank 0 of 2|untaken");
+      expectEqual("Gourmand holds its rank, shown before its icon arrives", await app.evaluate(`(() => { const s = document.querySelector('#body .tf-slot[data-node="110313"]'); return [s.getAttribute("aria-label"), s.dataset.state, s.querySelector(".tf-rank").textContent, s.querySelector(".tf-init").textContent]; })()`), ["Gourmand, rank 1 of 3", "partial", "1/3", "G"]);
+      expectEqual("the arrow from Gourmand to Permanence is lit by Gourmand's rank", await app.evaluate(`document.querySelector('#body .tf-arrow[data-from="110313"][data-to="110316"]')?.classList.contains("lit")`), true);
+      expectEqual("an arrow between untaken talents is drawn unlit", await app.evaluate(`document.querySelector('#body .tf-arrow[data-from="110315"][data-to="110309"]')?.classList.contains("lit")`), false);
+      expectEqual("the goals outside the points head", await text(app, "#body .sc-goal"), ["Gourmand 1 / 3 33% Next rank costs 1 · Can afford"]);
+      for (let waited = 0; waited < 3000 && !ctx.website.icons.length; waited += 100) await sleep(100);
+      expectEqual("the icon of Gourmand was asked for by its id alone", ctx.website.icons.includes("GET /spell-icons/134020.png"), true);
+    },
+  },
+  {
+    lane: "app",
+    name: "the Talents page draws each tab as the in-game frame: untaken talents, ranks, arrows and a timeline by level",
+    async run(ctx) {
+      const app = running(ctx);
+      await selectCharacter(app, TESTA);
+      await open(app, "character", /Points spent/, null, "character/talents");
+      expectEqual("the points goal: 3 spent and the 1 unspent point; the tabs' own available counts (0 and 3, the other tabs' points) are not points to spend", (await text(app, "#body .points-head .sc-goal.lg"))[0], "Points spent 3 / 4 75%");
+      expectEqual("the split across the tabs", await text(app, "#body .tab-split .sc-key span"), ["Arms 3", "Fury 0"]);
+      expectEqual("the tabs", await text(app, "#body .tf-tab h3"), ["Arms · 3 points", "Fury · 0 points"]);
+      const slots = await app.evaluate(`[...document.querySelectorAll("#body .tf-slot")].map((s) => [s.dataset.node, s.dataset.state, s.getAttribute("aria-label"), s.querySelector(".tf-rank")?.textContent ?? "", s.style.left, s.style.top])`);
+      expectEqual("every visible node of both tabs, on the grid: the typo'd 33300 reads as row 2", slots, [
+        ["9001", "partial", "Improved Heroic Strike, rank 2 of 3", "2/3", "0px", "0px"],
+        ["9002", "maxed", "Deflection, rank 2 of 2", "2/2", "0px", "72px"],
+        ["9003", "untaken", "Overpower, rank 0 of 1", "0/1", "72px", "72px"],
+        ["9004", "untaken", "Slam, rank 0 of 1. Choice of Slam or Whirlwind", "0/1", "216px", "144px"],
+        ["9010", "untaken", "Rampage, rank 0 of 1", "0/1", "0px", "0px"],
+        ["9011", "untaken", "Bloodthirst, rank 0 of 2", "0/2", "72px", "144px"],
+      ]);
+      expectEqual("the arrows: lit from a talent that holds a rank, unlit from one that holds none", await app.evaluate(`[...document.querySelectorAll("#body .tf-arrow")].map((a) => [a.dataset.from, a.dataset.to, a.classList.contains("lit")])`), [["9001", "9002", true], ["9010", "9011", false]]);
+      const picks = await text(app, "#body .tp-pick");
+      if (!picks.some((p) => /^I Improved Heroic Strike Picked · point 4 · Arms · .* 1→2\/3$/.test(p))) throw mismatch("the pick on the timeline", "I Improved Heroic Strike Picked · point 4 · Arms ... 1→2/3", JSON.stringify(picks));
+      expectEqual("the timeline groups by level", await text(app, "#body .tp-lv"), ["Level 6"]);
+    },
+  },
+  {
+    lane: "app",
+    name: "the Stats page draws records, the latest run's pace and the rates run by run, and a record opens its run",
+    async run(ctx) {
+      const app = await openGrind(ctx, "stats", /Records/);
+      const records = await text(app, "#body .stats-goals .sc-record");
+      for (const want of [/^Most XP in a session 3,000 /, /^Most kills in a session 10 /, /^Longest session 25m /]) {
+        if (!records.some((r) => want.test(r))) throw mismatch("a record tile", String(want), JSON.stringify(records));
+      }
+      const paces = await text(app, "#body .stats-goals .sc-pace");
+      if (!paces.some((p) => /^Experience New best for levels \d+.\d+ 7,200an hour 3,000 XP in 25m/.test(p))) throw mismatch("the experience pace of the latest run", "New best, 7,200an hour, 3,000 XP in 25m", JSON.stringify(paces));
+      const sparks = await app.evaluate(`document.querySelectorAll("#body .stats-goals .stat-trend .sc-spark").length`);
+      if (sparks < 2) throw mismatch("trend lines under the rates", "at least 2", String(sparks));
+      await app.evaluate(`[...document.querySelectorAll("#body .stats-goals .sc-record")].find((r) => /Most XP/.test(r.innerText)).click()`);
+      await app.until(`/3,000 XP in 25m/.test(${BODY})`, "the record opens the run with its experience");
+    },
+  },
+  {
+    lane: "app",
+    name: "the Activity page draws the longest day, week and streak, this week against earlier weeks, and the current streak",
+    async run(ctx) {
+      const app = await openGrind(ctx, "activity", /Records/);
+      const records = await text(app, "#body .goals-sheet .sc-record");
+      for (const want of [/^Longest day 25m /, /^Most played week 1h 15m /, new RegExp(`^Longest streak 6 days ${shortDay(GRIND.sessions[0].start * 1000)} to ${shortDay(GRIND.sessions[5].start * 1000)}`)]) {
+        if (!records.some((r) => want.test(r))) throw mismatch("a record tile", String(want), JSON.stringify(records));
+      }
+      const pace = (await text(app, "#body .goals-sheet .sc-pace"))[0] ?? "";
+      if (new Date().getDay() === 1) expectEqual("this week's pace tile on a Monday", pace, "");
+      else if (!/^Played this week through yesterday .*(Middle half|\d+[smhd]$)/.test(pace)) throw mismatch("this week's tile", "Played this week through yesterday, with Middle half only once 3 weeks exist", pace);
+      expectNoMatch("a comparison before 3 weeks exist", await app.evaluate(BODY), /of 3 weeks to compare/);
+      const streak = (await text(app, "#body .goals-sheet .sc-goal"))[0] ?? "";
+      if (!/^Current streak \d+ days? \/ 6 days?/.test(streak)) throw mismatch("the current streak goal", "Current streak N days / 6 days", streak);
+      await app.evaluate(`[...document.querySelectorAll("#body .goals-sheet .sc-record")].find((r) => /Longest day/.test(r.innerText)).click()`);
+      await app.until(`/25m/.test(${BODY}) && location.hash.startsWith("#sessions/")`, "the longest day opens its run");
+      await open(app, "activity", /Records/);
+      const week = (await text(app, "#body .goals-sheet .sc-record")).find((r) => /^Most played week /.test(r));
+      const played = week?.match(/^Most played week (\d+h \d+m) /)?.[1];
+      if (!played) throw mismatch("the tile of the most played week", "Most played week 1h 15m", String(week));
+      await app.evaluate(`[...document.querySelectorAll("#body .goals-sheet .sc-record")].find((r) => /Most played week/.test(r.innerText)).click()`);
+      await app.until(`/-days$/.test(location.hash) && document.querySelector("#body .recap")`, "the most played week opens its days");
+      const opened = await app.evaluate(BODY);
+      expectMatch("the opened week's played time", opened, new RegExp(`${SHOWN.grind} · .* · ${played} played`));
+      if (OTHER_GRIND.test(opened)) throw mismatch("the opened week's characters", `only ${SHOWN.grind}`, excerpt(opened));
+      expectEqual("the characters of the opened week", await text(app, "#body .recap .sc-seg button"), []);
+    },
+  },
+  {
+    lane: "app",
+    name: "the Log page heads the list with each run's duration, experience, gold and kills, and a mark where a run set a new best",
+    async run(ctx) {
+      const app = await openGrind(ctx, "log", /Event types/);
+      await app.until(`document.querySelectorAll("#body .lg-cell").length === ${GRIND.sessions.length}`, "a summary for each run");
+      const cells = await text(app, "#body .lg-cell");
+      if (!/^25m .* XP 3,000 Gold 0 Kills 10 New best experience/.test(cells[0])) throw mismatch("the newest run's summary", "25m ... XP 3,000 ... New best experience", cells[0]);
+      if (/New best/.test(cells[cells.length - 1])) throw mismatch("the oldest run's summary", "no New best", cells[cells.length - 1]);
+      await app.evaluate(`document.querySelectorAll("#body .lg-cell")[1].click()`);
+      await app.until(`document.querySelectorAll("#body .lg-cell.on").length === 1`, "a run is picked");
+      await selectCharacter(app, "");
+      await app.until(`document.querySelectorAll("#body .lg-cell").length > 0 && [...document.querySelectorAll("#body .lg-cell")].every((c) => c.innerText.includes(${JSON.stringify(SHOWN.alt)}))`, "a summary of both characters");
+      expectEqual("summaries of both characters: one for each WoW run, not for each session", (await text(app, "#body .lg-cell")).length, GRIND.sessions.length);
+      const account = await text(app, "#body .lg-cell");
+      if (!account.every((c) => new RegExp(`^30m .* ${SHOWN.grind}, ${SHOWN.alt} XP [\\d,]+ Gold 0 Kills 20`).test(c)) || !/XP 6,000 /.test(account[0])) throw mismatch("a WoW run of both characters", `30m ... ${SHOWN.grind}, ${SHOWN.alt} XP 6,000 Gold 0 Kills 20 for the newest`, JSON.stringify(account));
+      await selectCharacter(app, GRIND.name);
+    },
+  },
+  {
+    lane: "app",
+    name: "the run summary carries one titled recap for each character",
+    async run(ctx) {
+      const app = running(ctx);
+      const summary = await app.evaluate(`(async () => (await import("/bridge.js")).invoke("run_summary", { from: 1795000000000, to: 1795000130000 }))()`);
+      expectEqual("the summary fields", Object.keys(summary).sort(), ["chars", "from", "paces", "played", "recaps", "sessions", "to"]);
+      expectEqual("recaps in the run", summary.recaps.map((r) => r.character), ["Testa-Fixture"]);
+      const recap = summary.recaps[0];
+      expectEqual("the recap title", recap.title, { rule: "level", text: "Level 5 to 6 in Elwynn Forest" });
+      expectEqual("the recap levels", recap.level, [5, 6]);
+      expectEqual("experience by source", [recap.xp.kills, recap.xp.quests], [205, 1400]);
+      expectEqual("the buckets", [recap.buckets.secs, recap.buckets.xp.length, recap.buckets.xp.reduce((a, b) => a + b, 0)], [300, 1, 1605]);
+      expectEqual("each session row has a title", summary.sessions.every((s) => typeof s.title === "string" && s.title.length > 0), true);
+    },
+  },
+  {
+    lane: "app",
+    name: "the sessions list is newest first, steps through sessions, and follows the session mode",
+    async run(ctx) {
+      const app = running(ctx);
+      const file = path.join(ctx.site.app.home, "settings.json");
+      const cards = () => app.evaluate(`[...document.querySelectorAll("#body .sc-sessions .sc-session")].map((c) => c.innerText.replace(/\\s+/g, " "))`);
+      const cardCount = (n, what) => app.until(`document.querySelectorAll("#body .sc-sessions .sc-session").length === ${n}`, what);
+      const press = (text, scope = "#body button") => app.evaluate(`[...document.querySelectorAll(${JSON.stringify(scope)})].find((b) => b.textContent === ${JSON.stringify(text)}).click()`);
+      const modeSaved = async (mode) => {
+        let saved;
+        for (let i = 0; i < 150; i++) {
+          saved = JSON.parse(read(file));
+          if (saved.session_mode === mode) break;
+          await sleep(20);
+        }
+        expectEqual("session_mode in settings.json", saved.session_mode, mode);
+        return saved;
+      };
+      await selectCharacter(app, "");
+      await app.evaluate(`location.hash = "sessions"`);
+      await cardCount(3, "the list shows three WoW runs");
+      const [newest, middle, oldest] = await cards();
+      expectMatch("the newest card", newest, /Probe Lane/);
+      expectMatch("the second card", middle, /2m in Westfall/);
+      expectMatch("the oldest card", oldest, /Level 5 to 6 in Elwynn Forest/);
+
+      await app.evaluate(`document.querySelector("#body .sc-sessions .sc-session").click()`);
+      await app.until(`/^#sessions\\/\\d+-\\d+$/.test(location.hash) && document.querySelector("#body .recap-actions select")`, "a card opens its session page with the session select");
+      const bar = await app.evaluate(`({ older: !!document.querySelector('#body [aria-label="Older session"]'), newer: !!document.querySelector('#body [aria-label="Newer session"]'), options: [...document.querySelectorAll("#body .recap-actions select option")].map((o) => o.textContent) })`);
+      expectEqual("the newest session has an Older button and no Newer button", [bar.older, bar.newer], [true, false]);
+      expectEqual("sessions in the select", bar.options.length, 3);
+      expectMatch("the first option of the select", bar.options[0], /Probe Lane/);
+      await app.evaluate(`document.querySelector('#body [aria-label="Older session"]').click()`);
+      await app.until(`/Level 5 to 6|Westfall/.test(${BODY}) && document.querySelector('#body [aria-label="Newer session"]')`, "Older opens the session before it");
+
+      await app.evaluate(`location.hash = "sessions"`);
+      await cardCount(3, "the list is back");
+      await press("Days", "#body .sc-seg button");
+      await modeSaved("day");
+      await cardCount(3, "Days shows one card for each of the three days");
+      await app.evaluate(`document.querySelector("#body .sc-sessions .sc-session").click()`);
+      await app.until(`/(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) [A-Z][a-z]{2} \\d{1,2}(?: \\d{4})? .* · 1 session · .* played/.test(${BODY})`, "a day's page reads as a day");
+      await app.evaluate(`location.hash = "sessions"`);
+      await cardCount(3, "the list is back in Days");
+      await press("WoW runs", "#body .sc-seg button");
+      await modeSaved("auto");
+      await cardCount(3, "WoW runs shows three cards again");
+
+      const saved = JSON.parse(read(file));
+      fs.writeFileSync(file, JSON.stringify({ ...saved, session_marks: [{ from: 1795000040000, to: 1795000100000 }] }));
+      await press("Manual", "#body .sc-seg button");
+      await modeSaved("manual");
+      await cardCount(1, "Manual shows the one marked session");
+      expectMatch("the marked session's card", (await cards())[0], /1m /);
+      await app.evaluate(`document.querySelector("#body .sc-sessions .sc-session").click()`);
+      await app.until(`/1m played/.test(${BODY}) && /205 XP in/.test(${BODY}) && !/1,605/.test(${BODY})`, "a marked session's page holds only the minute inside it");
+      await app.evaluate(`location.hash = "sessions"`);
+      await cardCount(1, "the list is back in Manual");
+      await press("Start session");
+      await cardCount(2, "Start session adds a card");
+      expectMatch("the card of the running session", (await cards())[0], /In progress/);
+      await app.until(`[...document.querySelectorAll("#body button")].some((b) => b.textContent === "Stop session")`, "Stop session is offered");
+      await press("Stop session");
+      await cardCount(1, "Stop session leaves only the marked session");
+      await press("WoW runs", "#body .sc-seg button");
+      await modeSaved("auto");
+      await cardCount(3, "WoW runs shows three cards after Manual");
+      fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(read(file)), session_marks: [] }));
     },
   },
   {
@@ -344,7 +1160,7 @@ const CHECKS = [
     async run(ctx) {
       const app = running(ctx);
       await selectCharacter(app, TESTA);
-      await open(app, "timeline", /kill Stonetusk Boar/);
+      await open(app, "log", /kill Stonetusk Boar/);
       const search = async (term, shows) => {
         await app.evaluate(`(() => { const q = document.querySelector('#body input[placeholder^="Search"]'); q.value = ${JSON.stringify(term)}; q.dispatchEvent(new Event("input")); })()`);
         await app.until(`${patternExpression(shows)}.test(${BODY})`, `the timeline searched for ${term} shows ${shows}`);
@@ -360,28 +1176,28 @@ const CHECKS = [
       const app = running(ctx);
       await selectCharacter(app, TESTA);
       const spots = (map, ch) => app.evaluate(`(async () => (await import("/bridge.js")).invoke("map_layers", { map: ${map}, ch: ${JSON.stringify(ch)} }))().then((l) => l.deaths.length)`);
-      await open(app, "overview", /Deaths .* 2 deaths\. Killed most by (Fall|Harvest Reaper), 1 time\./);
+      await open(app, "character", /Deaths .* 2 deaths\. Killed most by (Fall|Harvest Reaper), 1 time\./);
       await open(app, "stats", / 2 Deaths /);
-      await open(app, "charts", /What killed you (Fall 1 Harvest Reaper 1|Harvest Reaper 1 Fall 1) /);
+      await open(app, "stats", /What killed you (Fall 1 Harvest Reaper 1|Harvest Reaper 1 Fall 1) /);
       expectEqual("death places of Testa in Westfall", await spots(WESTFALL, TESTA), 2);
       const killers = JSON.parse(read(path.join(ctx.site.app.out, TESTA, "overview.json"))).killers;
       expectEqual("killers in Testa-Fixture/overview.json", JSON.stringify(killers.map((k) => `${k.name} ${k.n}`).sort()), JSON.stringify(["Fall 1", "Harvest Reaper 1"]));
       await selectCharacter(app, PROBE);
-      await open(app, "overview", /Deaths .* 1 death\. Killed most by Kobold Vermin, 1 time\./, /2 deaths/);
+      await open(app, "character", /Deaths .* 1 death\. Killed most by Kobold Vermin, 1 time\./, /2 deaths/);
       await open(app, "stats", / 1 Deaths /);
-      await open(app, "charts", /What killed you Kobold Vermin 1 /, /Kobold Vermin 2/);
+      await open(app, "stats", /What killed you Kobold Vermin 1 /, /Kobold Vermin 2/);
       expectEqual("death places of Probe in Elwynn", await spots(ELWYNN, PROBE), 1);
     },
   },
   {
     lane: "app",
-    name: "feats sends nothing while uploading is off, and leads to the website settings",
+    name: "feats are counted locally and send nothing while uploading is off, and lead to the website settings",
     async run(ctx) {
       const app = running(ctx);
       await selectCharacter(app, TESTA);
-      await open(app, "feats", FEATS_OFF);
+      await open(app, "feats", FEATS_LOCAL);
       await selectCharacter(app, "");
-      await open(app, "feats", FEATS_OFF);
+      await open(app, "feats", FEATS_LOCAL_ALL);
       await sleep(300);
       expectEqual("requests the website address received", ctx.website.seen, []);
       await app.evaluate(`[...document.querySelectorAll("#body button")].find((b) => b.textContent === "Website settings").click()`);
@@ -390,13 +1206,76 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the feats page search and collection chips narrow the account block and the character rows",
+    async run(ctx) {
+      const app = running(ctx);
+      await selectCharacter(app, "");
+      await open(app, "feats", FEATS_LOCAL_ALL);
+      const feats = () => app.evaluate(`document.querySelectorAll("#body .feats-account .sc-wall li").length`);
+      const blocks = () => app.evaluate(`[...document.querySelectorAll("#body .feats-block")].filter((b) => !b.hidden).length`);
+      const settle = (expression, label) => app.until(expression, label);
+      const all = await feats();
+      const rows = await blocks();
+      if (!(all > 1)) throw new Error(`the account block shows ${all} feats`);
+      const chips = await app.evaluate(`[...document.querySelectorAll("#body .feats-view > .feats-controls .sc-chipbtn")].map((b) => b.textContent)`);
+      if (!/^All \d+$/.test(chips[0]) || Number(chips[0].slice(4)) < all) throw new Error(`the first chip reads ${chips[0]}, the account block shows ${all}`);
+      if (chips.length < 3) throw new Error(`only ${chips.length} chips: ${chips}`);
+      await app.evaluate(`(() => {
+        const input = document.querySelector("#body .feats-view > .feats-controls input");
+        input.value = "zzzz";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+      await settle(`document.querySelectorAll("#body .feats-account .sc-wall li").length === 0 && /No feats match\\./.test(${BODY})`, "a search with no match shows No feats match.");
+      expectEqual("blocks left with nothing matching", await blocks(), 0);
+      const name = await app.evaluate(`(() => {
+        const input = document.querySelector("#body .feats-view > .feats-controls input");
+        input.value = "";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        return document.querySelector("#body .feats-account .sc-wall li button").title.slice(0, 4).toLowerCase();
+      })()`);
+      await settle(`document.querySelectorAll("#body .feats-account .sc-wall li").length === ${all}`, "clearing the search restores every feat");
+      await app.evaluate(`(() => {
+        const input = document.querySelector("#body .feats-view > .feats-controls input");
+        input.value = ${JSON.stringify(name)};
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+      await settle(`(() => { const n = document.querySelectorAll("#body .feats-account .sc-wall li").length; return n > 0 && n < ${all}; })()`, `typing "${name}" narrows the feats`);
+      await app.evaluate(`(() => {
+        const input = document.querySelector("#body .feats-view > .feats-controls input");
+        input.value = "";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+      await settle(`document.querySelectorAll("#body .feats-account .sc-wall li").length === ${all}`, "search cleared");
+      await app.evaluate(`document.querySelectorAll("#body .feats-view > .feats-controls .sc-chipbtn")[1].click()`);
+      await settle(`(() => { const n = document.querySelectorAll("#body .feats-account .sc-wall li").length; return n > 0 && n < ${all}; })()`, "a collection chip narrows the feats");
+      await app.evaluate(`document.querySelectorAll("#body .feats-view > .feats-controls .sc-chipbtn")[0].click()`);
+      await settle(`document.querySelectorAll("#body .feats-account .sc-wall li").length === ${all}`, "All restores every feat");
+      expectEqual("character rows shown again", await blocks(), rows);
+    },
+  },
+  {
+    lane: "app",
+    name: "with motion on, the entrance ends on the numbers reduced motion shows",
+    async run(ctx) {
+      prepareSite(ctx, ctx.site.motion);
+      const moving = await entrancePages(ctx, false);
+      const still = await entrancePages(ctx, true);
+      for (const [key] of ENTRANCE_PAGES) {
+        expectEqual(`the ${key} entrance ran with motion on`, moving.played[key], true);
+        expectEqual(`the ${key} entrance never ran under reduced motion`, still.played[key], false);
+        if (moving.pages[key] !== still.pages[key]) throw mismatch(`${key} after its entrance`, excerpt(still.pages[key]), excerpt(moving.pages[key]));
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "the character filter works",
     async run(ctx) {
       const app = running(ctx);
       await selectCharacter(app, "");
-      await open(app, "overview", new RegExp(`^(?=.*Level target)(?=.*${SHOWN.testa})(?=.*${SHOWN.probe})`));
+      await open(app, "characters", new RegExp(`^(?=.*Last session)(?=.*${SHOWN.testa})(?=.*${SHOWN.probe})`));
       await selectCharacter(app, PROBE);
-      await open(app, "overview", /Probe Lane Level 3 Gnome Mage/, new RegExp(`Level target|Whole life|${SHOWN.testa}`));
+      await open(app, "character", /Probe Lane Level 3 Gnome Mage/, new RegExp(`Totals|Whole life|${SHOWN.testa}`));
     },
   },
   {
@@ -431,7 +1310,7 @@ const CHECKS = [
         await sleep(20);
       }
       expectEqual("group_by_account in settings.json", saved.group_by_account, true);
-      await open(app, "overview", new RegExp(`^(?=.*game account E2EONE)(?=.*game account E2ETWO)(?=.*${SHOWN.testa})(?=.*${SHOWN.probe})`, "i"));
+      await open(app, "characters", new RegExp(`^(?=.*game account E2EONE)(?=.*game account E2ETWO)(?=.*${SHOWN.testa})(?=.*${SHOWN.probe})`, "i"));
     },
   },
   {
@@ -447,12 +1326,26 @@ const CHECKS = [
         await open(
           app,
           "items",
-          /Linen Cloth 2589 28 1s ?50c \d{4}-\d\d-\d\d \d\d:\d\d Testa Fixture 3 in bags Warband bank \(account unknown, Probe Lane\) 5 Warband bank \(account unknown, Testa Fixture\) 20 .* Guild bank Probe Lane 1/,
+          /Linen Cloth 3 looted Testa Fixture 3 Warband bank \(account unknown, Probe Lane\) 5 Warband bank \(account unknown, Testa Fixture\) 20 28 42s 1s ?50c each .* Guild bank 98g ?76s 7 items · 1 kind · Last read .* by Probe Lane/,
           /Warband bank \(E2E|Guild bank \(/,
         );
       } finally {
         writeWow(wow);
       }
+    },
+  },
+  {
+    lane: "app",
+    name: "open folder is allowed and takes a folder key, not a path",
+    async run(ctx) {
+      const app = running(ctx);
+      const answer = (args) =>
+        app.evaluate(
+          `window.__TAURI_INTERNALS__.invoke("open_folder", ${JSON.stringify(args)}).then(() => "opened", (e) => String(e))`,
+        );
+      expectEqual("open_folder with an unknown key", await answer({ which: "elsewhere" }), "Scarlet has no folder called elsewhere.");
+      const raw = await answer({ path: ctx.site.app.home });
+      if (!/missing required key which/.test(raw)) throw mismatch("open_folder with a raw path", "an answer that names the missing key", raw);
     },
   },
   {
@@ -499,12 +1392,75 @@ const CHECKS = [
       await selectCharacter(app, "");
       const before = await headEvents(app);
       writeWow(ctx.site.app.wow, { later: true });
-      await open(app, "compress", /Export now/);
+      await open(app, "data", /Export now/);
       await app.evaluate(`[...document.querySelectorAll("#body button")].find((b) => b.textContent === "Export now").click()`);
       await app.until(`/^Exported in/.test(document.querySelector("#body .status")?.textContent ?? "")`, "the export reports success", 30000);
       await app.until(`(async () => (await import("/bridge.js")).invoke("app_state"))().then((s) => s.sessions === 4)`, "app_state reports 4 sessions after Export now", 5000);
       const events = await app.until(`(() => { const n = Number(/([\\d,]+) events/.exec(document.querySelector("#head-stats").textContent)?.[1].replace(/,/g, "")); return n > ${before} ? n : 0; })()`, `the events in the header rise above ${before}`, 5000);
       expectEqual("events the header gained", events - before, LATER.lines.length);
+      const data = path.join(ctx.site.app.wow, "_forever_", "Interface", "AddOns", "ScarletData");
+      const host = ctx.website.url.replace(/^https?:\/\//, "").replace(/\./g, "\\.");
+      expectMatch("Digest.lua says uploading is off and no character has a page", read(path.join(data, "Digest.lua")), new RegExp(`^  web = \\{ upload = false, linked = false, host = "${host}", sync = 0 \\},$`, "m"));
+      expectNoMatch("Digest.lua gives no character a web page while uploading is off", read(path.join(data, "Digest.lua")), /page = /);
+    },
+  },
+  {
+    lane: "app",
+    name: "the Data page says the game's store started over and how many recordings could not be read",
+    async run(ctx) {
+      const s = ctx.site.restart;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeReset(s.wow, "before");
+      expectEqual("exporting the first store", exportSite(ctx, s).code, 0);
+      writeReset(s.wow, "after", { unreadable: true });
+      expectEqual("exporting the store that started over", exportSite(ctx, s).code, 0);
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "data", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        await open(app, "data", /Export now/);
+        const notes = await app.until(`(() => { const n = [...document.querySelectorAll("#body .store-notes .status")].map((x) => x.textContent); return n.length === 3 ? n : null; })()`, "the Data page lists the store's notes");
+        expectMatch("the note for the store", notes[0], new RegExp(`^${RESTARTED.source}$`));
+        expectMatch("the note for the addon store", notes[1], new RegExp(`^${ADDONS_RESTARTED.source}$`));
+        expectEqual("the note for the chunk that did not decode", notes[2], "1 recording in SavedVariables could not be read.");
+        const failed = await app.evaluate(`[...document.querySelectorAll("#body .store-notes .status")].map((x) => x.className)`);
+        expectEqual("which notes are errors", failed.map((c) => c.includes("err")), [false, false, true]);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
+    name: "sessions recorded through two sources come out whole, once each and in time order",
+    async run(ctx) {
+      const s = ctx.site.sources;
+      const name = "Source-Fixture";
+      const at = (minutes) => 1795100000000 + minutes * 60000;
+      const early = [[0, "S"], [1, "K", "1"], [2, "K", "2"], [3, "ES"]];
+      const cutFirst = [[60, "S"], [61, "K", "3"]];
+      const cutRest = [[62, "K", "4"], [63, "ES"]];
+      const late = [[120, "S"], [121, "K", "5"], [122, "ES"]];
+      const line = ([minutes, code, ...fields]) => [at(minutes), code, ...fields].join("\t");
+      const payload = (rows) => zlib.zstdCompressSync(Buffer.from([`scarlet\t1\t${name}`, ...rows.map(line), ""].join("\n")));
+      const dir = path.join(s.out, name, "payloads");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.mkdirSync(s.wow, { recursive: true });
+      fs.mkdirSync(s.home, { recursive: true });
+      fs.writeFileSync(path.join(dir, "1-1.scl"), payload([...late, ...cutFirst]));
+      fs.writeFileSync(path.join(dir, "2-2.scl"), payload([...early, ...cutRest, ...late]));
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "sessions", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        const rows = await app.evaluate(`(async () => (await import("/bridge.js")).invoke("sessions", { ch: null }))()`);
+        expectEqual("session starts, in the store's order", rows.map((r) => r.start), [at(0), at(60), at(120)]);
+        expectEqual("kills of each session", rows.map((r) => r.kills), [2, 2, 1]);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
     },
   },
   {
@@ -512,6 +1468,165 @@ const CHECKS = [
     name: "nothing was reported",
     run(ctx) {
       expectEqual("exceptions, console errors and failed requests", running(ctx).problems, []);
+    },
+  },
+  {
+    lane: "app",
+    name: "talents of a character first read with every point spent are drawn from the baseline, with no pick date",
+    async run(ctx) {
+      const app = await fullApp(ctx);
+      const [first, second] = fullBuild(ctx.now).sessions.map((s) => s.start * 1000 + 5000);
+      await open(app, "character", /Points spent 9 \/ 9/, /No talent lines recorded|Select a character/, "character/talents");
+      const body = await app.evaluate(BODY);
+      expectMatch("the points head and the tabs", body, /Points spent 9 \/ 9 .* Unspent 0 .* Arms · 6 points .* Fury · 3 points/);
+      expectMatch("the build's read", body, new RegExp(`Talents .* Read ${daysAgo(second)} days ago`));
+      expectMatch("the timeline's one row", body, new RegExp(`Order points were taken Level 20 9 points already spent in 5 talents when Scarlet first read group 1 Read ${daysAgo(first)} days ago Every point was already spent when Scarlet first read this character`));
+      expectNoMatch("respecs with none recorded", body, /Respecs/);
+      expectNoMatch("a pick in the timeline", body, /Picked|Refunded|Switched choice|Changed while not tracked|point \d+ ·/);
+      expectEqual("the ranks drawn", (await text(app, "#body .tf-tab .tf-slot .tf-rank")).sort(), ["1/1", "1/1", "2/2", "2/2", "3/3"]);
+      expectEqual("every drawn talent is at its maximum", await app.evaluate(`[...document.querySelectorAll("#body .tf-tab .tf-slot")].map((s) => s.dataset.state)`), Array(5).fill("maxed"));
+      const held = await app.evaluate(`(() => { const t = document.querySelector("#body .tp-pick.held time"); return { text: t.textContent, title: t.title, ago: Number(t.dataset.ago) }; })()`);
+      expectEqual("the held row's read", held, { text: `Read ${daysAgo(first)} days ago`, title: exactStamp(first), ago: first });
+      expectEqual("rows that carry a pick", await app.evaluate(`document.querySelectorAll("#body .tp-pick:not(.held)").length`), 0);
+    },
+  },
+  {
+    lane: "app",
+    name: "Legacy of a character first read with every rank taken draws them from the baseline, with no rank history dated at the read",
+    async run(ctx) {
+      const app = await fullApp(ctx);
+      await open(app, "legacy", /Earned 30 \/ 30/, /No Legacy lines recorded|Select a character/);
+      const body = await app.evaluate(BODY);
+      expectMatch("the points head", body, /Earned 30 \/ 30 .* Spent 30 To spend 0/);
+      expectMatch("the trees' points", body, /Professions · 12 points .* Adventure · 8 points .* Progression · 10 points/);
+      expectEqual("talents drawn at their maximum", await app.evaluate(`document.querySelectorAll("#body .tf-slot[data-state=maxed]").length`), 9);
+      const lines = await text(app, "#body .leg-hist li");
+      expectEqual("history lines", lines.length, 9);
+      for (const line of lines) expectMatch("a history line", line, /^Rank \d Already held when Scarlet first read this character$/);
+      expectNoMatch("a dated rank change", body, /\d→\d/);
+      expectEqual("dates on the rank history", await app.evaluate(`document.querySelectorAll("#body .leg-hist time").length`), 0);
+    },
+  },
+  {
+    lane: "app",
+    name: "a skill missing from a later baseline whose category was listed shows as unlearned, with its last rank and when it was last held",
+    async run(ctx) {
+      const app = await tradesApp(ctx);
+      const held = trades(ctx.now).sessions[0].start * 1000 + 6000;
+      await open(app, "character", /Unlearned/, /Select a character/);
+      const groups = await skillGroups(app);
+      expectEqual("professions drawn as held", groups.Professions.map((r) => r.split(" ")[0]).sort(), ["Herbalism", "Mining"]);
+      expectEqual("weapons drawn as held", groups["Weapons and defense"].map((r) => r.split(" ")[0]), ["Swords"]);
+      expectEqual("the unlearned group", groups.Unlearned, [`Alchemy 225 / 225 Last held ${daysAgo(held)} days ago`]);
+      const row = await app.evaluate(`(() => { const t = document.querySelector("#body .sc-gone time"); return { title: t.title, ago: Number(t.dataset.ago), bars: document.querySelectorAll("#body .sc-gone .sg-t").length }; })()`);
+      expectEqual("the last held moment", row, { title: exactStamp(held), ago: held, bars: 0 });
+      const goals = await tradesSkills(app, `skills.map((s) => [s.name, s.unlearned && [s.unlearned.last_held_ms, s.unlearned.rank, s.unlearned.max]]).sort()`);
+      expectEqual("the skills of the goals command", goals, [["Alchemy", [held, 225, 225]], ["Herbalism", null], ["Mining", null], ["Swords", null]]);
+    },
+  },
+  {
+    lane: "app",
+    name: "a skill missing from a baseline that lacks its whole category stays learned, and unlearned professions leave the roster",
+    async run(ctx) {
+      const app = await tradesApp(ctx);
+      const skills = await tradesSkills(app, `skills.filter((s) => !s.unlearned).map((s) => s.name).sort()`);
+      expectEqual("skills still learned after a baseline with only Swords", skills, ["Herbalism", "Mining", "Swords"]);
+      const roster = JSON.parse(await app.evaluate(`(async () => JSON.stringify((await (await import("/bridge.js")).invoke("roster")).chars.find((c) => c.name === "Trades-Fixture").professions.map((p) => p.name).sort()))()`));
+      expectEqual("the roster's professions", roster, ["Herbalism", "Mining"]);
+    },
+  },
+  {
+    lane: "app",
+    name: "the only profession dropped, read as an expanded and empty Professions header, shows as unlearned once, and a collapsed Secondary Skills header whose skills are known changes nothing",
+    async run(ctx) {
+      const app = await tradesApp(ctx);
+      const character = dropped(ctx.now);
+      await selectCharacter(app, character.name);
+      const held = character.sessions[0].start * 1000 + 6000;
+      await open(app, "character", /Unlearned/, /Select a character/);
+      const groups = await skillGroups(app);
+      expectEqual("the unlearned group", groups.Unlearned, [`Alchemy 225 / 225 Last held ${daysAgo(held)} days ago`]);
+      expectEqual("skills still learned", Object.entries(groups).filter(([title]) => title !== "Unlearned").flatMap(([, rows]) => rows.map((r) => r.split(" ")[0])).sort(), ["Cooking", "Swords"]);
+      const goals = await tradesSkills(app, `skills.map((s) => [s.name, s.unlearned && [s.unlearned.last_held_ms, s.unlearned.rank, s.unlearned.max]]).sort()`, character.name);
+      expectEqual("the skills of the goals command", goals, [["Alchemy", [held, 225, 225]], ["Cooking", null], ["Swords", null]]);
+    },
+  },
+  {
+    lane: "app",
+    name: "a profession whose header is collapsed in the later baseline stays learned",
+    async run(ctx) {
+      const app = await tradesApp(ctx);
+      const character = collapsed(ctx.now);
+      const skills = await tradesSkills(app, `skills.filter((s) => !s.unlearned).map((s) => s.name).sort()`, character.name);
+      expectEqual("skills still learned", skills, ["Alchemy", "Cooking", "Swords"]);
+      await selectCharacter(app, character.name);
+      await open(app, "character", /Alchemy/, /Select a character/);
+      expectEqual("a group for unlearned skills", (await skillGroups(app)).Unlearned, undefined);
+    },
+  },
+  {
+    lane: "app",
+    name: "older data from a client in another language still finds a skill's category by its id, and both ids of a profession are one skill",
+    async run(ctx) {
+      const app = await tradesApp(ctx);
+      const character = german(ctx.now);
+      const goals = await tradesSkills(app, `skills.map((s) => [s.name, Boolean(s.unlearned)]).sort()`, character.name);
+      expectEqual("how many skills the goals command reports and which of them are unlearned", goals.map(([, gone]) => gone).sort(), [false, false, true]);
+      const roster = JSON.parse(await app.evaluate(`(async () => JSON.stringify((await (await import("/bridge.js")).invoke("roster")).chars.find((c) => c.name === ${JSON.stringify(character.name)}).professions.map((p) => p.name)))()`));
+      expectEqual("the roster's professions leave out the unlearned one under either name", roster.filter((n) => n === "Alchemy" || n === "Alchimie"), []);
+    },
+  },
+  {
+    lane: "app",
+    name: "a skill the client renamed between reads stays learned, shows once, and stays on the roster",
+    async run(ctx) {
+      const app = await tradesApp(ctx);
+      const character = relabeled(ctx.now);
+      const goals = await tradesSkills(app, `skills.map((s) => [s.name, Boolean(s.unlearned)]).sort()`, character.name);
+      expectEqual("the skills of the goals command", goals, [["Mining", false], ["Swords", false]]);
+      await selectCharacter(app, character.name);
+      await open(app, "character", /Mining/, /Select a character/);
+      const groups = await skillGroups(app);
+      expectEqual("a group for unlearned skills", groups.Unlearned, undefined);
+      expectEqual("the professions drawn", groups.Professions.map((r) => r.split(" ")[0]), ["Mining"]);
+      const roster = JSON.parse(await app.evaluate(`(async () => JSON.stringify((await (await import("/bridge.js")).invoke("roster")).chars.find((c) => c.name === ${JSON.stringify(character.name)}).professions.map((p) => p.name)))()`));
+      expectEqual("the roster's professions", roster, ["Mining"]);
+    },
+  },
+  {
+    lane: "app",
+    name: "a profession learned after an expanded and empty Professions header stays learned when the next read has the header collapsed",
+    async run(ctx) {
+      const app = await tradesApp(ctx);
+      const skills = await tradesSkills(app, `skills.filter((s) => !s.unlearned).map((s) => s.name).sort()`, upgraded(ctx.now).name);
+      expectEqual("skills still learned", skills, ["Mining", "Swords"]);
+    },
+  },
+  {
+    lane: "app",
+    name: "every date reads month first with a 12-hour clock, and a shortened one keeps its exact value on hover",
+    async run(ctx) {
+      const app = running(ctx);
+      await open(app, "characters", /Last session/);
+      await selectCharacter(app, TESTA);
+      expectMatch("the title bar's range", await app.evaluate(`document.querySelector("#head-stats").textContent`), /^[\d,]+ events · [A-Z][a-z]{2} \d{1,2}(?: \d{4})? to [A-Z][a-z]{2} \d{1,2}(?: \d{4})?$/);
+      let seen = 0;
+      let axes = 0;
+      for (const [key, hash, shows] of [["characters", "characters", /Last session/], ["data", "data", /Addons recorded|Export now/], ["items", "items", /Warband and guild banks/], ["character", "character/talents", /Points spent|Order points were taken/], ["legacy", "legacy", /Earned/], ["sessions", "sessions", /Elwynn Forest/], ["log", "log", /Stonetusk Boar/], ["activity", "activity", /Records/], ["stats", "stats", /Experience over time/]]) {
+        await open(app, key, shows, null, hash);
+        expectNoMatch(`${hash}: a date in an old shape`, await app.evaluate(BODY), OLD_DATE_SHAPE);
+        const stamps = await app.evaluate(`[...document.querySelectorAll("#body time[data-ago]")].map((t) => ({ ago: Number(t.dataset.ago), text: t.textContent, hover: t.title || t.dataset.tip || t.closest("[data-tip]")?.dataset.tip || "" }))`);
+        for (const t of stamps) {
+          expectMatch(`${hash}: a moment`, t.text, new RegExp(`^(?:[A-Za-z ]+ )?${MOMENT}$`));
+          expectMatch(`${hash}: the exact value of ${t.text}`, t.hover, new RegExp(escapeRegExp(exactStamp(t.ago))));
+        }
+        const axis = await app.evaluate(`[...document.querySelectorAll("#body .chart-x span")].map((s) => s.textContent)`);
+        for (const label of axis) expectMatch(`${hash}: an axis day`, label, /^(?:[A-Z][a-z]{2} \d{1,2}(?: \d{4})?|\d{1,2}:\d\d [AP]M)$/);
+        axes += axis.length;
+        seen += stamps.length;
+      }
+      if (axes < 2) throw mismatch("axis labels found across the pages", "at least 2", String(axes));
+      if (seen < 8) throw mismatch("moments found across the pages", "at least 8", String(seen));
     },
   },
   {
@@ -525,6 +1640,24 @@ const CHECKS = [
       if (code === null) throw new Error("the app was still running 10 s after the close button");
       expectEqual("exit code of the app", code, 0);
       expectEqual("entries of the app's default settings, profile, Documents and build folders, and the Run key", footprint(), ctx.footprint);
+    },
+  },
+  {
+    lane: "app",
+    name: "session cards and the run page show what a haul sold for later",
+    async run(ctx) {
+      const app = await salesApp(ctx);
+      await open(app, "sessions", /sold later/);
+      const cards = await app.evaluate(`[...document.querySelectorAll("#body .sc-sessions .sc-session")].map((c) => c.innerText.replace(/\\s+/g, " "))`);
+      expectEqual("session cards of the sales character", cards.length, 3);
+      expectNoMatch("the newest card, whose sales were of older hauls", cards[0], /sold later/);
+      expectMatch("the second card", cards[1], /11s sold later/);
+      expectMatch("the oldest card", cards[2], /44s 80c sold later/);
+      await app.screenshot(path.join(ctx.dir, "sold-later-list.png"));
+      const { sessions } = JSON.parse(await app.evaluate(`(async () => JSON.stringify(await (await import("/bridge.js")).invoke("session_list", { ch: ${JSON.stringify(sales(ctx.now).name)} })))()`));
+      const oldest = sessions[sessions.length - 1];
+      await open(app, "sessions", /Earned 2s · spent 0c · sold later 44s 80c|2s in 2m .* sold later 44s 80c/, null, `sessions/${oldest.from}-${oldest.to}`);
+      await app.screenshot(path.join(ctx.dir, "sold-later.png"));
     },
   },
 ];
@@ -626,7 +1759,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), sources: site(path.join(dir, "sources")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };
@@ -634,6 +1767,10 @@ async function main() {
     result = await runChecks(checks, ctx);
   } finally {
     if ((await ctx.app?.close().catch(() => null)) === 3) ctx.breach = true;
+    if ((await ctx.grind?.close().catch(() => null)) === 3) ctx.breach = true;
+    if ((await ctx.full?.close().catch(() => null)) === 3) ctx.breach = true;
+    if ((await ctx.trades?.close().catch(() => null)) === 3) ctx.breach = true;
+    if ((await ctx.sales?.close().catch(() => null)) === 3) ctx.breach = true;
     website.server.close();
     if (ctx.keep || result.failed) console.log(`files kept in ${dir}`);
     else removeFolder(dir);

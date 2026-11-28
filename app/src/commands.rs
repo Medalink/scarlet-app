@@ -2,6 +2,7 @@
 //! compress actions. The whole event set never crosses to the UI.
 
 use crate::agg::Agg;
+use crate::ops::SessionPrefs;
 use crate::settings::{self, Settings};
 use crate::store::{Row, Session, Store};
 use chrono::{Datelike, Local, TimeZone, Timelike};
@@ -85,6 +86,8 @@ pub struct MapInfo {
     id: u32,
     name: String,
     points: u64,
+    /// Seconds on the map, from the zone lines, standing still included.
+    seconds: u64,
 }
 
 #[tauri::command]
@@ -128,6 +131,35 @@ fn maps_dir(st: &Store) -> std::path::PathBuf {
     st.data_dir.parent().unwrap_or(&st.data_dir).join("maps")
 }
 
+fn zone_seconds<K: std::hash::Hash + Eq + Clone>(
+    st: &Store,
+    ch: Option<u32>,
+    key: impl Fn(&Row) -> Option<K>,
+) -> HashMap<K, i64> {
+    let mut secs: HashMap<K, i64> = HashMap::new();
+    let mut now: HashMap<u32, (i64, Option<K>)> = HashMap::new();
+    for r in &st.events {
+        if ch.is_some_and(|cc| r.ch != cc) {
+            continue;
+        }
+        let (prev_ms, zone) = now.entry(r.ch).or_insert((r.ms, None));
+        if r.code == "S" {
+            *zone = None;
+        }
+        if let Some(z) = zone.as_ref() {
+            let dt = (r.ms - *prev_ms) / 1000;
+            if (0..=3600).contains(&dt) {
+                *secs.entry(z.clone()).or_default() += dt;
+            }
+        }
+        *prev_ms = r.ms;
+        if r.code == "Z" {
+            *zone = key(r);
+        }
+    }
+    secs
+}
+
 fn maps_of(st: &Store, ch: Option<u32>) -> Vec<MapInfo> {
     let mut counts: BTreeMap<u32, u64> = BTreeMap::new();
     for pl in st.polylines.iter().filter(|pl| !pl.dash) {
@@ -142,10 +174,14 @@ fn maps_of(st: &Store, ch: Option<u32>) -> Vec<MapInfo> {
         }
         *counts.entry(pl.map).or_default() += pl.pts.len() as u64;
     }
-    counts
+    let seconds = zone_seconds(st, ch, |r| {
+        r.fields.first().and_then(|m| m.parse::<u32>().ok())
+    });
+    let mut maps: Vec<MapInfo> = counts
         .into_iter()
         .map(|(id, points)| MapInfo {
             id,
+            seconds: seconds.get(&id).copied().unwrap_or(0).max(0) as u64,
             // The client's own map name, then the zone seen while on the map.
             name: st
                 .map_index
@@ -161,7 +197,14 @@ fn maps_of(st: &Store, ch: Option<u32>) -> Vec<MapInfo> {
                 .unwrap_or_else(|| format!("Map {id}")),
             points,
         })
-        .collect()
+        .collect();
+    maps.sort_by(|a, b| {
+        b.seconds
+            .cmp(&a.seconds)
+            .then(b.points.cmp(&a.points))
+            .then(a.id.cmp(&b.id))
+    });
+    maps
 }
 
 /// The art for one map as raw bytes, empty when there is none.
@@ -321,7 +364,7 @@ pub fn build_stats(
             ],
         ),
         section(
-            "Travel",
+            "Travel and time",
             vec![
                 ("Distance", a.distance(), format_yd(a.distance())),
                 card("Steps", n(a.steps() as i64)),
@@ -374,7 +417,7 @@ pub fn build_stats(
             ],
         ),
         section(
-            "Social",
+            "People",
             vec![
                 card("Players grouped with", n(a.mates.len() as i64)),
                 t("Time in a group", a.group_s),
@@ -480,6 +523,26 @@ fn overview_sync(app: AppHandle, ch: Option<String>) -> Option<CharOverview> {
     })
 }
 
+pub struct GoalsView(std::sync::Arc<scarlet::goals::Goals>);
+
+impl Serialize for GoalsView {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.0.view().serialize(s)
+    }
+}
+
+/// How far the chosen character is from each ceiling, and its records over its WoW runs (see `scarlet::goals`).
+#[tauri::command]
+pub async fn goals(app: AppHandle, ch: Option<String>) -> Option<GoalsView> {
+    blocking(move || {
+        with_store(&app, |st| {
+            let c = ch.and_then(|n| st.char_index(&n))?;
+            Some(GoalsView(crate::recap::goals(st, c)))
+        })
+    })
+    .await
+}
+
 /// `hay` contains `needle_lc` (already lowercase), ignoring ASCII case.
 /// Non-ASCII text falls back to a lowercase copy.
 fn contains_ci(hay: &str, needle_lc: &str) -> bool {
@@ -531,9 +594,10 @@ fn money(c: i64) -> String {
 
 #[derive(Serialize)]
 pub struct Heatmap {
-    /// 7 x 24 weekday x hour counts, local time, Monday first.
+    /// 7 x 24 seconds played by local weekday and hour, Monday first.
     week: Vec<u64>,
     max_week: u64,
+    /// Seconds played on each local day.
     days: Vec<(String, u64)>,
     max_day: u64,
 }
@@ -546,28 +610,27 @@ pub async fn heatmap(app: AppHandle, ch: Option<String>) -> Heatmap {
 fn heatmap_sync(app: AppHandle, ch: Option<String>) -> Heatmap {
     with_store(&app, |st| {
         let c = ch.and_then(|n| st.char_index(&n));
+        let spans: Vec<(i64, i64)> = st
+            .sessions
+            .iter()
+            .filter(|s| c.is_none_or(|cc| s.ch == cc) && s.end >= s.start)
+            .map(|s| (s.start, s.end))
+            .collect();
         let mut week = vec![0u64; 7 * 24];
-        // Day number from the common era -> count; formatted once at the end.
         let mut days: BTreeMap<i32, u64> = BTreeMap::new();
-        // The local weekday, hour and day of the last quarter-hour (UTC) seen. Offsets from
-        // UTC are whole quarter hours, so every event of one quarter-hour has the same ones.
-        let mut bucket = i64::MIN;
-        let mut cell: Option<(usize, i32)> = None;
-        for r in &st.events {
-            if c.is_some_and(|cc| r.ch != cc) {
-                continue;
-            }
-            let b = r.ms.div_euclid(900_000);
-            if b != bucket {
-                bucket = b;
-                cell = Local.timestamp_millis_opt(r.ms).single().map(|t| {
-                    let wd = t.weekday().num_days_from_monday() as usize;
-                    (wd * 24 + t.hour() as usize, t.num_days_from_ce())
-                });
-            }
-            if let Some((slot, day)) = cell {
-                week[slot] += 1;
-                *days.entry(day).or_default() += 1;
+        for (from, to) in scarlet::recap::union_spans(&spans) {
+            let mut at = from;
+            while at < to {
+                let Some(t) = Local.timestamp_millis_opt(at).single() else {
+                    break;
+                };
+                let into_hour = (t.minute() as i64 * 60 + t.second() as i64) * 1000
+                    + t.timestamp_subsec_millis() as i64;
+                let next = (at + 3_600_000 - into_hour).min(to);
+                let secs = ((next - at) / 1000) as u64;
+                week[t.weekday().num_days_from_monday() as usize * 24 + t.hour() as usize] += secs;
+                *days.entry(t.num_days_from_ce()).or_default() += secs;
+                at = next;
             }
         }
         let max_week = week.iter().copied().max().unwrap_or(0);
@@ -592,6 +655,7 @@ pub struct TRow {
     ms: i64,
     code: String,
     word: String,
+    who: String,
     text: String,
 }
 
@@ -641,6 +705,7 @@ pub async fn timeline(
                         ms: l.ms,
                         code: l.code.clone(),
                         word: l.word.clone(),
+                        who: st.chars.get(l.ch as usize).cloned().unwrap_or_default(),
                         text: l.text.clone(),
                     });
                 }
@@ -687,6 +752,122 @@ pub fn sessions(app: AppHandle, ch: Option<String>) -> Vec<SessionRow> {
             })
             .collect()
     })
+}
+
+#[derive(Serialize)]
+pub struct SessionSpan {
+    from: i64,
+    to: i64,
+    live: bool,
+    played: i64,
+    chars: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct SessionCard {
+    #[serde(flatten)]
+    span: SessionSpan,
+    recap: Option<crate::recap::SessionRecap>,
+}
+
+#[derive(Serialize)]
+pub struct SessionCards {
+    prefs: SessionPrefs,
+    cards: Vec<SessionCard>,
+}
+
+#[derive(Serialize)]
+pub struct SessionList {
+    prefs: SessionPrefs,
+    sessions: Vec<SessionSpan>,
+}
+
+fn span_of(st: &Store, g: &crate::session_groups::Group) -> SessionSpan {
+    SessionSpan {
+        from: g.from,
+        to: g.to,
+        live: g.live,
+        played: g.played(),
+        chars: g
+            .chars()
+            .iter()
+            .map(|c| st.chars.get(*c as usize).cloned().unwrap_or_default())
+            .collect(),
+    }
+}
+
+fn session_prefs(app: &AppHandle) -> SessionPrefs {
+    let s = state(app)
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    SessionPrefs {
+        mode: s.session_mode,
+        marks: s.session_marks.clone(),
+    }
+}
+
+/// The sessions of the list, newest first: those with time recorded for their main character, and an open one. The
+/// Sessions page and the lists that step between sessions both read this, so Older and Newer never reach a session
+/// the page hides.
+pub fn listed(
+    st: &Store,
+    prefs: &SessionPrefs,
+    ch: Option<u32>,
+    now: i64,
+) -> impl Iterator<Item = crate::session_groups::Group> {
+    crate::session_groups::groups(st, prefs.mode, &prefs.marks, ch, now)
+        .into_iter()
+        .filter(|g| g.live || !g.parts.is_empty())
+}
+
+fn lite_of(st: &Store, g: &crate::session_groups::Group) -> Option<crate::recap::SessionRecap> {
+    let main = *g.chars().first()?;
+    crate::recap::lite_spans(st, main, &g.spans_of(main))
+}
+
+/// The sessions of the chosen mode, newest first, without their recaps, with the prefs they were cut by. It lists the
+/// sessions `session_cards` lists.
+#[tauri::command]
+pub async fn session_list(app: AppHandle, ch: Option<String>) -> SessionList {
+    blocking(move || {
+        let prefs = session_prefs(&app);
+        with_store(&app, |st| {
+            let c = ch.and_then(|n| st.char_index(&n));
+            let sessions = listed(st, &prefs, c, crate::run::now_ms())
+                .map(|g| span_of(st, &g))
+                .collect();
+            SessionList { prefs, sessions }
+        })
+    })
+    .await
+}
+
+/// One card for each session of the chosen mode, newest first, each with the lite recap of its main character; with
+/// `limit`, only the newest that many that have a recap.
+#[tauri::command]
+pub async fn session_cards(
+    app: AppHandle,
+    ch: Option<String>,
+    limit: Option<usize>,
+) -> SessionCards {
+    blocking(move || {
+        let prefs = session_prefs(&app);
+        with_store(&app, |st| {
+            let c = ch.and_then(|n| st.char_index(&n));
+            let cards = listed(st, &prefs, c, crate::run::now_ms())
+                .map(|g| (lite_of(st, &g), g))
+                .filter(|(recap, _)| limit.is_none() || recap.is_some())
+                .take(limit.unwrap_or(usize::MAX))
+                .map(|(recap, g)| SessionCard {
+                    span: span_of(st, &g),
+                    recap,
+                })
+                .collect();
+            SessionCards { prefs, cards }
+        })
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -812,9 +993,6 @@ fn charts_sync(app: AppHandle, ch: Option<String>) -> Charts {
         let mut item_in: HashMap<u64, i64> = HashMap::new();
         let mut item_out: HashMap<u64, i64> = HashMap::new();
         let mut people: HashMap<String, i64> = HashMap::new();
-        let mut zone_secs: HashMap<String, i64> = HashMap::new();
-        let mut cur_zone = String::new();
-        let mut prev_ms: Option<i64> = None;
         let mut open_group: HashMap<String, i64> = HashMap::new();
         let mut damage_spells: HashMap<String, i64> = HashMap::new();
         let mut healing_spells: HashMap<String, i64> = HashMap::new();
@@ -834,25 +1012,7 @@ fn charts_sync(app: AppHandle, ch: Option<String>) -> Charts {
             if c.is_some_and(|cc| r.ch != cc) {
                 continue;
             }
-            // Zone time: event-to-event delta attributed to the current zone.
-            if let Some(p) = prev_ms
-                && !cur_zone.is_empty()
-            {
-                let dt = (r.ms - p) / 1000;
-                if (0..=3600).contains(&dt) {
-                    *zone_secs.entry(cur_zone.clone()).or_default() += dt;
-                }
-            }
-            prev_ms = Some(r.ms);
             match r.code.as_str() {
-                "Z" => {
-                    cur_zone = r
-                        .fields
-                        .get(4)
-                        .filter(|z| !z.is_empty())
-                        .cloned()
-                        .unwrap_or_default();
-                }
                 "X" => {
                     xtot += r.fields.first().and_then(|f| f.parse().ok()).unwrap_or(0);
                     xp.push((r.ms, xtot));
@@ -960,7 +1120,11 @@ fn charts_sync(app: AppHandle, ch: Option<String>) -> Charts {
         buffs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         buffs.truncate(10);
 
-        let mut zones: Vec<(String, i64)> = zone_secs.into_iter().collect();
+        let mut zones: Vec<(String, i64)> = zone_seconds(st, c, |r| {
+            r.fields.get(4).filter(|z| !z.is_empty()).cloned()
+        })
+        .into_iter()
+        .collect();
         zones.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         zones.truncate(12);
 

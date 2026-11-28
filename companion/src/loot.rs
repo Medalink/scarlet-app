@@ -164,6 +164,30 @@ impl LootBook {
         &self.master
     }
 
+    pub fn quality_of(&self, item: &str) -> Option<u8> {
+        self.quality.get(item).copied()
+    }
+
+    /// Times this book's character received each item, under any loot rule.
+    pub fn received_counts(&self) -> HashMap<&str, u64> {
+        let mut out: HashMap<&str, u64> = HashMap::new();
+        for ((who, _, item), (count, _)) in &self.receipts {
+            if *who == self.me {
+                *out.entry(item.as_str()).or_default() += count;
+            }
+        }
+        out
+    }
+
+    /// Kills of each creature, under any loot rule.
+    pub fn kill_counts(&self) -> HashMap<&str, u64> {
+        let mut out: HashMap<&str, u64> = HashMap::new();
+        for ((npc, _), n) in &self.kills {
+            *out.entry(npc.as_str()).or_default() += n;
+        }
+        out
+    }
+
     fn receipt(&mut self, who: &str, item: &str, qty: u64) {
         if item.is_empty() {
             return;

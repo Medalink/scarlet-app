@@ -7,7 +7,7 @@ use crate::store::Store;
 use scarlet::events::name_key;
 use scarlet::overview::{self, Overview};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tauri::AppHandle;
 
 const PROFESSIONS: [&str; 15] = [
@@ -32,6 +32,8 @@ const MIN_TOGETHER_MS: i64 = 60_000;
 const TRADE_WINDOW_MS: i64 = 120_000;
 const MAIL_WINDOW_MS: i64 = 31 * 86_400_000;
 const MAX_TRANSFERS: usize = 200;
+const GOLD_BUCKETS: usize = 240;
+const GOLD_BEST_HOLD_S: i64 = 10;
 
 #[derive(Serialize)]
 pub struct Skill {
@@ -66,8 +68,6 @@ pub struct RosterChar {
     /// `[start, played, earned, spent]` per session, newest first; earned and spent leave out
     /// money moved between the player's own characters.
     sessions: Vec<[i64; 4]>,
-    /// `[end, balance]` per session that read one, oldest first.
-    balance: Vec<[i64; 2]>,
     /// `[level, seconds]` for every complete level: seen from its ding to the next, with no unrecorded
     /// play inside.
     levels: Vec<[i64; 2]>,
@@ -102,9 +102,18 @@ pub struct Pair {
     last: i64,
 }
 
+/// What every character together held, replayed from each one's balance: `[seconds, copper]` over time, thinned to
+/// the highest and the last point of each stretch, and the highest of all.
+#[derive(Serialize)]
+pub struct Gold {
+    series: Vec<[i64; 2]>,
+    best: Option<[i64; 2]>,
+}
+
 #[derive(Serialize)]
 pub struct Roster {
     group_by_account: bool,
+    gold: Gold,
     chars: Vec<RosterChar>,
     groups: Vec<Group>,
     warband: i64,
@@ -170,6 +179,82 @@ fn copper(f: &[String], i: usize) -> i64 {
     field(f, i).parse().unwrap_or(0)
 }
 
+fn highest(points: &[[i64; 2]]) -> Option<[i64; 2]> {
+    points
+        .iter()
+        .copied()
+        .reduce(|a, p| if p[1] > a[1] { p } else { a })
+}
+
+fn lowest(points: &[[i64; 2]]) -> Option<[i64; 2]> {
+    points
+        .iter()
+        .copied()
+        .reduce(|a, p| if p[1] < a[1] { p } else { a })
+}
+
+fn held_best(points: &[[i64; 2]]) -> Option<[i64; 2]> {
+    let mut best: Option<[i64; 2]> = None;
+    for (i, p) in points.iter().enumerate() {
+        let held = points[i..]
+            .iter()
+            .take_while(|q| q[0] - p[0] < GOLD_BEST_HOLD_S)
+            .map(|q| q[1])
+            .min()
+            .unwrap_or(p[1]);
+        if best.is_none_or(|b| held > b[1]) {
+            best = Some([p[0], held]);
+        }
+    }
+    best
+}
+
+fn gold_replay(events: &[Vec<overview::Ev>]) -> Gold {
+    let mut steps: Vec<(i64, usize, i64)> = Vec::new();
+    for (c, evs) in events.iter().enumerate() {
+        for ((ms, _, _), balance) in evs.iter().zip(overview::balances(evs)) {
+            if let Some(b) = balance {
+                steps.push((*ms, c, b));
+            }
+        }
+    }
+    steps.sort_by_key(|s| s.0);
+    let mut held = vec![0i64; events.len()];
+    let mut total = 0i64;
+    let mut points: Vec<[i64; 2]> = Vec::new();
+    for (ms, c, b) in steps {
+        total += b - held[c];
+        held[c] = b;
+        let at = ms.div_euclid(1000);
+        match points.last_mut() {
+            Some(last) if last[0] == at => last[1] = total,
+            Some(last) if last[1] == total => {}
+            _ => points.push([at, total]),
+        }
+    }
+    let best = held_best(&points);
+    if points.len() > GOLD_BUCKETS * 3 {
+        let width = points.len().div_ceil(GOLD_BUCKETS);
+        points = points
+            .chunks(width)
+            .flat_map(|chunk| {
+                let mut kept = vec![
+                    lowest(chunk).unwrap_or_default(),
+                    highest(chunk).unwrap_or_default(),
+                    chunk[chunk.len() - 1],
+                ];
+                kept.sort_by_key(|p| p[0]);
+                kept.dedup();
+                kept
+            })
+            .collect();
+    }
+    Gold {
+        series: points,
+        best,
+    }
+}
+
 fn own_transfers(moves: Vec<Move>, names: &[String]) -> Vec<Transfer> {
     let mut out: Vec<Move> = Vec::new();
     let mut sends: Vec<(Move, bool)> = Vec::new();
@@ -212,13 +297,14 @@ fn own_transfers(moves: Vec<Move>, names: &[String]) -> Vec<Transfer> {
         .collect()
 }
 
-fn skills(latest: HashMap<u32, (i64, i64)>, st: &Store) -> Vec<Skill> {
+fn skills(latest: HashMap<u32, (i64, i64)>, st: &Store, unlearned: &HashSet<&str>) -> Vec<Skill> {
     let mut best: HashMap<String, (i64, i64)> = HashMap::new();
     for (id, (rank, max)) in latest {
-        let Some(name) = st.names.get(&name_key('k', &id.to_string())) else {
+        let id_text = id.to_string();
+        let Some(name) = st.names.get(&name_key('k', &id_text)) else {
             continue;
         };
-        if !PROFESSIONS.contains(&name.as_str()) {
+        if !PROFESSIONS.contains(&name.as_str()) || unlearned.contains(id_text.as_str()) {
             continue;
         }
         let e = best.entry(name.clone()).or_insert((0, 0));
@@ -360,6 +446,7 @@ fn build(st: &Store, accounts: Vec<(String, Vec<String>)>, group_by_account: boo
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
+    let gold = gold_replay(&events);
     let overviews: Vec<Overview> = events
         .into_iter()
         .zip(&st.chars)
@@ -479,6 +566,7 @@ fn build(st: &Store, accounts: Vec<(String, Vec<String>)>, group_by_account: boo
                 date: t.date,
             });
             let cap = ov.cap.as_ref().map_or(0, |c| c.level);
+            let goals = crate::recap::goals(st, i as u32);
             RosterChar {
                 name: name.clone(),
                 class: ov.class,
@@ -493,12 +581,6 @@ fn build(st: &Store, accounts: Vec<(String, Vec<String>)>, group_by_account: boo
                 through: ov.through,
                 cap,
                 reach,
-                balance: ov
-                    .sessions
-                    .iter()
-                    .rev()
-                    .filter_map(|s| s.m.map(|m| [s.t + s.p, m]))
-                    .collect(),
                 sessions: ov.sessions.iter().map(|s| [s.t, s.p, s.g, s.s]).collect(),
                 levels: ov
                     .levels
@@ -506,7 +588,7 @@ fn build(st: &Store, accounts: Vec<(String, Vec<String>)>, group_by_account: boo
                     .filter(|(_, l)| l.complete && l.share.p > 0)
                     .map(|(lv, l)| [i64::from(*lv), l.share.p])
                     .collect(),
-                professions: skills(rows, st),
+                professions: skills(rows, st, &goals.unlearned_ids().collect()),
                 sent: sent[i],
                 received: received[i],
                 account: groups
@@ -520,6 +602,7 @@ fn build(st: &Store, accounts: Vec<(String, Vec<String>)>, group_by_account: boo
     let transfers_total = moved.len();
     Roster {
         group_by_account,
+        gold,
         chars,
         groups,
         warband,

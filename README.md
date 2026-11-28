@@ -6,7 +6,7 @@ records what your character does.
 - `companion`: the `scarlet` command. It reads Scarlet's SavedVariables, keeps every recording as compressed
   payloads under `out/<Name-Surname>/`, rebuilds CSV tables, and writes `Digest.lua` and `Items.lua` into its own `ScarletData`
   addon folder, beside `Scarlet`, so the in-game overview can show your whole history.
-- `app`: the Windows app (Tauri). It shows a character overview (with the quests, titles and zone maps of the character's whole life and its current instance locks), an activity heatmap, a timeline, sessions, the paths
+- `app`: the Windows app (Tauri). It shows a character overview (with the quests, titles and zone maps of the character's whole life and its current instance locks), an activity heatmap, the event log, sessions, the paths
   you travelled on each map, the feats the website counts for a character (with a toast for each new or upgraded one), charts, loot tables, Legacy talents with what each rank measurably did, and how well the recordings compress. When the player quits WoW Forever it comes to
   the front with a summary of the whole run: the time played, the characters, the levels, quests, achievements and deaths, the zones visited and the stats. It can open itself when WoW Forever starts.
 
@@ -51,9 +51,9 @@ one-file change; printed apart from the checks) and writes an invented World of 
 - The app lane (Windows only) starts the real app and drives its page: the 15 views for the selected character, the
   run summary of a session's route, the
   Feats view with uploading off (nothing sent to a local stand-in for the website), the
-  character filter, the website settings with Counts from other addons on, a saved setting, an export from inside the app, no reported errors and a clean close with nothing written to the
+  character filter, the Sessions list in each mode with its Start and Stop, sessions recorded through two sources counted once and in time order, the website settings with Counts from other addons on, a saved setting, an export from inside the app, no reported errors and a clean close with nothing written to the
   app's default settings, profile or Documents folders, the Run key or the build folders.
-- 36 checks take 3 to 5 s, 2 s of that the app starting.
+- 77 checks take about 25 s, 2 s of that the app starting.
 - The app runs on a Windows desktop of its own (`e2e/hidden-desktop.ps1`), so no window appears and nothing takes the
   keyboard. The command exits 3 if a window of the app is ever found on the desktop in use. Exit 1 is a failed check,
   exit 2 a usage error.

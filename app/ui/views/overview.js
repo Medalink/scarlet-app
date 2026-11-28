@@ -4,23 +4,12 @@
 // experience by level and gold, dungeons, played with and deaths, play time
 // by day and by zone, play history.
 
-import { invoke, esc, displayName, num, dur, moneyHtml, dateStr, dateTime, SERIES, state } from "../lib.js";
+import { invoke, esc, displayName, num, dur, niceTicks, moneyHtml, dayKey, dayRange, shortDay, weekdayDay, clockTime, dayTime, monthName, weekStart, stampHtml, SERIES, state, wireTips } from "../lib.js";
+import { countMarked, play } from "../motion.js";
+import { goalsSheet } from "./goals-section.js";
+import { CLASS_COLOR } from "../tiers.js";
 
-export const CLASS_COLOR = {
-  DEATHKNIGHT: "#E04A64",
-  DEMONHUNTER: "#C46CE6",
-  DRUID: "#FF8A2B",
-  EVOKER: "#4AB8A2",
-  HUNTER: "#AAD372",
-  MAGE: "#5CC8EE",
-  MONK: "#00FF98",
-  PALADIN: "#F48CBA",
-  PRIEST: "#F0F1F3",
-  ROGUE: "#FFF468",
-  SHAMAN: "#4A94FF",
-  WARLOCK: "#A79BF5",
-  WARRIOR: "#C69B6D",
-};
+export { CLASS_COLOR };
 const CLASS_NAME = { DEATHKNIGHT: "Death Knight", DEMONHUNTER: "Demon Hunter" };
 const RACE_NAME = { Scourge: "Undead" };
 
@@ -33,12 +22,11 @@ const XP_PARTS = [
   ["xo", "Other", SERIES[4]],
 ];
 
-const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const HEAT_WEEKS = 20;
 const GOLD_POINTS = 30;
 const HISTORY_ROWS = 10;
 const HISTORY_MAX = 200;
+const MAX_PIPS = 40;
 
 let xpMode = "xp";
 let histMode = "sessions";
@@ -46,29 +34,23 @@ let histAll = false;
 let xpPinned = null;
 let current = null;
 let life = null;
+let goals = null;
+let groups = null;
+let sessionMode = "auto";
+let renders = 0;
+let entering = false;
 
 export const className = (c) => CLASS_NAME[c] || (c ? c[0] + c.slice(1).toLowerCase() : "");
 export const raceName = (r) => RACE_NAME[r] || String(r || "").replace(/([a-z])([A-Z])/g, "$1 $2");
 export const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
-export const day = (ms) => {
-  const d = new Date(ms);
-  return `${WD[d.getDay()]} ${d.getDate()} ${MO[d.getMonth()]}`;
-};
-export const hm = (ms) => new Date(ms).toTimeString().slice(0, 5);
 const net = (s) => (s.g || 0) - (s.s || 0);
 
-export function longDur(secs) {
-  secs = Math.max(0, Math.floor(secs));
-  const d = Math.floor(secs / 86400);
-  if (d > 0) return `${d}d ${Math.floor(secs / 3600) % 24}h`;
-  return dur(secs);
-}
+export const longDur = dur;
 
-// A play time as "2h 05m" or "33m", like the site.
+/** A play time to the minute: "33m", "2h 5m", "3d 2h". */
 export function playTime(secs) {
   const m = Math.round(secs / 60);
-  if (m < 60) return `${m}m`;
-  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+  return m < 60 ? `${m}m` : dur(m * 60);
 }
 
 export const signed = (c) => (c ? `<span class="${c > 0 ? "pos" : "neg"}">${moneyHtml(c, true)}</span>` : `<span class="neg">${moneyHtml(0)}</span>`);
@@ -91,48 +73,37 @@ function rank(rows) {
   return `<ol class="rank">${rows
     .map(
       (r) => `<li><span class="who"${r.color ? ` style="color:${r.color}"` : ""} title="${esc(r.who)}">${esc(r.who)}</span>
-        <span class="val">${r.val}</span><div class="track"><i style="width:${Math.max(1, (r.v / top) * 100)}%"></i></div></li>`
+        <span class="val">${r.val}</span><div class="track"><i style="width:${r.v > 0 ? Math.max(1, (r.v / top) * 100) : 0}%"></i></div></li>`
     )
     .join("")}</ol>`;
 }
 
 // Header ------------------------------------------------------------------
 
-// Time to the next level, the next tens level and level 60, as the companion
-// worked them out (docs/OVERVIEW.md, "Level estimates").
-function etaRows(eta) {
-  if (!eta || (!eta.targets.length && !eta.basis)) return "";
-  const rows = eta.targets
-    .map((t) => `<li><span class="eta-lv">Level ${t.level}</span><b>${esc(t.time)}</b><span>${esc(t.date)}</span></li>`)
-    .join("");
-  return `<div class="eta">${rows ? `<ul>${rows}</ul>` : ""}${eta.basis ? `<p class="eta-basis">${esc(eta.basis)}</p>` : ""}</div>`;
+const atLevelCap = (ov) => Boolean(ov.cap && ov.cap.level > 0 && ov.level >= ov.cap.level);
+
+export async function identityHtml(name) {
+  const shown = name ? await invoke("overview", { ch: name }).catch(() => null) : null;
+  return shown?.ov ? header(shown.ov, name) : "";
 }
 
-function header(ov, name, eta) {
+function header(ov, name) {
   const color = CLASS_COLOR[ov.class] || "#ff2d55";
   const identity = [ov.level ? `Level ${ov.level}` : "", raceName(ov.race), className(ov.class)].filter(Boolean).join(" ");
-  const bits = [identity, ov.faction, ov.zone ? `in ${ov.zone}` : "", ov.played ? `${longDur(ov.played)} played` : ""].filter(Boolean);
-  const atCap = ov.cap && ov.cap.level > 0 && ov.level >= ov.cap.level;
-  let bar = atCap ? "" : `<p class="ch-note" style="text-align:left;margin-top:14px">No experience bar recorded</p>`;
-  if (ov.xpMax > 0 && !atCap) {
-    const pct = Math.min(100, Math.floor((ov.xp / ov.xpMax) * 100));
-    bar = `<div class="lvl"><div class="lvl-bar"><i style="width:${pct}%"></i></div>
-      <p>${pct}% to level ${ov.level + 1} · ${num(Math.max(0, ov.xpMax - ov.xp))} XP to go</p>${etaRows(eta)}</div>`;
-  }
+  const bits = [identity, ov.faction, ov.zone ? `in ${ov.zone}` : "", ov.played ? `${playTime(ov.played)} played` : ""].filter(Boolean);
   const first = ov.sessions.length ? ov.sessions[ov.sessions.length - 1].t : 0;
   const since = first
-    ? `Recorded since ${day(first * 1000)}${ov.firstLevel > 1 ? `, from level ${ov.firstLevel}` : ""}`
+    ? `Recorded since ${shortDay(first * 1000)}${ov.firstLevel > 1 ? `, from level ${ov.firstLevel}` : ""}`
     : "";
   const holes = ov.gaps
-    ? `${plural(ov.gaps, "stretch", "stretches")} of play not recorded${ov.gapSecs ? `, about ${longDur(ov.gapSecs)}` : ""}`
+    ? `${plural(ov.gaps, "stretch", "stretches")} of play not recorded${ov.gapSecs ? `, about ${playTime(ov.gapSecs)}` : ""}`
     : "";
   const notes = [since, holes].filter(Boolean).map((t) => `<p class="ch-note">${esc(t)}</p>`);
-  const last = ov.through ? `<p class="ch-note">Last session ${day(ov.through * 1000)} ${hm(ov.through * 1000)}</p>` : "";
+  const last = ov.through ? `<p class="ch-note">${stampHtml(ov.through * 1000, "Last session ")}</p>` : "";
   return `<section class="ch-head" style="--cls:${color}">
     <div>
       <h1 class="ch-name">${esc(displayName(name))}</h1>
       <p class="ch-sub"><i class="dot"></i>${bits.map((b) => `<span>${esc(b)}</span>`).join("")}</p>
-      ${bar}
     </div>
     <div>${notes.join("")}${last}</div>
   </section>`;
@@ -140,19 +111,11 @@ function header(ov, name, eta) {
 
 // This week -----------------------------------------------------------------
 
-export function mondayOf(now) {
-  const m = new Date(now);
-  m.setHours(0, 0, 0, 0);
-  m.setDate(m.getDate() - ((m.getDay() + 6) % 7));
-  return m;
-}
-
 function week(ov) {
-  const monday = mondayOf(new Date());
+  const monday = weekStart();
   const sunday = new Date(monday);
   sunday.setDate(monday.getDate() + 6);
-  const from = monday.getMonth() === sunday.getMonth() ? "" : ` ${MO[monday.getMonth()]}`;
-  const range = `Mon ${monday.getDate()}${from} to Sun ${sunday.getDate()} ${MO[sunday.getMonth()]}`;
+  const range = dayRange(monday.getTime(), sunday.getTime());
   const rows = ov.sessions.filter((s) => s.t * 1000 >= monday.getTime());
   const sum = rows.reduce(
     (a, s) => ({ p: a.p + (s.p || 0), r: a.r + (s.r || 0), q: a.q + (s.q || 0), gold: a.gold + net(s) }),
@@ -160,14 +123,14 @@ function week(ov) {
   );
   const zones = new Set(rows.flatMap((s) => Object.keys(s.zn || {})));
   const cells = [
-    ["Played", playTime(sum.p)],
-    ["Dungeons", num(sum.r)],
-    ["Quests", num(sum.q)],
-    ["Gold", signed(sum.gold)],
-    ["Zones", num(zones.size)],
-  ];
-  return `<section class="week"><div><h2>This week</h2><p>${range}</p></div>${cells
-    .map(([l, v]) => `<dl><dt>${l}</dt><dd>${v}</dd></dl>`)
+    [sum.p, "Played", playTime(sum.p)],
+    [sum.r, "Dungeons", num(sum.r)],
+    [sum.q, "Quests", num(sum.q)],
+    [sum.gold, "Gold", signed(sum.gold)],
+    [zones.size, "Zones", num(zones.size)],
+  ].filter(([n]) => n);
+  return `<section class="week" style="grid-template-columns:minmax(0,1.25fr) repeat(${Math.max(1, cells.length)},minmax(0,1fr))"><div><h2>This week</h2><p>${range}</p></div>${cells
+    .map(([, l, v]) => `<dl><dt>${l}</dt><dd>${v}</dd></dl>`)
     .join("")}</section>`;
 }
 
@@ -184,20 +147,24 @@ function levelRows(ov) {
     .filter(([, l]) => (xpMode === "xp" ? levelXp(l) : l.complete ? l.p : 0) > 0);
 }
 
-function axisXp(v) {
-  return v >= 2000 ? `${Math.round(v / 1000)}k XP` : `${num(v)} XP`;
-}
+const axisXp = (v) => num(v);
 
 export function axisTime(secs) {
   const h = secs / 3600;
-  return h >= 1 ? `${h >= 10 ? Math.round(h) : h.toFixed(1)}h` : `${Math.max(1, Math.round(secs / 60))}m`;
+  return h >= 1 ? `${Math.round(h * 10) / 10}h` : `${Math.round(secs / 60)}m`;
+}
+
+/** Round ticks, top first, for a duration axis: the unit is hours from an hour up, else minutes. */
+export function timeTicks(maxSecs) {
+  const unit = maxSecs >= 3600 ? 3600 : 60;
+  return niceTicks(maxSecs / unit, 3).map((v) => v * unit);
 }
 
 function levelRead(level, l, last) {
   const head = `<b>Level ${level}${last ? " so far" : ""}</b>`;
   if (xpMode === "time") {
     const bits = [dur(l.p || 0)];
-    if (l.at) bits.push(`reached ${day(l.at * 1000)}`);
+    if (l.at) bits.push(`reached ${shortDay(l.at * 1000)}`);
     if (l.zone) bits.push(`mostly in ${l.zone}`);
     bits.push(plural(l.k || 0, "kill", "kills"), plural(l.q || 0, "quest", "quests"), plural(l.dd || 0, "death", "deaths"));
     return `${head} · ${bits.map(esc).join(" · ")}`;
@@ -221,7 +188,9 @@ function levelsChart(ov, focus = false) {
     return mod(cls, title, empty(text), head);
   }
   const total = (l) => (xpMode === "xp" ? levelXp(l) : l.p);
-  const max = Math.max(...levels.map(([, l]) => total(l)), 1);
+  const peak = Math.max(...levels.map(([, l]) => total(l)), 1);
+  const ticks = xpMode === "xp" ? niceTicks(peak, 3) : timeTicks(peak);
+  const max = ticks[ticks.length - 1] || peak;
   const bars = levels
     .map(([, l]) => {
       const segs =
@@ -233,18 +202,13 @@ function levelsChart(ov, focus = false) {
       return `<div class="xp-bar">${segs}</div>`;
     })
     .join("");
-  const many = levels.length > 14;
-  let lastTick = -9;
-  const ticks = levels
-    .map(([lv], i) => {
-      // Past 14 bars, label every fifth level and the last one if it has room.
-      const show = many ? lv % 5 === 0 || i === 0 || (i === levels.length - 1 && lv - lastTick >= 3) : true;
-      if (show) lastTick = lv;
-      return `<span>${show ? lv : ""}</span>`;
-    })
+  const many = levels.length > 12;
+  const xTicks = levels
+    .map(([lv], i) => `<span>${!many || lv === 1 || lv % 10 === 0 || (i === 0 && levels.length < 4) ? lv : ""}</span>`)
     .join("");
-  const yTop = xpMode === "xp" ? axisXp(max) : axisTime(max);
-  const yMid = xpMode === "xp" ? axisXp(max / 2) : axisTime(max / 2);
+  const yAxis = [...ticks].reverse().map((v) => `<span>${xpMode === "xp" ? axisXp(v) : v === 0 ? "0" : axisTime(v)}</span>`).join("");
+  const solo = levels.length === 1 ? " solo" : "";
+  const lines = ticks.filter((v) => v > 0).map((v) => `linear-gradient(var(--line), var(--line)) 0 ${((1 - v / max) * 100).toFixed(2)}% / 100% 1px no-repeat`).join(",");
   const key =
     xpMode === "xp"
       ? `<ul class="key">${XP_PARTS.map(([, name, c]) => `<li><i style="background:${c}"></i>${name}</li>`).join("")}</ul>`
@@ -254,9 +218,9 @@ function levelsChart(ov, focus = false) {
     title,
     `<div class="xp">
       <div class="xp-plot">
-        <div class="xp-y"><span>${yTop}</span><span>${yMid}</span><span>0</span></div>
-        <div class="xp-bars" id="xp-bars" tabindex="0">${bars}</div>
-        <div class="xp-x">${ticks}</div>
+        <div class="xp-y">${yAxis}</div>
+        <div class="xp-bars${solo}" id="xp-bars" tabindex="0"${lines ? ` style="background:${lines}"` : ""}>${bars}</div>
+        <div class="xp-x${solo}">${xTicks}</div>
       </div>
       ${key}
       <p class="readout" id="xp-out"></p>
@@ -318,7 +282,7 @@ function goldMod(ov, cls = "last", focus = false) {
   if (pts.length > 1) {
     plot = `<div class="gold-plot">
         <svg id="g-svg" viewBox="0 0 300 100" preserveAspectRatio="none"></svg>
-        <div class="gold-axis"><span>${day(pts[0].t * 1000)}</span><span>${day(pts[pts.length - 1].t * 1000)}</span></div>
+        <div class="gold-axis"><span>${shortDay(pts[0].t * 1000)}</span><span>${shortDay(pts[pts.length - 1].t * 1000)}</span></div>
       </div>
       <p class="readout" id="g-out"></p>`;
   }
@@ -362,8 +326,8 @@ function wireGold(body, ov) {
     cross.setAttribute("x2", gx(i));
     cross.setAttribute("visibility", "visible");
     out.innerHTML = pts[i].from
-      ? `<b>${day(pts[i].t * 1000)}</b> · ${moneyHtml(pts[i].m)} · ${esc(pts[i].from)}`
-      : `<b>${day(pts[i].t * 1000)} ${hm(pts[i].t * 1000)}</b> · ${moneyHtml(pts[i].m)}`;
+      ? `<b>${weekdayDay(pts[i].t * 1000)}</b> · ${moneyHtml(pts[i].m)} · ${esc(pts[i].from)}`
+      : `<b>${dayTime(pts[i].t * 1000)}</b> · ${moneyHtml(pts[i].m)}`;
   });
   svg.addEventListener("pointerleave", rest);
   rest();
@@ -387,7 +351,7 @@ function capStrip(ov) {
   const c = ov.cap;
   const a = capShare(ov);
   const first = ov.sessions.length ? ov.sessions[ov.sessions.length - 1].t : 0;
-  const since = c.reached ? `since ${day(c.reached * 1000)}` : `since first seen ${first ? day(first * 1000) : ""}`.trim();
+  const since = c.reached ? `since ${shortDay(c.reached * 1000)}` : `since first seen ${first ? shortDay(first * 1000) : ""}`.trim();
   const cells = [
     ["Time at max level", playTime(a.p)],
     ["Gold an hour", signed(a.perHour)],
@@ -444,30 +408,36 @@ function capLegacyMod(ov) {
 
 // Dungeons, people, deaths --------------------------------------------------------
 
-function runsMod(ov) {
-  if (!ov.runs.length) return mod("first", "Dungeons and raids", empty("No dungeon or raid runs recorded"));
+function runsMod(ov, cls) {
+  if (!ov.runs.length) return "";
   const rows = ov.runs.slice(0, 5).map((r) => ({ who: r.name, v: r.n, val: plural(r.n, "run", "runs") }));
-  return mod("first", "Dungeons and raids", `${rank(rows)}<p class="total">${plural(ov.runsTotal, "run", "runs")} in total.</p>`);
+  return mod(cls, "Dungeons and raids", `${rank(rows)}<p class="total">${plural(ov.runsTotal, "run", "runs")} in total.</p>`);
 }
 
 function matesMod(ov, cls = "") {
-  if (!ov.mates.length) return mod(cls, "Played with", empty("No group members recorded."));
+  if (!ov.mates.length) return "";
   const rows = ov.mates.slice(0, 4).map((m) => ({
     who: displayName(m.name),
     v: m.p,
     val: `${dur(m.p)} · ${plural(m.n, "session", "sessions")}`,
     color: CLASS_COLOR[m.class] || "",
   }));
-  return mod(cls, "Played with", `${rank(rows)}<p class="total">Time grouped together, from when a player joins and leaves your group.</p>`);
+  return mod(cls, "Played with", rank(rows));
 }
 
-function deathsMod(ov) {
-  if (!ov.deathZones.length) return mod("last", "Deaths", empty("No deaths recorded"));
+function deathsMod(ov, cls) {
+  if (!ov.deathZones.length) return "";
   const rows = ov.deathZones.slice(0, 4).map((z) => ({ who: z.name, v: z.n, val: num(z.n) }));
   const all = ov.deathZones.reduce((a, z) => a + z.n, 0);
   const k = ov.killers[0];
   const killer = k ? ` Killed most by <span class="who">${esc(k.name)}</span>, ${plural(k.n, "time", "times")}.` : "";
-  return mod("last", "Deaths", `${rank(rows)}<p class="total">${plural(all, "death", "deaths")}.${killer}</p>`);
+  return mod(cls, "Deaths", `${rank(rows)}<p class="total">${plural(all, "death", "deaths")}.${killer}</p>`);
+}
+
+function trio(ov) {
+  const have = [[runsMod, ov.runs.length], [matesMod, ov.mates.length], [deathsMod, ov.deathZones.length]].filter(([, n]) => n).map(([f]) => f);
+  const span = ["w12", "w6", ""][have.length - 1] ?? "";
+  return have.map((f, i) => f(ov, `${span} ${i === 0 ? "first" : ""} ${i === have.length - 1 ? "last" : ""}`.replace(/\s+/g, " ").trim())).join("");
 }
 
 // Play time by day and by zone -----------------------------------------------------
@@ -475,20 +445,20 @@ function deathsMod(ov) {
 function heatDays(ov) {
   const byDay = new Map();
   for (const s of ov.sessions) {
-    const key = dateStr(s.t * 1000);
+    const key = dayKey(s.t * 1000);
     const d = byDay.get(key) || { p: 0, n: 0 };
     d.p += s.p || 0;
     d.n += 1;
     byDay.set(key, d);
   }
-  const start = mondayOf(new Date());
+  const start = weekStart();
   start.setDate(start.getDate() - (HEAT_WEEKS - 1) * 7);
   const today = Date.now();
   const days = [];
   for (let i = 0; i < HEAT_WEEKS * 7; i++) {
     const d = new Date(start);
     d.setDate(start.getDate() + i);
-    const hit = byDay.get(dateStr(d.getTime())) || { p: 0, n: 0 };
+    const hit = byDay.get(dayKey(d.getTime())) || { p: 0, n: 0 };
     days.push({ t: d.getTime(), p: hit.p, n: hit.n, future: d.getTime() > today });
   }
   return days;
@@ -502,8 +472,8 @@ function heatMod(ov) {
   let months = "<span></span>";
   let was = -1;
   for (let w = 0; w < HEAT_WEEKS; w++) {
-    const m = new Date(days[w * 7].t).getMonth();
-    months += `<span>${m === was ? "" : MO[m]}</span>`;
+    const m = monthName(days[w * 7].t);
+    months += `<span>${m === was ? "" : m}</span>`;
     was = m;
   }
   const names = ["Mon", "", "Wed", "", "Fri", "", ""].map((d) => `<span>${d}</span>`).join("");
@@ -525,8 +495,8 @@ function wireHeat(body, ov) {
   const out = body.querySelector("#heat-out");
   const say = (d) => {
     out.innerHTML = d.p
-      ? `<b>${day(d.t)}</b> · ${playTime(d.p)} in ${plural(d.n, "session", "sessions")}`
-      : `<b>${day(d.t)}</b> · not played`;
+      ? `<b>${weekdayDay(d.t)}</b> · ${playTime(d.p)} in ${plural(d.n, "session", "sessions")}`
+      : `<b>${weekdayDay(d.t)}</b> · not played`;
   };
   const pick = (e) => {
     const c = e.target.closest("i[data-i]");
@@ -551,69 +521,126 @@ function zonesMod(ov) {
 
 // Play history ----------------------------------------------------------------------
 
-const th = (label, cls = "") => `<th${cls ? ` class="${cls}"` : ""}>${label}</th>`;
-
 function levelSpan(lo, hi) {
   if (!lo && !hi) return "";
   return lo === hi || !lo ? String(hi) : `${lo} → ${hi}`;
 }
 
-function historyRows(ov) {
-  if (histMode === "levels") {
-    const rows = Object.entries(ov.levels)
-      .map(([lv, l]) => [Number(lv), l])
-      .sort((a, b) => b[0] - a[0]);
-    return {
-      head: [th("Level"), th("Reached"), th("Played", "num"), th("XP", "num"), th("Kills", "num"), th("Quests", "num"), th("Deaths", "num"), th("Main zone")],
-      rows: rows.map(
-        ([lv, l]) => `<td>Level ${lv}</td><td>${l.at ? dateStr(l.at * 1000) : "Before recording"}</td>
-          <td class="num">${l.complete ? playTime(l.p || 0) : `<span class="dim" title="Not recorded for the whole level">–</span>`}</td><td class="num">${num(levelXp(l))}</td><td class="num">${num(l.k || 0)}</td>
-          <td class="num">${num(l.q || 0)}</td><td class="num">${num(l.dd || 0)}</td><td>${esc(l.zone || "")}</td>`
-      ),
-      name: "levels",
-    };
-  }
-  const head = [th(histMode === "days" ? "Day" : "When"), th("Played"), th("Levels"), th("Quests", "num"), th("Gold", "num"), th("Zones", "num")];
-  let rows;
-  if (histMode === "days") {
-    const days = new Map();
-    for (const s of ov.sessions) {
-      const key = dateStr(s.t * 1000);
-      const d = days.get(key) || { t: s.t * 1000, p: 0, lo: 0, hi: 0, q: 0, gold: 0, zones: new Set() };
-      d.p += s.p || 0;
-      d.lo = d.lo ? Math.min(d.lo, s.l0 || d.lo) : s.l0 || 0;
-      d.hi = Math.max(d.hi, s.l1 || 0);
-      d.q += s.q || 0;
-      d.gold += net(s);
-      Object.keys(s.zn || {}).forEach((z) => d.zones.add(z));
-      days.set(key, d);
-    }
-    rows = [...days.values()].map((d) => [day(d.t), d.p, levelSpan(d.lo, d.hi), d.q, d.gold, d.zones.size]);
-  } else {
-    rows = ov.sessions.map((s) => [`${day(s.t * 1000)} ${hm(s.t * 1000)}`, s.p || 0, levelSpan(s.l0 || 0, s.l1 || 0), s.q || 0, net(s), s.z || 0]);
-  }
+function levelChip(lo, hi) {
+  if (!lo && !hi) return `<span class="ph-lv"></span>`;
+  if (lo && hi && lo !== hi) return `<span class="ph-lv"><em class="ph-chip" data-tip="Level ${lo} to level ${hi}">${lo} → ${hi}</em></span>`;
+  return `<span class="ph-lv"><em class="ph-at">Level ${hi || lo}</em></span>`;
+}
+
+function rowFigures(rows) {
+  const zones = new Set(rows.flatMap((s) => Object.keys(s.zn || {})));
+  const lows = rows.map((s) => s.l0 || 0).filter(Boolean);
   return {
-    head,
-    rows: rows.map(
-      ([when, p, lv, q, gold, z]) =>
-        `<td>${esc(when)}</td><td>${playTime(p)}</td><td>${esc(lv)}</td><td class="num">${num(q)}</td><td class="num">${signed(gold)}</td><td class="num">${num(z)}</td>`
-    ),
-    name: histMode,
+    p: rows.reduce((a, s) => a + (s.p || 0), 0),
+    lo: lows.length ? Math.min(...lows) : 0,
+    hi: Math.max(0, ...rows.map((s) => s.l1 || 0)),
+    q: rows.reduce((a, s) => a + (s.q || 0), 0),
+    gold: rows.reduce((a, s) => a + net(s), 0),
+    zones: zones.size || Math.max(0, ...rows.map((s) => s.z || 0)),
+  };
+}
+
+const secs = (ms) => Math.floor(ms / 1000);
+
+function holdsStart(s, g) {
+  return s.t >= secs(g.from) && s.t * 1000 <= g.to;
+}
+
+function overlapsGroup(s, g) {
+  return s.t * 1000 < g.to && (s.t + (s.p || 0)) * 1000 > g.from;
+}
+
+function sessionsByGroup(ov, list) {
+  const bins = list.map(() => []);
+  const oldestFirst = list.map((_, i) => i).reverse();
+  for (const s of ov.sessions) {
+    const at = oldestFirst.find((i) => holdsStart(s, list[i])) ?? oldestFirst.find((i) => overlapsGroup(s, list[i]));
+    if (at !== undefined) bins[at].push(s);
+  }
+  return bins;
+}
+
+function sessionGroups(ov) {
+  if (!groups || !groups.length) {
+    return ov.sessions.map((s) => ({ from: s.t * 1000, to: (s.t + (s.p || 0)) * 1000, live: false, linked: false, ...rowFigures([s]) }));
+  }
+  const bins = sessionsByGroup(ov, groups);
+  return groups.map((g, i) => {
+    const f = rowFigures(bins[i]);
+    return { from: g.from, to: g.to, live: g.live, linked: true, ...f, p: sessionMode === "manual" || !f.p ? g.played : f.p };
+  });
+}
+
+const figure = (n, one, many) => (n ? `<span class="ph-fig"><b>${num(n)}</b> ${n === 1 ? one : many}</span>` : `<span class="ph-fig zero">–</span>`);
+
+const figures = (q, gold, zones) =>
+  `${figure(q, "quest", "quests")}${gold ? `<span class="ph-fig">${signed(gold)}</span>` : `<span class="ph-fig zero">–</span>`}${figure(zones, "zone", "zones")}`;
+
+const playedBar = (p, most) => `<span class="ph-played"><b>${playTime(p)}</b><i style="--w:${p ? Math.max(1.5, (p / most) * 100) : 0}%"></i></span>`;
+
+function sessionRows(ov) {
+  const all = sessionGroups(ov);
+  const most = Math.max(...all.map((g) => g.p), 1);
+  return {
+    name: "sessions",
+    rows: all.map((g) => {
+      const when = g.live ? "In progress" : `${weekdayDay(g.from)} <small>${clockTime(g.from)}</small>`;
+      const cells = `<span class="ph-when">${when}</span>${playedBar(g.p, most)}${levelChip(g.lo, g.hi)}${figures(g.q, g.gold, g.zones)}`;
+      return g.linked ? `<a class="ph-row" href="#sessions/${g.from}-${g.to}">${cells}</a>` : `<div class="ph-row">${cells}</div>`;
+    }),
+  };
+}
+
+function dayRows(ov) {
+  const days = new Map();
+  for (const s of ov.sessions) {
+    const key = dayKey(s.t * 1000);
+    const d = days.get(key) || { t: s.t * 1000, rows: [] };
+    d.rows.push(s);
+    days.set(key, d);
+  }
+  const all = [...days.values()].map((d) => ({ t: d.t, ...rowFigures(d.rows) }));
+  const most = Math.max(...all.map((d) => d.p), 1);
+  return {
+    name: "days",
+    rows: all.map((d) => `<div class="ph-row"><span class="ph-when">${weekdayDay(d.t)}</span>${playedBar(d.p, most)}${levelChip(d.lo, d.hi)}${figures(d.q, d.gold, d.zones)}</div>`),
+  };
+}
+
+function levelRowsHtml(ov) {
+  const all = Object.entries(ov.levels)
+    .map(([lv, l]) => [Number(lv), l])
+    .sort((a, b) => b[0] - a[0]);
+  const most = Math.max(...all.map(([, l]) => (l.complete ? l.p || 0 : 0)), 1);
+  return {
+    name: "levels",
+    rows: all.map(([lv, l]) => {
+      const bar = l.complete
+        ? playedBar(l.p || 0, most)
+        : `<span class="ph-played part" data-tip="Not recorded for the whole level"><b>–</b><i style="--w:0%"></i></span>`;
+      const bits = [`${num(levelXp(l))} XP`, plural(l.k || 0, "kill", "kills"), plural(l.q || 0, "quest", "quests"), plural(l.dd || 0, "death", "deaths")];
+      const where = [l.zone, l.at ? `reached ${shortDay(l.at * 1000)}` : "before recording"].filter(Boolean);
+      return `<div class="ph-row ph-level"><span class="ph-when">Level ${lv}</span>${bar}<span class="ph-bits">${esc(bits.join(" · "))}</span><span class="ph-where">${esc(where.join(" · "))}</span></div>`;
+    }),
   };
 }
 
 function historyMod(ov) {
   const head = segButtons([["sessions", "Sessions"], ["days", "Days"], ["levels", "Levels"]], histMode, "hist");
   if (!ov.sessions.length && histMode !== "levels") return mod("w12 first last", "Play history", empty("No sessions recorded"), head);
-  const { head: cols, rows, name } = historyRows(ov);
+  const { rows, name } = histMode === "levels" ? levelRowsHtml(ov) : histMode === "days" ? dayRows(ov) : sessionRows(ov);
   if (!rows.length) return mod("w12 first last", "Play history", empty("No levels recorded"), head);
   const cap = histAll ? HISTORY_MAX : HISTORY_ROWS;
-  const body = rows.slice(0, cap).map((r) => `<tr>${r}</tr>`).join("");
   let more = "";
   if (rows.length > HISTORY_ROWS) {
     more = `<button class="linkbtn" id="hist-more" type="button">${histAll ? `Show the latest ${HISTORY_ROWS}` : `Show ${rows.length > HISTORY_MAX ? `the latest ${HISTORY_MAX} of ${num(rows.length)}` : `all ${num(rows.length)}`} ${name}`}</button>`;
   }
-  return mod("w12 first last", "Play history", `<div class="history"><table><thead><tr>${cols.join("")}</tr></thead><tbody>${body}</tbody></table></div>${more}`, head);
+  return mod("w12 first last", "Play history", `<div class="ph-list ph-${name}">${rows.slice(0, cap).join("")}</div>${more}`, head);
 }
 
 
@@ -627,23 +654,47 @@ function importedMod(ov) {
   const seen = im.dropped.sales + im.dropped.buys;
   const lines = [
     im.sales || im.buys
-      ? `<p class="sub">${plural(im.sales, "sale", "sales")} for ${moneyHtml(im.sales_copper)} and ${plural(im.buys, "purchase", "purchases")} for ${moneyHtml(im.buys_copper)}, ${dateStr(im.first)} to ${dateStr(im.last)}.</p>`
+      ? `<p class="sub">${plural(im.sales, "sale", "sales")} for ${moneyHtml(im.sales_copper)} and ${plural(im.buys, "purchase", "purchases")} for ${moneyHtml(im.buys_copper)}, ${dayRange(im.first, im.last)}.</p>`
       : "",
     `<p class="sub">${esc(source)} kept these and Scarlet did not.${seen ? ` ${num(seen)} more matched what Scarlet recorded and are not counted twice.` : ""} Other views and totals leave them out.</p>`,
   ].join("");
   const days = im.days.slice(0, IMPORT_DAYS);
-  const dayTable = days.length
-    ? `<h3>Sales and purchases by day</h3><div class="history"><table><thead><tr>${[th("Day"), th("Sold", "num"), th("Received", "num"), th("Bought", "num"), th("Paid", "num")].join("")}</tr></thead><tbody>${days
-        .map((d) => `<tr><td>${day(d.d * 1000)}</td><td class="num">${num(d.sold)}</td><td class="num">${moneyHtml(d.sold_copper)}</td><td class="num">${num(d.bought)}</td><td class="num">${moneyHtml(d.bought_copper)}</td></tr>`)
-        .join("")}</tbody></table></div>`
+  const peak = Math.max(...days.flatMap((d) => [d.sold_copper, d.bought_copper]), 1);
+  const side = (n, copper, cls, verb) =>
+    !n && !copper
+      ? `<span class="im-side none"></span>`
+      : `<span class="im-side ${cls}"><span class="im-t"><b>${moneyHtml(copper)}</b> ${verb} ${plural(n, "item", "items")}</span><i style="--w:${copper ? Math.max(1.5, (copper / peak) * 100) : 0}%"></i></span>`;
+  const dayRows = days.length
+    ? `<h3>Sales and purchases by day</h3><ul class="sc-key im-key"><li><i style="background:var(--alt-4)"></i>Received</li><li><i style="background:var(--alt-1)"></i>Paid</li></ul>
+      <div class="im-list">${days
+        .map((d) => `<div class="im-day"><span class="im-when">${weekdayDay(d.d * 1000)}</span>${side(d.sold, d.sold_copper, "got", "for")}${side(d.bought, d.bought_copper, "paid", "for")}</div>`)
+        .join("")}</div>`
     : "";
   const sold = im.items.filter((i) => i.sold > 0).sort((a, b) => b.sold_copper - a.sold_copper).slice(0, IMPORT_ITEMS);
-  const itemTable = sold.length
-    ? `<h3>Sale prices by item</h3><div class="history"><table><thead><tr>${[th("Item"), th("Sold", "num"), th("Each", "num"), th("Received", "num")].join("")}</tr></thead><tbody>${sold
-        .map((i) => `<tr><td>${esc(i.name || `Item ${i.id}`)}</td><td class="num">${num(i.sold)}</td><td class="num">${i.low === i.high ? moneyHtml(i.low) : `${moneyHtml(i.low)} to ${moneyHtml(i.high)}`}</td><td class="num">${moneyHtml(i.sold_copper)}</td></tr>`)
-        .join("")}</tbody></table></div>`
+  const top = Math.max(...sold.map((i) => i.sold_copper), 1);
+  const itemRows = sold.length
+    ? `<h3>Sale prices by item</h3><div class="im-list">${sold
+        .map(
+          (i) => `<div class="im-item"><span class="im-name">${esc(i.name || `Item ${i.id}`)}</span>
+            <span class="im-side got"><span class="im-t"><b>${moneyHtml(i.sold_copper)}</b> received</span><i style="--w:${Math.max(1.5, (i.sold_copper / top) * 100)}%"></i></span>
+            <span class="im-n"><b>${num(i.sold)}</b> sold</span><span class="im-each">${i.low === i.high ? moneyHtml(i.low) : `${moneyHtml(i.low)} to ${moneyHtml(i.high)}`} each</span></div>`
+        )
+        .join("")}</div>`
     : "";
-  return mod("w12 first last", `Imported from ${source}`, lines + dayTable + itemTable);
+  if (!dayRows && !itemRows) return "";
+  return mod("w12 first last", `Imported from ${source}`, lines + dayRows + itemRows);
+}
+
+function lockRow(l) {
+  const known = l.done != null && l.total != null && l.total > 0;
+  const bar =
+    known && l.total <= MAX_PIPS
+      ? `<span class="lk-pips" data-tip="${l.done} of ${l.total} bosses defeated">${Array.from({ length: l.total }, (_, i) => `<i${i < l.done ? ' class="on"' : ""}></i>`).join("")}</span>`
+      : "";
+  const pips = known ? `${bar}<b>${l.done}/${l.total}</b>` : `<span class="dim">–</span>`;
+  const difficulty = l.kind === "world boss" ? "World boss" : l.difficulty || "–";
+  return `<div class="lk-row"><span class="lk-name">${esc(l.name)}${l.extended ? ' <em class="ph-at">extended</em>' : ""}</span><span class="lk-diff">${esc(difficulty)}</span>
+    <span class="lk-boss">${pips}</span><span class="lk-reset">${stampHtml(l.reset_at * 1000, ["Reset ", "Resets "], { tip: true })}</span></div>`;
 }
 
 function lifetimeMod(life) {
@@ -652,26 +703,25 @@ function lifetimeMod(life) {
     ["Quests completed", life.quests],
     ["Titles known", life.titles],
     ["Zone maps explored", life.explored],
-  ].filter(([, c]) => c);
+  ].filter(([, c]) => c?.total);
   if (!counts.length && !life.locks.length) return "";
-  const countTable = counts.length
-    ? `<div class="history"><table><thead><tr>${[th("In the character's whole life"), th("Total", "num"), th("Last read")].join("")}</tr></thead><tbody>${counts
-        .map(([label, c]) => `<tr><td>${label}</td><td class="num">${num(c.total)}</td><td>${dateStr(c.at * 1000)}</td></tr>`)
-        .join("")}</tbody></table></div>`
+  const countTiles = counts.length
+    ? `<div class="sc-grid" style="grid-template-columns:repeat(${counts.length},minmax(0,1fr))">${counts
+        .map(([label, c]) => `<div class="sc-tile"><span class="sc-label">${label}</span><span class="sc-num sc-num-xl" data-to="${c.total}" data-as="num">${num(c.total)}</span><span class="sc-sub">${stampHtml(c.at * 1000, "Last read ")}</span></div>`)
+        .join("")}</div>`
     : "";
-  const lockTable = life.locks.length
-    ? `<h3>Instance locks</h3><div class="history"><table><thead><tr>${[th("Instance"), th("Difficulty"), th("Bosses", "num"), th("Resets")].join("")}</tr></thead><tbody>${life.locks
-        .map((l) => {
-          const bosses = l.done == null || l.total == null ? "–" : `${l.done}/${l.total}`;
-          const difficulty = l.kind === "world boss" ? "World boss" : l.difficulty || "–";
-          return `<tr><td>${esc(l.name)}${l.extended ? ' <span class="dim">extended</span>' : ""}</td><td>${esc(difficulty)}</td><td class="num">${bosses}</td><td>${dateTime(l.reset_at * 1000)}</td></tr>`;
-        })
-        .join("")}</tbody></table></div>`
-    : "";
-  return mod("w12 first last", "Whole life", countTable + lockTable);
+  const lockRows = life.locks.length ? `<h3>Instance locks</h3><div class="lk-list">${life.locks.map(lockRow).join("")}</div>` : "";
+  return mod("w12 first last", "Whole life", countTiles + lockRows);
 }
 
 // Page --------------------------------------------------------------------------------
+
+function selectShownCharacter() {
+  if (state.ch || !current) return;
+  const select = document.querySelector("#char");
+  if (select) select.value = current.name;
+  state.ch = current.name;
+}
 
 function draw(body, refocus = null) {
   const top = body.scrollTop;
@@ -684,11 +734,13 @@ function draw(body, refocus = null) {
   // An hour at the cap: max level data first, the levelling content in its own section below.
   const sawLevelling = !(ov.firstLevel && ov.cap && ov.firstLevel >= ov.cap.level);
   const layout = focus
-    ? `${header(ov, name, eta)}${capStrip(ov)}
+    ? `${header(ov, name)}${capStrip(ov)}
     <div class="sheet">${lifetimeMod(life)}${goldMod(ov, "first", true)}${capRunsMod(ov)}${capDeathsMod(ov)}${capRepMod(ov)}${capLegacyMod(ov)}${matesMod(ov, "last")}${heatMod(ov)}${zonesMod(ov)}${sawLevelling ? levelsChart(ov, true) : ""}${historyMod(ov)}${importedMod(ov)}</div>`
-    : `${header(ov, name, eta)}${week(ov)}
-    <div class="sheet">${lifetimeMod(life)}${levelsChart(ov)}${goldMod(ov)}${runsMod(ov)}${matesMod(ov)}${deathsMod(ov)}${heatMod(ov)}${zonesMod(ov)}${historyMod(ov)}${importedMod(ov)}</div>`;
+    : `${header(ov, name)}${week(ov)}
+    <div class="sheet">${lifetimeMod(life)}${levelsChart(ov)}${goldMod(ov)}${trio(ov)}${heatMod(ov)}${zonesMod(ov)}${historyMod(ov)}${importedMod(ov)}</div>`;
   body.insertAdjacentHTML("beforeend", layout);
+  if (goals) body.querySelector(".ch-head").after(goalsSheet(goals, ov, eta, { atCap: atLevelCap(ov), onOpen: selectShownCharacter }));
+  countMarked(body, { num, money: moneyHtml });
   wireLevels(body, ov);
   wireGold(body, ov);
   wireHeat(body, ov);
@@ -699,6 +751,9 @@ function draw(body, refocus = null) {
       xpPinned = null;
       draw(body, `[data-xp="${xpMode}"]`);
     };
+  });
+  body.querySelectorAll("a.ph-row").forEach((link) => {
+    link.onclick = selectShownCharacter;
   });
   body.querySelectorAll("[data-hist]").forEach((n) => {
     n.onclick = () => {
@@ -716,10 +771,37 @@ function draw(body, refocus = null) {
   }
   body.scrollTop = top;
   if (refocus) body.querySelector(refocus)?.focus({ preventScroll: true });
+  if (entering) {
+    entering = false;
+    play(body);
+  }
 }
 
-export async function render(body) {
-  [current, life] = await Promise.all([invoke("overview", { ch: state.ch }), invoke("lifetime", { ch: state.ch })]);
+export const shownName = () => current?.name ?? null;
+
+async function load(ch) {
+  const first = ch ? null : await invoke("overview", { ch });
+  const name = ch ?? first?.name ?? null;
+  const [overview, lifetime, listed, reached] = await Promise.all([
+    first ?? invoke("overview", { ch }),
+    name ? invoke("lifetime", { ch: name }) : null,
+    name ? invoke("session_list", { ch: name }).catch(() => null) : null,
+    name ? invoke("goals", { ch: name }).catch(() => null) : null,
+  ]);
+  return { overview, lifetime, listed, reached };
+}
+
+export async function render(body, ch = state.ch) {
+  wireTips();
+  const mine = ++renders;
+  const { overview, lifetime, listed, reached } = await load(ch);
+  if (mine !== renders) return;
+  current = overview;
+  life = lifetime;
+  goals = reached;
+  groups = listed?.sessions ?? null;
+  sessionMode = listed?.prefs.mode ?? "auto";
   xpPinned = null;
+  entering = true;
   draw(body);
 }

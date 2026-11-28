@@ -10,6 +10,7 @@ use scarlet::upload::keys;
 use scarlet::upload::session::{self, Session};
 use scarlet::upload::state as ustate;
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -82,6 +83,40 @@ pub struct UploadView {
 }
 
 static LINK_CODE: Mutex<Option<String>> = Mutex::new(None);
+static LINKED: AtomicBool = AtomicBool::new(false);
+
+fn web_digest(s: &Settings) -> scarlet::overview::WebDigest {
+    let cfg = &s.upload;
+    let on = cfg.enabled && cfg.server_problem().is_none();
+    let site = config::site(&cfg.server);
+    let host = site
+        .strip_prefix("https://")
+        .or_else(|| site.strip_prefix("http://"))
+        .unwrap_or(&site)
+        .to_string();
+    scarlet::overview::WebDigest {
+        upload: on,
+        linked: on && LINKED.load(Ordering::Relaxed),
+        host,
+        shared: session::list_characters(&s.data)
+            .into_iter()
+            .map(|name| {
+                let shared = cfg.character_on(&name);
+                (name, shared)
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
+/// Tells the digest what uploading is, before the first export of a launch.
+pub fn init_web() {
+    scarlet::overview::set_web(Some(web_digest(&settings::load())));
+}
+
+fn publish_web(s: &Settings) {
+    scarlet::export::set_web(&s.folders(), &s.data, Some(web_digest(s)));
+}
 
 fn view() -> UploadView {
     let s = settings::load();
@@ -267,9 +302,48 @@ fn run_once(app: &AppHandle) -> bool {
             names.join(", ")
         )));
     }
+    if reports.iter().all(|r| !r.failed) {
+        send_feats_seen(&mut sess, &s);
+    }
     let failed = reports.iter().find(|r| r.failed);
     set_error(failed.and_then(|r| r.note.clone()));
+    publish_web(&settings::load());
     reports.iter().any(|r| r.retry)
+}
+
+fn set_linked(linked: bool) -> bool {
+    LINKED.swap(linked, Ordering::AcqRel) != linked
+}
+
+fn send_feats_seen(sess: &mut Session, s: &Settings) {
+    let Ok(linked) = sess.me().map(|m| m.linked) else {
+        return;
+    };
+    set_linked(linked);
+    if !linked {
+        return;
+    }
+    for (character, shown) in scarlet::export::feats_seen_unsent(&s.folders(), &s.data) {
+        if s.upload.character_on(&character) {
+            send_shown(sess, &s.data, &character, &shown);
+        }
+    }
+}
+
+fn send_shown(sess: &mut Session, data: &Path, character: &str, shown: &BTreeMap<String, u8>) {
+    match sess.feats_seen(character, shown) {
+        Ok(()) => scarlet::export::feats_seen_sent(data, character, shown),
+        Err(scarlet::upload::Error::Api { status: 422, .. }) if shown.len() > 1 => {
+            for (key, tier) in shown {
+                let one = BTreeMap::from([(key.clone(), *tier)]);
+                send_shown(sess, data, character, &one);
+            }
+        }
+        Err(scarlet::upload::Error::Api { status: 422, .. }) => {
+            scarlet::export::feats_seen_sent(data, character, shown);
+        }
+        Err(_) => {}
+    }
 }
 
 #[tauri::command]
@@ -283,9 +357,10 @@ pub async fn upload_set_enabled(app: AppHandle, on: bool) -> Result<UploadView, 
         if on && let Some(p) = settings::load().upload.server_problem() {
             return Err(format!("{p} Uploading cannot be turned on."));
         }
-        change(&app, |c| c.enabled = on)?;
+        let cur = change(&app, |c| c.enabled = on)?;
         set_error(None);
         set_note(None);
+        publish_web(&cur);
         if on {
             start_if_on(&app);
         }
@@ -304,8 +379,9 @@ pub async fn upload_set_server(app: AppHandle, server: String) -> Result<UploadV
         if let Some(p) = config::server_problem(&server) {
             return Err(p);
         }
-        change(&app, |c| c.server = server)?;
+        let cur = change(&app, |c| c.server = server)?;
         set_error(None);
+        publish_web(&cur);
         Ok(view())
     })
     .await
@@ -368,9 +444,10 @@ pub async fn upload_set_character(
     on: bool,
 ) -> Result<UploadView, String> {
     blocking(move || {
-        change(&app, |c| {
+        let cur = change(&app, |c| {
             c.characters.insert(name, on);
         })?;
+        publish_web(&cur);
         Ok(view())
     })
     .await
@@ -432,12 +509,63 @@ pub async fn upload_linked() -> Result<bool, String> {
         if !s.upload.enabled || s.upload.server_problem().is_some() {
             return Ok(false);
         }
-        match open_session_locked(&s.upload, &s.data, keys::system_store().as_ref(), false)
-            .map_err(|e| e.to_string())?
-        {
-            Some(mut sess) => sess.me().map(|m| m.linked).map_err(|e| e.to_string()),
-            None => Ok(false),
+        let linked =
+            match open_session_locked(&s.upload, &s.data, keys::system_store().as_ref(), false)
+                .map_err(|e| e.to_string())?
+            {
+                Some(mut sess) => sess.me().map(|m| m.linked).map_err(|e| e.to_string())?,
+                None => false,
+            };
+        if set_linked(linked) {
+            publish_web(&s);
         }
+        Ok(linked)
+    })
+    .await
+}
+
+fn percent_encoded(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn session_page(character: &str, start: i64, end: i64) -> Option<String> {
+    let s = settings::load();
+    let linked = s.upload.enabled
+        && s.upload.server_problem().is_none()
+        && LINKED.load(Ordering::Relaxed)
+        && s.upload.character_on(character);
+    if !linked {
+        return None;
+    }
+    let synced = ustate::load(&s.data).characters.get(character)?.last_sync;
+    (i64::try_from(synced).ok()? >= end).then(|| {
+        format!(
+            "{}/c/{}/sessions/{start}",
+            config::site(&s.upload.server),
+            percent_encoded(character)
+        )
+    })
+}
+
+/// Whether a session of this character is on the website, so its recap can link there.
+#[tauri::command]
+pub async fn session_on_web(character: String, start: i64, end: i64) -> Result<bool, String> {
+    blocking(move || Ok(session_page(&character, start, end).is_some())).await
+}
+
+#[tauri::command]
+pub async fn open_session_on_web(character: String, start: i64, end: i64) -> Result<(), String> {
+    blocking(move || {
+        let url =
+            session_page(&character, start, end).ok_or("This session is not on the website.")?;
+        open_url(&url)
     })
     .await
 }
@@ -456,6 +584,9 @@ pub async fn upload_link() -> Result<LinkView, String> {
             .map_err(|e| e.to_string())?
             .ok_or("This install is not set up for uploading yet.")?;
         if sess.me().map_err(|e| e.to_string())?.linked {
+            if set_linked(true) {
+                publish_web(&s);
+            }
             return Ok(LinkView { linked: true });
         }
         let link = sess.link().map_err(|e| e.to_string())?;

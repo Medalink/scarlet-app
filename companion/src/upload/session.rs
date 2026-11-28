@@ -8,7 +8,8 @@ use super::keys::{self, KeyStore};
 use super::state::{self, CharState, LogEntry, UploadState, now};
 use super::{Error, Result};
 use scarlet_part::build::{Built, Options, build_parts};
-use scarlet_part::load::{load_dir, load_fishing, load_imports};
+use scarlet_part::load::{load_fishing, load_imports};
+use scarlet_part::payload::{Ev, parse_scl};
 use scarlet_part::pseudo::hex;
 use scarlet_part::wire;
 use scarlet_part::{fishing, imports};
@@ -173,11 +174,17 @@ impl Session {
 
     fn build(&self, name: &str) -> Result<(String, Built)> {
         let dir = self.out.join(name);
-        let loaded = load_dir(
-            &dir.join("payloads"),
-            Some(&dir.join("addons").join("payloads")),
-        )
-        .map_err(Error::local)?;
+        let (character, main) =
+            load_payloads_without_repeats(&dir.join("payloads"), "scarlet", None)
+                .map_err(Error::local)?;
+        let addon_dir = dir.join("addons").join("payloads");
+        let addon = if addon_dir.is_dir() {
+            load_payloads_without_repeats(&addon_dir, "scarletaddons", Some(&character))
+                .map_err(Error::local)?
+                .1
+        } else {
+            Vec::new()
+        };
         let opts = Options {
             on: self
                 .cfg
@@ -187,8 +194,7 @@ impl Session {
                 .collect(),
             name_key: self.name_key,
         };
-        let character = loaded.character.clone();
-        let mut built = build_parts(&character, loaded.main, loaded.addon, &opts);
+        let mut built = build_parts(&character, main, addon, &opts);
         let imported = load_imports(&dir.join("imports").join("payloads"), &character);
         built
             .parts
@@ -518,6 +524,17 @@ impl Session {
         Ok(())
     }
 
+    /// `POST /installs/me/feats/seen` for the account: the tier shown for each account feat key.
+    pub fn feats_seen_account(&mut self, shown: &BTreeMap<String, u8>) -> Result<()> {
+        let body = json!({ "account": true, "feats": shown }).to_string();
+        self.api(
+            "POST",
+            "/installs/me/feats/seen",
+            Some(("application/json", body.as_bytes())),
+        )?;
+        Ok(())
+    }
+
     /// `GET /upload/status`, as the server answered.
     pub fn server_status(&mut self) -> Result<Value> {
         Ok(self.api("GET", "/upload/status", None)?.json)
@@ -559,4 +576,37 @@ fn zstd_frame(raw: &[u8]) -> Result<Vec<u8>> {
         .map_err(err)?;
     enc.write_all(raw).map_err(err)?;
     enc.finish().map_err(err)
+}
+
+fn load_payloads_without_repeats(
+    dir: &Path,
+    magic: &str,
+    character: Option<&str>,
+) -> std::result::Result<(String, Vec<Ev>), String> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .map(|e| e.map(|e| e.path()).map_err(|e| e.to_string()))
+        .collect::<std::result::Result<Vec<_>, _>>()?
+        .into_iter()
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("scl"))
+        .collect();
+    files.sort();
+    let mut name = character.map(str::to_string).unwrap_or_default();
+    let mut per_file = Vec::new();
+    for path in files {
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        match parse_scl(&bytes, magic) {
+            Ok(p) if name.is_empty() || p.character == name => {
+                name = p.character;
+                per_file.push(p.events);
+            }
+            _ => {}
+        }
+    }
+    if name.is_empty() {
+        return Err(format!("{}: no readable payload", dir.display()));
+    }
+    let events =
+        crate::archive::merge_by(per_file, |e, h| std::hash::Hash::hash(&(e.ms, &e.text), h));
+    Ok((name, events))
 }
