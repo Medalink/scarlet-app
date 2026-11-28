@@ -929,8 +929,13 @@ const CHECKS = [
           const files = path.join(s.out, RENAME.after, dir, "payloads");
           if (fs.existsSync(files)) expectEqual(`the names the ${dir} payloads carry`, payloadHeaders(files), payloadHeaders(files).map(() => RENAME.before));
         }
-        const fishing = zlib.zstdDecompressSync(fs.readFileSync(path.join(s.out, RENAME.after, "fishing", "payloads", "fishing.scl"))).toString().split("\n");
-        expectEqual("the Fishing Log lines kept while the new Fishing Log file is empty", fishing.filter((l) => /\tJR\t/.test(l)).length, 1);
+        const fishingDir = path.join(s.out, RENAME.after, "fishing", "payloads");
+        const frozen = `fishing-${RENAME.before}.scl`;
+        const fishingFiles = () => fs.readdirSync(fishingDir).filter((f) => f.endsWith(".scl")).sort();
+        const fishingBytes = () => fs.readFileSync(path.join(fishingDir, frozen));
+        const firstEra = fishingBytes();
+        expectEqual("the fishing files while the new Fishing Log file is empty", fishingFiles(), [frozen]);
+        expectEqual("the Fishing Log lines kept while the new Fishing Log file is empty", zlib.zstdDecompressSync(firstEra).toString().split("\n").filter((l) => /\tJR\t/.test(l)).length, 1);
         expectEqual("the book of renames", JSON.parse(read(path.join(s.out, "characters.json"))).renamed, { [RENAME.before]: RENAME.after });
         expectEqual("the character the upload state holds", Object.keys(JSON.parse(read(path.join(s.out, "upload-state.json"))).characters), [RENAME.after]);
         const again = exportSite(ctx, s);
@@ -954,8 +959,8 @@ const CHECKS = [
         writeRenamed(s.wow, "taken", ctx.now);
         const taken = exportSite(ctx, s);
         expectEqual(`exit code of the export after a new character took the old name (${taken.err})`, taken.code, 0);
-        const kept = zlib.zstdDecompressSync(fs.readFileSync(path.join(s.out, RENAME.after, "fishing", "payloads", "fishing.scl"))).toString().split("\n");
-        expectEqual("the Fishing Log lines kept after a new character took the old name", kept.filter((l) => /\tJR\t/.test(l)).length, 1);
+        expectEqual("the fishing files after a new character took the old name", fishingFiles(), [frozen]);
+        expectEqual("the old Fishing Log file after a new character took the old name, byte for byte", fishingBytes().equals(firstEra), true);
         const three = await cli.run("sync");
         expectEqual(`exit code of the upload after a new character took the old name (${three.err})`, three.code, 0);
         expectEqual("requests that remove anything after a new character took the old name", uploads.calls.filter((c) => c.method === "DELETE"), []);

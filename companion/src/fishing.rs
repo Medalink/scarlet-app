@@ -880,34 +880,22 @@ pub fn scl_text(name: &str, lines: &[Line]) -> String {
     out
 }
 
-fn held_rows(scl: &Path) -> Vec<(i64, String)> {
-    let Some(text) = fs::read(scl)
-        .ok()
-        .and_then(|raw| zstd::stream::decode_all(&raw[..]).ok())
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-    else {
-        return Vec::new();
+fn freeze_former(dir: &Path, scl: &Path, name: &str) -> std::io::Result<()> {
+    let Some(former) = crate::renames::header_name(scl).filter(|h| h != name) else {
+        return Ok(());
     };
-    text.lines()
-        .skip(1)
-        .filter_map(|row| {
-            let (ms, rest) = row.split_once('\t')?;
-            Some((ms.parse().ok()?, rest.to_string()))
-        })
-        .collect()
-}
-
-fn rows_text(header: &str, rows: &BTreeSet<(i64, String)>) -> String {
-    let mut out = format!("{MAGIC}\t1\t{header}\n");
-    for (ms, rest) in rows {
-        out.push_str(&format!("{ms}\t{rest}\n"));
+    let mut frozen = dir.join(format!("fishing-{former}.scl"));
+    let mut n = 1;
+    while frozen.exists() {
+        frozen = dir.join(format!("fishing-{former}-{n}.scl"));
+        n += 1;
     }
-    out
+    fs::rename(scl, frozen)
 }
 
-/// Write one character's `fishing/payloads/fishing.scl`, or remove it when there are no lines. The header keeps the
-/// name the file already has. A file whose header names another name came with a renamed character, whose new
-/// Fishing Log file does not have its old catches: the lines it holds stay and the new ones join them.
+/// Write one character's `fishing/payloads/fishing.scl` from its Fishing Log, or remove it when there are no lines. A
+/// `fishing.scl` written under a name the character had before is kept as it is first, as `fishing-<that name>.scl`,
+/// so its part ids stay and the new Fishing Log file, which lacks the old catches, starts a file of its own.
 pub fn write(
     char_dir: &Path,
     name: &str,
@@ -915,22 +903,8 @@ pub fn write(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let dir = char_dir.join(DIR).join("payloads");
     let scl = dir.join("fishing.scl");
-    let header = crate::renames::kept_name(&scl, name);
-    let text = if header != name {
-        let mut rows: BTreeSet<(i64, String)> = held_rows(&scl).into_iter().collect();
-        for l in lines {
-            let mut rest = l.code.to_string();
-            for f in &l.fields {
-                rest.push('\t');
-                rest.push_str(f);
-            }
-            rows.insert((l.ms, rest));
-        }
-        (!rows.is_empty()).then(|| rows_text(&header, &rows))
-    } else {
-        (!lines.is_empty()).then(|| scl_text(&header, lines))
-    };
-    let Some(text) = text else {
+    freeze_former(&dir, &scl, name)?;
+    let Some(text) = (!lines.is_empty()).then(|| scl_text(name, lines)) else {
         let _ = fs::remove_file(&scl);
         return Ok(());
     };
