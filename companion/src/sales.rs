@@ -6,13 +6,29 @@
 //! queue, a returned auction moves them back, and a sale takes units from the posted queue first and then from the
 //! owned one, crediting each unit's share of the net to its origin. Sale records are the `AV` seller invoices and the
 //! imported `YS` auction sales, a vendor sale is an `I` line with where `v`, and an `AU s` notice only pairs with the
-//! invoice or import that holds its money (the rule of `import::same_auction`).
+//! invoice or import that holds its money: an invoice read up to `MAIL_KEPT_MS` after the notice, or an import by the
+//! rule of `import::same_auction`.
 
 use crate::archive::Event;
 use crate::import::same_auction;
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
+
+const MAIL_KEPT_MS: i64 = 30 * 86_400_000;
+const CLOCK_SLACK_MS: i64 = 60_000;
+
+fn pays_notice(
+    same_item: bool,
+    count: i64,
+    notice_count: i64,
+    invoice_ms: i64,
+    notice_ms: i64,
+) -> bool {
+    same_item
+        && count == notice_count
+        && (-CLOCK_SLACK_MS..=MAIL_KEPT_MS).contains(&(invoice_ms - notice_ms))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Via {
@@ -82,6 +98,7 @@ pub struct Sales {
 
 struct Pending {
     ms: i64,
+    replay: i64,
     ids: Vec<i64>,
     name: String,
     count: i64,
@@ -90,6 +107,7 @@ struct Pending {
 }
 
 struct Sale {
+    at: i64,
     ids: Vec<i64>,
     count: i64,
     net: i64,
@@ -168,6 +186,7 @@ impl Walk {
 
     fn receive(&mut self, id: i64, n: i64, ms: i64, place: &str) {
         let (origin, back) = match place {
+            "b" => return,
             "l" => (Origin::Looted, 0),
             "c" => (Origin::Crafted, 0),
             "v" => (Origin::Bought, 0),
@@ -224,15 +243,13 @@ impl Walk {
                 }
                 self.posted.entry(id).or_default().extend(lots);
             }
-            "v" => self.sell(
-                Sale {
-                    ids: vec![id],
-                    count: n,
-                    net: price * n,
-                    via: Via::Vendor,
-                },
-                ms,
-            ),
+            "v" => self.sell(Sale {
+                at: ms,
+                ids: vec![id],
+                count: n,
+                net: price * n,
+                via: Via::Vendor,
+            }),
             _ => {
                 if let Some(q) = self.owned.get_mut(&id) {
                     take(q, n, &mut Vec::new());
@@ -241,7 +258,7 @@ impl Walk {
         }
     }
 
-    fn sell(&mut self, sale: Sale, ms: i64) {
+    fn sell(&mut self, sale: Sale) {
         let id = sale
             .ids
             .iter()
@@ -291,7 +308,7 @@ impl Walk {
                 self.out.attributed += share;
                 self.out.credits.push(Credit {
                     origin_ms: part.ms,
-                    sale_ms: ms,
+                    sale_ms: sale.at,
                     via: sale.via,
                     copper: share,
                 });
@@ -318,7 +335,7 @@ impl Walk {
                 *held = (*held + count).min(cap);
             }
             Step::Bought { id, count } => *self.bought.entry(id).or_insert(0) += count,
-            Step::Sold(sale) => self.sell(sale, ms),
+            Step::Sold(sale) => self.sell(sale),
         }
     }
 }
@@ -352,6 +369,7 @@ impl Sales {
                     let name = field(f, 1);
                     invoices.push(Pending {
                         ms,
+                        replay: ms,
                         ids: by_name.get(name).cloned().unwrap_or_default(),
                         name: name.to_string(),
                         count: number(f, 2).unwrap_or(0),
@@ -368,6 +386,7 @@ impl Sales {
                     match field(f, 1) {
                         "auction" => imported.push(Pending {
                             ms,
+                            replay: ms,
                             ids: vec![id],
                             name: name_of(id).to_string(),
                             count,
@@ -377,6 +396,7 @@ impl Sales {
                         "vendor" => steps.push((
                             ms,
                             Step::Sold(Sale {
+                                at: ms,
                                 ids: vec![id],
                                 count,
                                 net: copper,
@@ -427,13 +447,18 @@ impl Sales {
         for (ms, id, count) in sold_notices {
             let name = name_of(id);
             let mut hit = None;
-            for list in [&mut invoices, &mut imported] {
+            for (mailed, list) in [(true, &mut invoices), (false, &mut imported)] {
                 hit = list
                     .iter_mut()
                     .filter(|p| {
+                        let same = p.name == name;
                         !p.paired
                             && !name.is_empty()
-                            && same_auction(p.name == name, p.count, count, None, p.ms, ms)
+                            && if mailed {
+                                pays_notice(same, p.count, count, p.ms, ms)
+                            } else {
+                                same_auction(same, p.count, count, None, p.ms, ms)
+                            }
                     })
                     .min_by_key(|p| (p.ms - ms).abs());
                 if hit.is_some() {
@@ -444,13 +469,14 @@ impl Sales {
                 Some(p) => {
                     p.paired = true;
                     p.ids = vec![id];
-                    p.ms = ms;
+                    p.replay = ms;
                 }
                 None => {
                     out.unpaid_notices += 1;
                     steps.push((
                         ms,
                         Step::Sold(Sale {
+                            at: ms,
                             ids: vec![id],
                             count,
                             net: 0,
@@ -462,8 +488,9 @@ impl Sales {
         }
         for p in invoices.into_iter().chain(imported) {
             steps.push((
-                p.ms,
+                p.replay,
                 Step::Sold(Sale {
+                    at: p.ms,
                     ids: p.ids,
                     count: p.count,
                     net: p.net,
