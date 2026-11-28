@@ -819,9 +819,9 @@ const salesSession = (start, lines) =>
 
 /**
  * A character whose haul sells in later sessions, counted back from `now`.
- * Session 1: 20 herbs and 10 ore are looted, 5 herbs are mailed away, 4 ore go to a vendor, and 10 and 5 herbs are posted.
- * Session 2: the 10 herbs sell for 2850 after the cut, 3 bolts are crafted, and the 5 herbs' auction runs out.
- * Session 3: the 5 herbs come back, are posted again and sell for 1330, the 3 bolts sell for 900, 3 ore go to a vendor
+ * Session 1: 20 herbs and 10 ore are looted, 5 herbs are mailed away, 4 ore go to a vendor, and 5 herbs are posted.
+ * Session 2: 10 herbs are posted and sell for 2850 after the cut, 3 bolts are crafted, posted and sell at once, and the 5 herbs' auction runs out.
+ * Session 3: the 5 herbs come back, are posted again and sell for 1330, the invoice of the 3 bolts, 900, is read, 3 ore go to a vendor
  * for 150, and one trinket nobody here looted sells for 475.
  * The sales add up to 5905 copper: 5430 credited to sessions 1 and 2 and 475 to no session.
  */
@@ -838,28 +838,28 @@ export const sales = (now = Date.now()) => ({
       [20, "M", 200, 0, 3000],
       [30, "ML", "s", "Fixture Friend", 0, 0, `${HERB}:5`, 0],
       [30, "I", HERB, -5, "m"],
-      [40, "I", HERB, -10, "a"],
-      [40, "AU", "p", 1001, HERB, 10, 3000, 3000, 48, 0],
       [41, "I", HERB, -5, "a"],
       [41, "AU", "p", 1002, HERB, 5, 1500, 1500, 48, 0],
     ]),
     salesSession(noonDaysAgo(now, 4), [
+      [10, "I", HERB, -10, "a"],
+      [10, "AU", "p", 1001, HERB, 10, 3000, 3000, 48, 0],
       [20, "AU", "s", 1001, HERB, 10],
       [25, "AV", "seller", "Fixture Herb", 10, 3000, 3000, 100, 150, "i"],
       [40, "IN", BOLT, "Fixture Bolt"],
       [40, "I", BOLT, 3, "c"],
+      [45, "I", BOLT, -3, "a"],
+      [45, "AU", "p", 1004, BOLT, 3, 950, 950, 48, 0],
+      [50, "AU", "s", 1004, BOLT, 3],
     ]),
-    salesSession(noonDaysAgo(now, 2), [
+    salesSession(noonDaysAgo(now, 3), [
       [5, "AU", "e", 1002, HERB, 5],
       [6, "I", HERB, 5, "m"],
       [10, "I", HERB, -5, "a"],
       [10, "AU", "p", 1003, HERB, 5, 1400, 1400, 48, 0],
       [20, "AU", "s", 1003, HERB, 5],
       [22, "AV", "seller", "Fixture Herb", 5, 1400, 1400, 60, 70, "i"],
-      [30, "I", BOLT, -3, "a"],
-      [30, "AU", "p", 1004, BOLT, 3, 950, 950, 48, 0],
-      [40, "AU", "s", 1004, BOLT, 3],
-      [41, "AV", "seller", "Fixture Bolt", 3, 950, 950, 40, 50, "i"],
+      [4, "AV", "seller", "Fixture Bolt", 3, 950, 950, 40, 50, "i"],
       [50, "I", ORE, -3, "v", 54, 50],
       [60, "IN", TRINKET, "Fixture Trinket"],
       [60, "AU", "s", 1005, TRINKET, 1],

@@ -82,6 +82,7 @@ pub struct Sales {
 
 struct Pending {
     ms: i64,
+    replay: i64,
     ids: Vec<i64>,
     name: String,
     count: i64,
@@ -90,6 +91,7 @@ struct Pending {
 }
 
 struct Sale {
+    at: i64,
     ids: Vec<i64>,
     count: i64,
     net: i64,
@@ -224,15 +226,13 @@ impl Walk {
                 }
                 self.posted.entry(id).or_default().extend(lots);
             }
-            "v" => self.sell(
-                Sale {
-                    ids: vec![id],
-                    count: n,
-                    net: price * n,
-                    via: Via::Vendor,
-                },
-                ms,
-            ),
+            "v" => self.sell(Sale {
+                at: ms,
+                ids: vec![id],
+                count: n,
+                net: price * n,
+                via: Via::Vendor,
+            }),
             _ => {
                 if let Some(q) = self.owned.get_mut(&id) {
                     take(q, n, &mut Vec::new());
@@ -241,7 +241,7 @@ impl Walk {
         }
     }
 
-    fn sell(&mut self, sale: Sale, ms: i64) {
+    fn sell(&mut self, sale: Sale) {
         let id = sale
             .ids
             .iter()
@@ -291,7 +291,7 @@ impl Walk {
                 self.out.attributed += share;
                 self.out.credits.push(Credit {
                     origin_ms: part.ms,
-                    sale_ms: ms,
+                    sale_ms: sale.at,
                     via: sale.via,
                     copper: share,
                 });
@@ -318,7 +318,7 @@ impl Walk {
                 *held = (*held + count).min(cap);
             }
             Step::Bought { id, count } => *self.bought.entry(id).or_insert(0) += count,
-            Step::Sold(sale) => self.sell(sale, ms),
+            Step::Sold(sale) => self.sell(sale),
         }
     }
 }
@@ -352,6 +352,7 @@ impl Sales {
                     let name = field(f, 1);
                     invoices.push(Pending {
                         ms,
+                        replay: ms,
                         ids: by_name.get(name).cloned().unwrap_or_default(),
                         name: name.to_string(),
                         count: number(f, 2).unwrap_or(0),
@@ -368,6 +369,7 @@ impl Sales {
                     match field(f, 1) {
                         "auction" => imported.push(Pending {
                             ms,
+                            replay: ms,
                             ids: vec![id],
                             name: name_of(id).to_string(),
                             count,
@@ -377,6 +379,7 @@ impl Sales {
                         "vendor" => steps.push((
                             ms,
                             Step::Sold(Sale {
+                                at: ms,
                                 ids: vec![id],
                                 count,
                                 net: copper,
@@ -444,13 +447,14 @@ impl Sales {
                 Some(p) => {
                     p.paired = true;
                     p.ids = vec![id];
-                    p.ms = ms;
+                    p.replay = ms;
                 }
                 None => {
                     out.unpaid_notices += 1;
                     steps.push((
                         ms,
                         Step::Sold(Sale {
+                            at: ms,
                             ids: vec![id],
                             count,
                             net: 0,
@@ -462,8 +466,9 @@ impl Sales {
         }
         for p in invoices.into_iter().chain(imported) {
             steps.push((
-                p.ms,
+                p.replay,
                 Step::Sold(Sale {
+                    at: p.ms,
                     ids: p.ids,
                     count: p.count,
                     net: p.net,
