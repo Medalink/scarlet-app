@@ -4,7 +4,9 @@
 Builds, signs and publishes Scarlet (the Windows app and the addon zip) to GitHub releases on Medalink/scarlet-app.
 
 .DESCRIPTION
-  release.ps1 -Lane beta                      build remote main of both repos as <next>-beta.<N>, publish a prerelease
+  release.ps1 -Lane beta [-AppSha <40-hex>]   build remote main of both repos as <next>-beta.<N>, publish a prerelease;
+                                              -AppSha builds that app commit (an ancestor of main, e.g. one the edge
+                                              ring passed) instead of main, the addon stays at main
   release.ps1 -Lane release [-From v0.4.0-beta.2]
                                               rebuild the SAME two commits as that beta (default: the newest beta
                                               for the next version) at <x> and publish the latest release v<x>
@@ -35,6 +37,7 @@ param(
     [Parameter(Mandatory)][ValidateSet('beta', 'release')][string]$Lane,
     [string]$From,
     [string]$Version,
+    [string]$AppSha,
     [switch]$DryRun,
     [ValidateSet('auto', 'yes', 'no')][string]$Stores = 'auto',
     [string]$Root = 'E:\Dev\scratch\scarlet-release',
@@ -163,6 +166,12 @@ function Sync-Repo([string]$Repo, [string]$Name) {
 }
 
 function Get-MainHead([string]$Repo) { (Get-Gh @('api', "repos/$Repo/commits/main", '--jq', '.sha'))[0].Trim() }
+
+function Assert-OnMain([string]$Repo, [string]$Sha) {
+    try { $status = (Get-Gh @('api', "repos/$Repo/compare/main...$Sha", '--jq', '.status'))[0].Trim() }
+    catch { throw "-AppSha $Sha is not a commit of $Repo." }
+    if ($status -notin @('behind', 'identical')) { throw "-AppSha $Sha is not an ancestor of $Repo main." }
+}
 
 # git archive of one commit (optionally one folder) extracted to $Dest.
 function Export-Tree([string]$RepoDir, [string]$Sha, [string]$Dest, [string]$Subpath) {
@@ -416,6 +425,8 @@ function New-Notes($Plan, [string]$AppTitles, [string]$AddonTitles) {
 
 if (($TestConfig -or $TestUrlBase) -and -not $DryRun) { throw '-TestConfig and -TestUrlBase are for -DryRun only: a published release must be the real app.' }
 if ($TestConfig -and -not (Test-Path -LiteralPath $TestConfig)) { throw "-TestConfig $TestConfig does not exist." }
+if ($AppSha -and $Lane -ne 'beta') { throw '-AppSha is for -Lane beta only: the release lane rebuilds the commits its beta names.' }
+if ($AppSha -and $AppSha -cnotmatch '^[0-9a-f]{40}$') { throw "-AppSha must be 40 lowercase hex characters, not '$AppSha'." }
 $null = Invoke-Tool 'gh' @('auth', 'status')
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw 'cargo is not on PATH.' }
 $null = Invoke-Tool 'cargo' @('tauri', '--version')
@@ -434,7 +445,8 @@ if ($Lane -eq 'beta') {
     $n = (Get-MaxBeta $releases $next) + 1
     $plan.Next = $next
     $plan.Version = "$next-beta.$n"
-    $plan.AppSha = Get-MainHead $AppRepo
+    if ($AppSha) { Assert-OnMain $AppRepo $AppSha }
+    $plan.AppSha = if ($AppSha) { $AppSha } else { Get-MainHead $AppRepo }
     $plan.AddonSha = Get-MainHead $AddonRepo
     $plan.PromotedFrom = $null
 }

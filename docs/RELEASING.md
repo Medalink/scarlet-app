@@ -28,6 +28,8 @@ pwsh scripts/release.ps1 -Lane beta
 ```
 
 - Takes the current `main` of `Medalink/scarlet-app` and `Medalink/scarlet`. Ship what you want in the beta first.
+- `-AppSha <40-hex>` builds that app commit instead of `main` (the addon stays at `main`). The script refuses a commit
+  that is not an ancestor of `main` before it builds. Use it to cut the beta from a commit the edge ring passed.
 - Names it `<next>-beta.<N>`. `<next>` is the latest stable tag plus one minor (the first is `0.4.0`, then
   `0.5.0`); `N` is one more than the highest beta number already used for it. `-Version 0.4.1` sets `<next>` by
   hand.
