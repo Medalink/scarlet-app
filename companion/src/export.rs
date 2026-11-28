@@ -160,14 +160,14 @@ fn seq_of(db: &Lua) -> Option<u64> {
 
 fn report_store(sv: &Path, addons: bool, cursor: &Cursor) {
     if let Some((at, since)) = cursor.restarted_at() {
-        println!(
+        out!(
             "{}: {}",
             sv.display(),
             marks::restart_line(at, since, addons)
         );
     }
     if cursor.unreadable_count() > 0 {
-        eprintln!(
+        err!(
             "scarlet: {}: {}",
             sv.display(),
             marks::unreadable_line(cursor.unreadable_count())
@@ -462,7 +462,7 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
                         .map_err(|e| e.to_string())
                 });
             if let Err(e) = written {
-                eprintln!("scarlet: {name}: tables: {e}");
+                err!("scarlet: {name}: tables: {e}");
                 tables_rebuilt = false;
             }
             touched.push(name.clone());
@@ -473,7 +473,7 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
         && tables_rebuilt
         && let Err(e) = fs::write(out.join("tables.rev"), TABLES_REV)
     {
-        eprintln!("scarlet: tables.rev: {e}");
+        err!("scarlet: tables.rev: {e}");
     }
     let fishing_wrote = refresh_fishing(wows, out, &mut state);
     let counts_wrote = refresh_counts(wows, out, &mut state);
@@ -516,15 +516,16 @@ pub fn set_group_by_account(wows: &[PathBuf], out: &Path, on: bool) {
 
 /// Every payload of one character, in time order.
 pub(crate) fn load_events(dir: &Path, name: &str) -> std::io::Result<Vec<archive::Event>> {
-    let payloads = archive::char_payloads(dir)?
-        .into_iter()
-        .filter_map(|p| match archive::read_payload(&p) {
-            Ok(pl) => Some(pl.events),
-            Err(e) => {
-                err!("scarlet: {name}: {}: {e}", p.display());
-                None
-            }
-        });
+    let payloads =
+        archive::char_payloads(dir)?
+            .into_iter()
+            .filter_map(|p| match archive::read_payload(&p) {
+                Ok(pl) => Some(pl.events),
+                Err(e) => {
+                    err!("scarlet: {name}: {}: {e}", p.display());
+                    None
+                }
+            });
     let mut evs = archive::merge(payloads);
     evs.sort_by_key(|e| e.ms);
     Ok(evs)
@@ -589,7 +590,7 @@ fn write_recaps(dir: &Path, name: &str, evs: &[archive::Event]) {
             .map_err(|e| e.to_string())
             .and_then(|text| write_atomic(&dir.join(file), &text).map_err(|e| e.to_string()));
         if let Err(e) = written {
-            eprintln!("scarlet: {name}: {file}: {e}");
+            err!("scarlet: {name}: {file}: {e}");
         }
     }
 }
@@ -677,7 +678,7 @@ pub fn feats_seen_sent(out: &Path, character: &str, shown: &BTreeMap<String, u8>
         .map_err(|e| e.to_string())
         .and_then(|text| write_atomic(&out.join(SEEN_SENT), &text).map_err(|e| e.to_string()));
     if let Err(e) = written {
-        eprintln!("scarlet: {SEEN_SENT}: {e}");
+        err!("scarlet: {SEEN_SENT}: {e}");
     }
 }
 
@@ -1222,7 +1223,7 @@ fn record_joins(dir: &Path, rows: &[AddonRow]) -> bool {
     match write_atomic(&dir.join(joins::FILE), &joins.text()) {
         Ok(()) => true,
         Err(e) => {
-            eprintln!("scarlet: {}: {e}", dir.join(joins::FILE).display());
+            err!("scarlet: {}: {e}", dir.join(joins::FILE).display());
             false
         }
     }
@@ -1535,8 +1536,8 @@ fn write_recap_file(data: &Path, recaps: &[(String, Vec<serde_json::Value>)], ma
     let text = recap::recaps_lua(recaps, made);
     let dest = data.join("Recaps.lua");
     match write_atomic(&dest, &text) {
-        Ok(()) => println!("recaps: {} bytes -> {}", text.len(), dest.display()),
-        Err(e) => println!("recaps: could not write {}: {e}", dest.display()),
+        Ok(()) => out!("recaps: {} bytes -> {}", text.len(), dest.display()),
+        Err(e) => out!("recaps: could not write {}: {e}", dest.display()),
     }
 }
 
@@ -1561,8 +1562,8 @@ fn write_feats_file(
     let text = featscore::feats_lua(&rows, made);
     let dest = data.join("Feats.lua");
     match write_atomic(&dest, &text) {
-        Ok(()) => println!("feats: {} bytes -> {}", text.len(), dest.display()),
-        Err(e) => println!("feats: could not write {}: {e}", dest.display()),
+        Ok(()) => out!("feats: {} bytes -> {}", text.len(), dest.display()),
+        Err(e) => out!("feats: could not write {}: {e}", dest.display()),
     }
 }
 

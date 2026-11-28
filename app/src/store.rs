@@ -58,7 +58,7 @@ pub struct Store {
     pub events: Vec<Row>,
     /// The `P` positions (map, x, y) of every character in time order, kept apart from `events` for the recap's route.
     pub paths: Vec<Row>,
-    tallies: Mutex<HashMap<u32, Arc<Vec<Tally>>>>,
+    tallies: Mutex<HashMap<u32, Arc<[Tally]>>>,
     goals: Mutex<HashMap<u32, Arc<Goals>>>,
     sales: Mutex<HashMap<u32, Arc<Sales>>>,
     worth: Mutex<HashMap<Option<u32>, crate::items::Worth>>,
@@ -403,7 +403,7 @@ impl Store {
         }
     }
 
-    pub fn tallies(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Arc<Vec<Tally>>>> {
+    pub fn tallies(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Arc<[Tally]>>> {
         self.tallies.lock().unwrap_or_else(|e| e.into_inner())
     }
 

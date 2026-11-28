@@ -1261,7 +1261,7 @@ fn history(f: &Facts, start: i64, now: &Totals) -> (Vec<&'static str>, Option<Ow
         .copied()
         .filter(|s| s.0 < start && s.1 - s.0 >= HISTORY_MIN_MS)
         .collect();
-    before.sort();
+    before.sort_unstable();
     let before = &before[before.len().saturating_sub(HISTORY)..];
     if before.len() < HISTORY_NEEDED {
         return (Vec::new(), None);
@@ -1312,7 +1312,7 @@ pub fn lite(f: &Facts, spans: &[(i64, i64)]) -> Option<SessionRecap> {
 /// The spans sorted and joined where they overlap or touch; an empty or reversed span is dropped.
 pub fn union_spans(spans: &[(i64, i64)]) -> Vec<(i64, i64)> {
     let mut sorted: Vec<(i64, i64)> = spans.iter().copied().filter(|s| s.1 >= s.0).collect();
-    sorted.sort();
+    sorted.sort_unstable();
     let mut out: Vec<(i64, i64)> = Vec::with_capacity(sorted.len());
     for s in sorted {
         match out.last_mut() {
@@ -1477,7 +1477,7 @@ pub fn for_character(
         .copied()
         .filter(|s| s.1 - s.0 >= ADDON_MIN_MS)
         .collect();
-    spans.sort();
+    spans.sort_unstable();
     let recaps = spans
         .iter()
         .rev()
@@ -1541,7 +1541,7 @@ pub struct Tally {
 /// The tallies of every session of the character, oldest first.
 pub fn tallies(f: &Facts) -> Vec<Tally> {
     let mut spans = f.sessions.to_vec();
-    spans.sort();
+    spans.sort_unstable();
     spans.into_iter().map(|s| tally(f, s)).collect()
 }
 

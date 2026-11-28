@@ -127,7 +127,7 @@ pub fn paces(st: &Store, ch: u32, spans: &[(i64, i64)]) -> Vec<Pace> {
 }
 
 /// The sessions of one character as tallies, for counting its feats.
-pub fn tallies(st: &Store, ch: u32) -> Arc<Vec<Tally>> {
+pub fn tallies(st: &Store, ch: u32) -> Arc<[Tally]> {
     if let Some(done) = st.tallies().get(&ch) {
         return done.clone();
     }
@@ -135,7 +135,7 @@ pub fn tallies(st: &Store, ch: u32) -> Arc<Vec<Tally>> {
     if let Some(name) = st.chars.get(ch as usize) {
         Joins::read(&st.data_dir.join(name)).apply(&mut tallies);
     }
-    let made = Arc::new(tallies);
+    let made: Arc<[Tally]> = Arc::from(tallies);
     st.tallies().insert(ch, made.clone());
     made
 }

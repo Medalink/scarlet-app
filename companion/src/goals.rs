@@ -591,7 +591,7 @@ impl Reading {
                     .any(|h| !h.collapsed && h.categories.contains(&category))
                 || (!baseline.headers.is_empty() && !may_hide(category))
         };
-        let gone: Vec<Vec<String>> = self
+        for id in self
             .groups()
             .into_iter()
             .filter(|members| {
@@ -605,8 +605,8 @@ impl Reading {
                     .filter_map(|id| self.category.get(id))
                     .any(|category| seen(*category))
             })
-            .collect();
-        for id in gone.into_iter().flatten() {
+            .flatten()
+        {
             self.gone.entry(id).or_insert(baseline.ms);
         }
     }

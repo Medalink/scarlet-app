@@ -169,7 +169,9 @@ fn per_session<'a>(
 }
 
 fn value(feat: &CatalogFeat, class: &str, tallies: &[Tally]) -> f64 {
-    let live = feat.live.as_ref().expect("computable feats are live");
+    let Some(live) = feat.live.as_ref() else {
+        return 0.0;
+    };
     let per = live.per.unwrap_or(1.0);
     let held = || {
         tallies

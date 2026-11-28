@@ -238,7 +238,10 @@ fn store_prefs(app: &AppHandle, cur: Settings) -> SessionPrefs {
         mode: cur.session_mode,
         marks: cur.session_marks.clone(),
     };
-    *state(app).settings.lock().unwrap() = cur;
+    *state(app)
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = cur;
     prefs
 }
 

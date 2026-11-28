@@ -191,7 +191,7 @@ pub fn unreadable_line(count: u64) -> String {
 }
 
 /// One SavedVariables file whose store started over, as `state.json` last recorded it.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct Restart {
     pub account: String,
     pub addons: bool,
@@ -200,7 +200,7 @@ pub struct Restart {
 }
 
 /// What the last exports saw of the game's saved store, for the Data page.
-#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct StoreNotes {
     pub restarts: Vec<Restart>,
     pub unreadable: u64,

@@ -608,19 +608,21 @@ pub fn report(out: &Path) -> Result<bool, Box<dyn std::error::Error>> {
             code: e.code.as_str(),
             fields: e.fields.as_slice(),
         }));
-        println!("{name}");
-        println!(
+        out!("{name}");
+        out!(
             "  sales        {} auction, {} vendor, {} auction notices without money",
-            sales.auction_sales, sales.vendor_sales, sales.unpaid_notices
+            sales.auction_sales,
+            sales.vendor_sales,
+            sales.unpaid_notices
         );
-        println!("  total        {}", money(sales.total));
-        println!("  attributed   {}", money(sales.attributed));
-        println!("  unattributed {}", money(sales.unattributed));
+        out!("  total        {}", money(sales.total));
+        out!("  attributed   {}", money(sales.attributed));
+        out!("  unattributed {}", money(sales.unattributed));
         match sales.check() {
-            Ok(()) => println!("  conservation exact"),
+            Ok(()) => out!("  conservation exact"),
             Err(e) => {
                 ok = false;
-                println!("  conservation BROKEN: {e}");
+                out!("  conservation BROKEN: {e}");
             }
         }
         let mut rows: Vec<((i64, i64), Sold)> = log
@@ -631,12 +633,12 @@ pub fn report(out: &Path) -> Result<bool, Box<dyn std::error::Error>> {
             .collect();
         let same: i64 =
             sales.attributed - rows.iter().map(|(_, s)| s.auction + s.vendor).sum::<i64>();
-        println!("  sold in the session it came from {}", money(same));
+        out!("  sold in the session it came from {}", money(same));
         rows.sort_by_key(|(_, s)| std::cmp::Reverse(s.auction + s.vendor));
         for ((from, _), s) in rows.iter().take(5) {
             let when = chrono::DateTime::from_timestamp_millis(*from)
                 .map_or_else(String::new, |t| t.format("%Y-%m-%d %H:%M").to_string());
-            println!(
+            out!(
                 "  session {when} UTC  sold later {} (auction {}, vendor {}), {} unsold",
                 money(s.auction + s.vendor),
                 money(s.auction),

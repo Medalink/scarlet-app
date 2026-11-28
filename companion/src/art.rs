@@ -24,7 +24,7 @@ pub struct LegacyTree {
     pub edges: Vec<(u32, u32)>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct Art {
     icons: HashMap<u32, u32>,
     pub legacy: Vec<LegacyTree>,
@@ -39,7 +39,9 @@ impl Art {
 pub fn art() -> &'static Art {
     static ART: OnceLock<Art> = OnceLock::new();
     ART.get_or_init(|| {
-        serde_json::from_str(include_str!("../data/talent-art.json"))
-            .expect("companion/data/talent-art.json is valid")
+        serde_json::from_str(include_str!("../data/talent-art.json")).unwrap_or_else(|e| {
+            crate::err!("scarlet: companion/data/talent-art.json: {e}");
+            Art::default()
+        })
     })
 }
