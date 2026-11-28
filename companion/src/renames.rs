@@ -1,16 +1,17 @@
-//! Character renames. The addon keeps a character's player GUID in `ScarletDB.chars[name].guid` and moves the
-//! table, and every chunk's `c`, to the new name when the character is renamed. This module remembers which name
-//! held each GUID, and when a GUID turns up under another name it moves what this PC keeps by name.
+//! Character renames. The addon keeps a character's player GUID in `ScarletDB.chars[name].guid`, the names it held
+//! before in `.was`, and moves the table, and every chunk's `c`, to the new name when the character is renamed. This
+//! module remembers which name held each GUID, and when a GUID or a former name turns up under another name it moves
+//! what this PC keeps by name. A rename never changes an exported payload's id: payload files keep the header they
+//! were written with.
 
 use crate::lua::Lua;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
 pub const FILE: &str = "characters.json";
 const SEEN_SENT: &str = "feats-seen-sent.json";
-const PAYLOAD_DIRS: [&str; 3] = ["imports", "fishing", "counts"];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Held {
@@ -29,6 +30,10 @@ pub struct Book {
     /// Old name to the name it was renamed to, for every rename followed here.
     #[serde(default)]
     pub renamed: BTreeMap<String, String>,
+    /// New name to the old name whose folder could not be moved yet: until it moves, the character keeps being
+    /// recorded under the old name. Not saved; every export tries the move again.
+    #[serde(skip)]
+    pending: BTreeMap<String, String>,
 }
 
 /// A rename whose data was moved.
@@ -44,6 +49,15 @@ pub struct Seen {
     pub name: String,
     pub guid: String,
     pub played: i64,
+    /// The names the addon says this character held before, oldest first.
+    pub was: Vec<String>,
+}
+
+enum Followed {
+    Moved,
+    Nothing,
+    Conflict,
+    Failed,
 }
 
 /// `Player-<digits>-<8 upper-case hex digits>`.
@@ -56,6 +70,16 @@ pub fn is_guid(s: &str) -> bool {
             h.len() == 8 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F'))
         })
         && p.next().is_none()
+}
+
+/// Every key of `ScarletDB.chars`.
+pub fn live(db: &Lua) -> BTreeSet<String> {
+    db.get("chars")
+        .and_then(Lua::items)
+        .unwrap_or_default()
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect()
 }
 
 /// The keys of `ScarletDB.chars` that hold a GUID, one for each GUID: when an older addon left two keys with the
@@ -74,10 +98,18 @@ pub fn seen(db: &Lua) -> Vec<Seen> {
             .iter()
             .filter_map(|(_, row)| row.get("t").and_then(Lua::as_num))
             .fold(0, |m, t| m.max(t as i64));
+        let was = ch
+            .get("was")
+            .and_then(Lua::items)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|(_, w)| w.as_str().map(str::to_string))
+            .collect();
         let cand = Seen {
             name: name.clone(),
             guid: guid.to_string(),
             played,
+            was,
         };
         match best.get(guid) {
             Some(b)
@@ -89,6 +121,21 @@ pub fn seen(db: &Lua) -> Vec<Seen> {
         }
     }
     best.into_values().collect()
+}
+
+/// The character a payload file names in its header line.
+pub fn header_name(file: &Path) -> Option<String> {
+    let raw = fs::read(file).ok()?;
+    let bytes = zstd::stream::decode_all(&raw[..]).ok()?;
+    let head = bytes.split(|b| *b == b'\n').next()?;
+    let head = std::str::from_utf8(head).ok()?;
+    head.split('\t').nth(2).map(str::to_string)
+}
+
+/// The name a payload that is rewritten whole keeps in its header: the one the file already has, so a rename leaves
+/// its part ids as they were; `name` for a file that is not there yet.
+pub fn kept_name(file: &Path, name: &str) -> String {
+    header_name(file).unwrap_or_else(|| name.to_string())
 }
 
 impl Book {
@@ -111,7 +158,8 @@ impl Book {
         fs::rename(&tmp, &path)
     }
 
-    /// The name a character is called now: `name` followed through every rename.
+    /// The folder a character is recorded under: `name` followed through every rename, and back to the old name
+    /// while its folder has not moved.
     pub fn resolve(&self, name: &str) -> String {
         let mut now = name;
         for _ in 0..=self.renamed.len() {
@@ -120,7 +168,10 @@ impl Book {
                 None => break,
             }
         }
-        now.to_string()
+        self.pending
+            .get(now)
+            .map_or(now, String::as_str)
+            .to_string()
     }
 
     /// The GUID of the character called `name`: the one seen under that name most recently.
@@ -132,97 +183,94 @@ impl Book {
             .map(|(g, _)| g.as_str())
     }
 
-    /// Takes in the GUIDs a SavedVariables file holds. A GUID that was under another name is a rename: what this PC
-    /// keeps for the old name moves to the new one (see `follow`). `at` is when the name took the GUID; the caller
+    /// Takes in the GUIDs and former names a SavedVariables file holds. A GUID that was under another name, or a name
+    /// in `was` that this PC kept data for, is a rename: what this PC keeps for the old name moves to the new one
+    /// (see `follow`). A name that is a live key of `chars` is another character and stays. The GUID is recorded
+    /// under the new name only once everything moved, so a move that failed is tried again by the next export; until
+    /// then the character keeps being recorded under the old name. `at` is when the name took the GUID; the caller
     /// saves the book when it changed.
-    pub fn observe(&mut self, out: &Path, seen: &[Seen], now: u64) -> Vec<Rename> {
+    pub fn observe(
+        &mut self,
+        out: &Path,
+        seen: &[Seen],
+        live: &BTreeSet<String>,
+        now: u64,
+    ) -> Vec<Rename> {
         let mut moved = Vec::new();
         for s in seen {
             self.renamed.remove(&s.name);
-            let from = match self.guids.get(&s.guid) {
-                Some(h) if h.name == s.name => continue,
-                Some(h) => Some(h.name.clone()),
-                None => None,
-            };
-            if let Some(from) = from
-                && let Some(here) = follow(out, &from, &s.name)
+            self.pending.remove(&s.name);
+            let mut former: Vec<String> = Vec::new();
+            if let Some(h) = self.guids.get(&s.guid)
+                && h.name != s.name
             {
-                for to in self.renamed.values_mut().filter(|t| **t == from) {
-                    *to = s.name.clone();
-                }
-                self.renamed.insert(from.clone(), s.name.clone());
-                if here {
-                    moved.push(Rename {
-                        from,
-                        to: s.name.clone(),
-                    });
+                former.push(h.name.clone());
+            }
+            for was in s.was.iter().rev() {
+                if !former.contains(was) {
+                    former.push(was.clone());
                 }
             }
-            self.guids.insert(
-                s.guid.clone(),
-                Held {
-                    name: s.name.clone(),
-                    at: now,
-                },
-            );
+            let mut settled = true;
+            for from in former {
+                if from == s.name || live.contains(&from) || self.resolve(&from) == s.name {
+                    continue;
+                }
+                let followed = follow(out, &from, &s.name);
+                match followed {
+                    Followed::Moved | Followed::Nothing => {
+                        for to in self.renamed.values_mut().filter(|t| **t == from) {
+                            *to = s.name.clone();
+                        }
+                        self.renamed.insert(from.clone(), s.name.clone());
+                        if matches!(followed, Followed::Moved) {
+                            moved.push(Rename {
+                                from,
+                                to: s.name.clone(),
+                            });
+                        }
+                    }
+                    Followed::Conflict => settled = false,
+                    Followed::Failed => {
+                        settled = false;
+                        self.pending.insert(s.name.clone(), from);
+                    }
+                }
+            }
+            if settled && self.guids.get(&s.guid).is_none_or(|h| h.name != s.name) {
+                self.guids.insert(
+                    s.guid.clone(),
+                    Held {
+                        name: s.name.clone(),
+                        at: now,
+                    },
+                );
+            }
         }
         moved
     }
 }
 
-/// Moves what this PC keeps by character name from `from` to `to`. `None` when `to` already has data of its own (a
-/// different character took the name): both stay as they are. `Some(false)` when `from` had nothing to move.
-fn follow(out: &Path, from: &str, to: &str) -> Option<bool> {
+fn follow(out: &Path, from: &str, to: &str) -> Followed {
     let (src, dst) = (out.join(from), out.join(to));
-    if dst.join("payloads").is_dir() {
-        return None;
-    }
     let held = src.join("payloads").is_dir();
     if held {
+        if dst.join("payloads").is_dir() {
+            return Followed::Conflict;
+        }
         if dst.exists() && fs::remove_dir(&dst).is_err() {
-            return None;
+            return Followed::Failed;
         }
         if fs::rename(&src, &dst).is_err() {
-            return None;
-        }
-        for dir in PAYLOAD_DIRS {
-            rename_in_headers(&dst.join(dir).join("payloads"), from, to);
+            return Followed::Failed;
         }
     }
     move_upload_state(out, from, to);
     move_seen_sent(out, from, to);
-    Some(held)
-}
-
-/// Payloads that are rewritten whole on every export (imported history, fishing, counts) name the character in their
-/// header line; they follow the rename. The main and addon payloads keep theirs: a part's id is a hash of its text,
-/// and its text starts with the name the character had when the session was recorded.
-fn rename_in_headers(dir: &Path, from: &str, to: &str) {
-    let Ok(files) = fs::read_dir(dir) else { return };
-    for file in files.filter_map(|f| f.ok()).map(|f| f.path()) {
-        if file.extension().and_then(|e| e.to_str()) != Some("scl") {
-            continue;
-        }
-        let Ok(raw) = fs::read(&file) else { continue };
-        let Ok(bytes) = zstd::stream::decode_all(&raw[..]) else {
-            continue;
-        };
-        let Ok(text) = String::from_utf8(bytes) else {
-            continue;
-        };
-        let (head, rest) = text.split_once('\n').unwrap_or((&text, ""));
-        let mut fields: Vec<&str> = head.split('\t').collect();
-        if fields.get(2) != Some(&from) {
-            continue;
-        }
-        fields[2] = to;
-        let text = format!("{}\n{rest}", fields.join("\t"));
-        if let Ok(packed) = zstd::stream::encode_all(text.as_bytes(), 19) {
-            let tmp = file.with_extension("scl.tmp");
-            if fs::write(&tmp, packed).is_ok() {
-                let _ = fs::rename(&tmp, &file);
-            }
-        }
+    if held {
+        Followed::Moved
+    } else {
+        Followed::Nothing
     }
 }
 

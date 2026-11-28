@@ -5,35 +5,18 @@
 use crate::counts::{DIR, PAYLOAD_MAGIC};
 use scarlet_part::build::{Options, PART_MAGIC, Part, part_id};
 use scarlet_part::counts::{CODE, GROUP};
-use scarlet_part::payload::{Ev, parse_scl};
+use scarlet_part::payload::Ev;
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
+
+use super::session::load_by_header;
 
 const DAY_MS: i64 = 86_400_000;
 
-/// The lines of a character's counts payloads (`counts/payloads/*.scl`, magic `scarletcounts`), when
-/// a file's header names `character`.
-pub fn load(char_dir: &Path, character: &str) -> Vec<Ev> {
-    let Ok(entries) = fs::read_dir(char_dir.join(DIR).join("payloads")) else {
-        return Vec::new();
-    };
-    let mut files: Vec<_> = entries
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("scl"))
-        .collect();
-    files.sort();
-    let mut out = Vec::new();
-    for path in files {
-        let Ok(bytes) = fs::read(&path) else { continue };
-        if let Ok(p) = parse_scl(&bytes, PAYLOAD_MAGIC)
-            && p.character == character
-        {
-            out.extend(p.events);
-        }
-    }
-    out
+/// The lines of a character's counts payloads (`counts/payloads/*.scl`, magic `scarletcounts`) for each name in a
+/// file's header that `mine` accepts.
+pub fn load(char_dir: &Path, mine: &dyn Fn(&str) -> bool) -> Vec<(String, Vec<Ev>)> {
+    load_by_header(&char_dir.join(DIR).join("payloads"), PAYLOAD_MAGIC, mine)
 }
 
 /// One part for each UTC day that has `YC` lines; none while the `counts` group is off.

@@ -9,7 +9,6 @@ use super::state::{self, CharState, LogEntry, UploadState, now};
 use super::{Error, Result};
 use crate::renames::Book;
 use scarlet_part::build::{Built, Options, Stats, build_parts};
-use scarlet_part::load::{load_fishing, load_imports};
 use scarlet_part::payload::{Ev, parse_scl};
 use scarlet_part::pseudo::hex;
 use scarlet_part::wire;
@@ -217,18 +216,29 @@ impl Session {
                 .parts
                 .extend(build_parts(&header, events, lines, &opts).parts);
         }
-        let imported = load_imports(&dir.join("imports").join("payloads"), name);
-        built
-            .parts
-            .extend(imports::build_parts(name, imported, &opts));
-        let fished = load_fishing(&dir.join("fishing").join("payloads"), name);
-        built
-            .parts
-            .extend(fishing::build_parts(name, fished, &opts));
-        let counted = counts::load(&dir, name);
-        built
-            .parts
-            .extend(counts::build_parts(name, counted, &opts));
+        for (header, events) in load_by_header(
+            &dir.join("imports").join("payloads"),
+            "scarletimports",
+            &mine,
+        ) {
+            built
+                .parts
+                .extend(imports::build_parts(&header, events, &opts));
+        }
+        for (header, events) in load_by_header(
+            &dir.join("fishing").join("payloads"),
+            "scarletfishing",
+            &mine,
+        ) {
+            built
+                .parts
+                .extend(fishing::build_parts(&header, events, &opts));
+        }
+        for (header, events) in counts::load(&dir, &mine) {
+            built
+                .parts
+                .extend(counts::build_parts(&header, events, &opts));
+        }
         Ok(built)
     }
 
@@ -236,7 +246,16 @@ impl Session {
     pub fn sync_all(&mut self, only: Option<&str>) -> Vec<CharReport> {
         let mut reports = Vec::new();
         for name in list_characters(&self.out) {
-            if only.is_some_and(|o| o != name) || !self.cfg.character_on(&name) {
+            if only.is_some_and(|o| o != name) {
+                continue;
+            }
+            let _exclusive = crate::export::hold_exports();
+            if !self.out.join(&name).join("payloads").is_dir() {
+                continue;
+            }
+            self.state.characters = state::load(&self.out).characters;
+            self.cfg.follow_renames(&Book::load(&self.out).renamed);
+            if !self.cfg.character_on(&name) {
                 continue;
             }
             let start = self.client.hits.len();
@@ -265,6 +284,8 @@ impl Session {
             }
             reports.push(r);
         }
+        let _exclusive = crate::export::hold_exports();
+        self.state.characters = state::load(&self.out).characters;
         let sent: Vec<&CharReport> = reports.iter().filter(|r| r.parts_sent > 0).collect();
         self.state.log(LogEntry {
             at: now(),
@@ -616,6 +637,39 @@ fn zstd_frame(raw: &[u8]) -> Result<Vec<u8>> {
         .map_err(err)?;
     enc.write_all(raw).map_err(err)?;
     enc.finish().map_err(err)
+}
+
+pub(super) fn load_by_header(
+    dir: &Path,
+    magic: &str,
+    mine: &dyn Fn(&str) -> bool,
+) -> Vec<(String, Vec<Ev>)> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("scl"))
+        .collect();
+    files.sort();
+    let mut out: Vec<(String, Vec<Ev>)> = Vec::new();
+    for path in files {
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let Ok(p) = parse_scl(&bytes, magic) else {
+            continue;
+        };
+        if !mine(&p.character) {
+            continue;
+        }
+        match out.iter_mut().find(|(n, _)| *n == p.character) {
+            Some((_, events)) => events.extend(p.events),
+            None => out.push((p.character, p.events)),
+        }
+    }
+    out
 }
 
 fn load_payloads_by_header(

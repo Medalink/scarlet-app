@@ -311,7 +311,7 @@ pub fn rebuild(char_dir: &Path, name: &str) -> Result<bool, String> {
     }
     let archive = Archive::load(char_dir)?;
     let path = payload_path(char_dir);
-    let Some(text) = archive.payload_text(name) else {
+    let Some(text) = archive.payload_text(&crate::renames::kept_name(&path, name)) else {
         return match fs::remove_file(&path) {
             Ok(()) => Ok(true),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),

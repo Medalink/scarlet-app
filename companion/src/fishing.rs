@@ -880,20 +880,63 @@ pub fn scl_text(name: &str, lines: &[Line]) -> String {
     out
 }
 
-/// Write one character's `fishing/payloads/fishing.scl`, or remove it when there are no lines.
+fn held_rows(scl: &Path) -> Vec<(i64, String)> {
+    let Some(text) = fs::read(scl)
+        .ok()
+        .and_then(|raw| zstd::stream::decode_all(&raw[..]).ok())
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+    else {
+        return Vec::new();
+    };
+    text.lines()
+        .skip(1)
+        .filter_map(|row| {
+            let (ms, rest) = row.split_once('\t')?;
+            Some((ms.parse().ok()?, rest.to_string()))
+        })
+        .collect()
+}
+
+fn rows_text(header: &str, rows: &BTreeSet<(i64, String)>) -> String {
+    let mut out = format!("{MAGIC}\t1\t{header}\n");
+    for (ms, rest) in rows {
+        out.push_str(&format!("{ms}\t{rest}\n"));
+    }
+    out
+}
+
+/// Write one character's `fishing/payloads/fishing.scl`, or remove it when there are no lines. The header keeps the
+/// name the file already has. With `keep_held`, the lines the file holds stay and the new ones join them: a
+/// renamed character's new Fishing Log file does not have its old catches.
 pub fn write(
     char_dir: &Path,
     name: &str,
     lines: &[Line],
+    keep_held: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let dir = char_dir.join(DIR).join("payloads");
     let scl = dir.join("fishing.scl");
-    if lines.is_empty() {
+    let header = crate::renames::kept_name(&scl, name);
+    let text = if keep_held {
+        let mut rows: BTreeSet<(i64, String)> = held_rows(&scl).into_iter().collect();
+        for l in lines {
+            let mut rest = l.code.to_string();
+            for f in &l.fields {
+                rest.push('\t');
+                rest.push_str(f);
+            }
+            rows.insert((l.ms, rest));
+        }
+        (!rows.is_empty()).then(|| rows_text(&header, &rows))
+    } else {
+        (!lines.is_empty()).then(|| scl_text(&header, lines))
+    };
+    let Some(text) = text else {
         let _ = fs::remove_file(&scl);
         return Ok(());
-    }
+    };
     fs::create_dir_all(&dir)?;
-    let payload = zstd::stream::encode_all(scl_text(name, lines).as_bytes(), 19)?;
+    let payload = zstd::stream::encode_all(text.as_bytes(), 19)?;
     let tmp = scl.with_extension("scl.tmp");
     fs::write(&tmp, payload)?;
     fs::rename(&tmp, &scl)?;

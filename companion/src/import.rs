@@ -913,7 +913,8 @@ pub fn write(char_dir: &Path, name: &str, built: &Built) -> Result<(), Box<dyn s
         return Ok(());
     }
     fs::create_dir_all(base.join("payloads"))?;
-    let payload = zstd::stream::encode_all(scl_text(name, &built.kept).as_bytes(), 19)?;
+    let header = crate::renames::kept_name(&scl, name);
+    let payload = zstd::stream::encode_all(scl_text(&header, &built.kept).as_bytes(), 19)?;
     let tmp = scl.with_extension("scl.tmp");
     fs::write(&tmp, payload)?;
     fs::rename(&tmp, &scl)?;

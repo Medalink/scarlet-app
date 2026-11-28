@@ -204,7 +204,9 @@ impl<'a> Archived<'a> {
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let before = self.book.clone();
-        let moved = self.book.observe(self.out, &renames::seen(db), at);
+        let moved = self
+            .book
+            .observe(self.out, &renames::seen(db), &renames::live(db), at);
         if self.book != before
             && let Err(e) = self.book.save(self.out)
         {
@@ -301,6 +303,12 @@ pub fn sv_stamps(wows: &[PathBuf]) -> Vec<(PathBuf, Option<SystemTime>)> {
 /// One export at a time: the watch thread and a button press, or two clients logging out
 /// together, must not read the same chunks twice and write two payloads for them.
 static EXPORT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Holds off every export while the guard lives. An upload of a character takes it, so the folder move of a rename
+/// cannot happen halfway through reading that folder.
+pub fn hold_exports() -> std::sync::MutexGuard<'static, ()> {
+    EXPORT_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// `export`, reporting whether it wrote any new lines. When it did not, the caller
 /// has nothing to reload.
@@ -840,6 +848,7 @@ fn fishing_stale(wows: &[PathBuf], out: &Path) -> bool {
 
 fn refresh_fishing(wows: &[PathBuf], out: &Path, state: &mut State) -> bool {
     let mut wrote = false;
+    let renamed = Book::load(out).renamed;
     for acc in fishing_accounts(wows) {
         let chars: Vec<(String, PathBuf)> = recorded_fishing_chars(&acc, out)
             .into_iter()
@@ -865,7 +874,8 @@ fn refresh_fishing(wows: &[PathBuf], out: &Path, state: &mut State) -> bool {
             match read {
                 Ok(read) => {
                     let dir = out.join(&name);
-                    match fishing::write(&dir, &name, &read.lines) {
+                    let after_rename = renamed.values().any(|to| *to == name);
+                    match fishing::write(&dir, &name, &read.lines, after_rename) {
                         Ok(()) => {
                             out!("{name}: {} lines from The Fishing Log", read.lines.len());
                             wrote = true;
