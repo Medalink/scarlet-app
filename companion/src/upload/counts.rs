@@ -14,9 +14,9 @@ use super::session::load_by_header;
 const DAY_MS: i64 = 86_400_000;
 
 /// The lines of a character's counts payloads (`counts/payloads/*.scl`, magic `scarletcounts`) for each name in a
-/// file's header that `mine` accepts.
-pub fn load(char_dir: &Path, mine: &dyn Fn(&str) -> bool) -> Vec<(String, Vec<Ev>)> {
-    load_by_header(&char_dir.join(DIR).join("payloads"), PAYLOAD_MAGIC, mine)
+/// file's header.
+pub fn load(char_dir: &Path) -> Vec<(String, Vec<Ev>)> {
+    load_by_header(&char_dir.join(DIR).join("payloads"), PAYLOAD_MAGIC)
 }
 
 /// One part for each UTC day that has `YC` lines; none while the `counts` group is off.

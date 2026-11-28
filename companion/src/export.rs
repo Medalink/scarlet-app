@@ -848,7 +848,6 @@ fn fishing_stale(wows: &[PathBuf], out: &Path) -> bool {
 
 fn refresh_fishing(wows: &[PathBuf], out: &Path, state: &mut State) -> bool {
     let mut wrote = false;
-    let renamed = Book::load(out).renamed;
     for acc in fishing_accounts(wows) {
         let chars: Vec<(String, PathBuf)> = recorded_fishing_chars(&acc, out)
             .into_iter()
@@ -874,8 +873,7 @@ fn refresh_fishing(wows: &[PathBuf], out: &Path, state: &mut State) -> bool {
             match read {
                 Ok(read) => {
                     let dir = out.join(&name);
-                    let after_rename = renamed.values().any(|to| *to == name);
-                    match fishing::write(&dir, &name, &read.lines, after_rename) {
+                    match fishing::write(&dir, &name, &read.lines) {
                         Ok(()) => {
                             out!("{name}: {} lines from The Fishing Log", read.lines.len());
                             wrote = true;

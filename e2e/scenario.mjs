@@ -884,12 +884,14 @@ export function writeSales(wow, now = Date.now()) {
   return wow;
 }
 
-export const RENAME = { before: "Ember-Fixture", after: "Cinder-Fixture", account: "E2ERENAME", guid: "Player-4242-0A1B2C3D" };
+export const RENAME = { before: "Ember-Fixture", after: "Cinder-Fixture", account: "E2ERENAME", guid: "Player-4242-0A1B2C3D", alt: "Player-4242-0E0F1A2B" };
 
 /**
  * The haul of `sales(now)` as the addon leaves it around a rename. "before": the first two sessions under the old name,
  * which holds the GUID. "after": the character is called the new name, the table `chars` moved with its GUID, every old
- * chunk's `c` was rewritten to the new name (the addon does it at login) and the third session is new.
+ * chunk's `c` was rewritten to the new name (the addon does it at login) and the third session is new. "taken": as
+ * "after", and a new character of the account with a GUID of its own took the old name; its Fishing Log file and the
+ * renamed character's changed and neither holds the old catches.
  */
 export function writeRenamed(wow, stage, now = Date.now(), { guid = true, was = true } = {}) {
   const all = sales(now).sessions;
@@ -898,11 +900,13 @@ export function writeRenamed(wow, stage, now = Date.now(), { guid = true, was = 
     : { name: RENAME.after, account: RENAME.account, guid: RENAME.guid, was: was ? [RENAME.before] : null, sessions: all };
   const file = savedVariablesPath(wow, character);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, savedVariables(character, null));
+  const saved = savedVariables(character, null);
+  fs.writeFileSync(file, stage === "taken" ? saved.replace(`["${RENAME.after}"] = {`, `["${RENAME.before}"] = {\n["v"] = 1,\n["guid"] = "${RENAME.alt}",\n},\n["${RENAME.after}"] = {`) : saved);
   const account = path.join(wow, "_forever_", "WTF", "Account", RENAME.account);
   const own = (name) => path.join(account, "91", name, "SavedVariables", "TheFishingLog.lua");
   fs.mkdirSync(path.dirname(own(character.name)), { recursive: true });
-  fs.writeFileSync(own(character.name), stage === "before" ? FISHING.char.replace('["duration"] = 600,', '["duration"] = 600,\n["elapsed"] = 600,') : "TheFishingLogChar = {\n}\n");
+  fs.writeFileSync(own(character.name), stage === "before" ? FISHING.char.replace('["duration"] = 600,', '["duration"] = 600,\n["elapsed"] = 600,') : stage === "taken" ? "TheFishingLogChar = {\n}\n\n" : "TheFishingLogChar = {\n}\n");
+  if (stage === "taken") fs.writeFileSync(own(RENAME.before), "TheFishingLogChar = {\n}\n\n");
   fs.mkdirSync(path.join(account, "SavedVariables"), { recursive: true });
   fs.writeFileSync(path.join(account, "SavedVariables", "TheFishingLog.lua"), FISHING.account);
   fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });

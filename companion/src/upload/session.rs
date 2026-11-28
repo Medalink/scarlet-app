@@ -175,10 +175,8 @@ impl Session {
 
     fn build_by_name(&self, name: &str) -> Result<Built> {
         let dir = self.out.join(name);
-        let book = Book::load(&self.out);
-        let mine = |header: &str| header == name || book.resolve(header) == name;
-        let mut main = load_payloads_by_header(&dir.join("payloads"), "scarlet", &mine)
-            .map_err(Error::local)?;
+        let mut main =
+            load_payloads_by_header(&dir.join("payloads"), "scarlet").map_err(Error::local)?;
         if main.is_empty() {
             return Err(Error::local(format!(
                 "{}: no readable payload",
@@ -187,7 +185,7 @@ impl Session {
         }
         let addon_dir = dir.join("addons").join("payloads");
         let mut addon = if addon_dir.is_dir() {
-            load_payloads_by_header(&addon_dir, "scarletaddons", &mine).map_err(Error::local)?
+            load_payloads_by_header(&addon_dir, "scarletaddons").map_err(Error::local)?
         } else {
             Vec::new()
         };
@@ -216,25 +214,21 @@ impl Session {
                 .parts
                 .extend(build_parts(&header, events, lines, &opts).parts);
         }
-        for (header, events) in load_by_header(
-            &dir.join("imports").join("payloads"),
-            "scarletimports",
-            &mine,
-        ) {
+        for (header, events) in
+            load_by_header(&dir.join("imports").join("payloads"), "scarletimports")
+        {
             built
                 .parts
                 .extend(imports::build_parts(&header, events, &opts));
         }
-        for (header, events) in load_by_header(
-            &dir.join("fishing").join("payloads"),
-            "scarletfishing",
-            &mine,
-        ) {
+        for (header, events) in
+            load_by_header(&dir.join("fishing").join("payloads"), "scarletfishing")
+        {
             built
                 .parts
                 .extend(fishing::build_parts(&header, events, &opts));
         }
-        for (header, events) in counts::load(&dir, &mine) {
+        for (header, events) in counts::load(&dir) {
             built
                 .parts
                 .extend(counts::build_parts(&header, events, &opts));
@@ -639,11 +633,7 @@ fn zstd_frame(raw: &[u8]) -> Result<Vec<u8>> {
     enc.finish().map_err(err)
 }
 
-pub(super) fn load_by_header(
-    dir: &Path,
-    magic: &str,
-    mine: &dyn Fn(&str) -> bool,
-) -> Vec<(String, Vec<Ev>)> {
+pub(super) fn load_by_header(dir: &Path, magic: &str) -> Vec<(String, Vec<Ev>)> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -661,9 +651,6 @@ pub(super) fn load_by_header(
         let Ok(p) = parse_scl(&bytes, magic) else {
             continue;
         };
-        if !mine(&p.character) {
-            continue;
-        }
         match out.iter_mut().find(|(n, _)| *n == p.character) {
             Some((_, events)) => events.extend(p.events),
             None => out.push((p.character, p.events)),
@@ -675,7 +662,6 @@ pub(super) fn load_by_header(
 fn load_payloads_by_header(
     dir: &Path,
     magic: &str,
-    mine: &dyn Fn(&str) -> bool,
 ) -> std::result::Result<Vec<(String, Vec<Ev>)>, String> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?
@@ -691,9 +677,6 @@ fn load_payloads_by_header(
         let Ok(p) = parse_scl(&bytes, magic) else {
             continue;
         };
-        if !mine(&p.character) {
-            continue;
-        }
         match by_name.iter_mut().find(|(n, _)| *n == p.character) {
             Some((_, files)) => files.push(p.events),
             None => by_name.push((p.character, vec![p.events])),

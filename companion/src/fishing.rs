@@ -906,18 +906,17 @@ fn rows_text(header: &str, rows: &BTreeSet<(i64, String)>) -> String {
 }
 
 /// Write one character's `fishing/payloads/fishing.scl`, or remove it when there are no lines. The header keeps the
-/// name the file already has. With `keep_held`, the lines the file holds stay and the new ones join them: a
-/// renamed character's new Fishing Log file does not have its old catches.
+/// name the file already has. A file whose header names another name came with a renamed character, whose new
+/// Fishing Log file does not have its old catches: the lines it holds stay and the new ones join them.
 pub fn write(
     char_dir: &Path,
     name: &str,
     lines: &[Line],
-    keep_held: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let dir = char_dir.join(DIR).join("payloads");
     let scl = dir.join("fishing.scl");
     let header = crate::renames::kept_name(&scl, name);
-    let text = if keep_held {
+    let text = if header != name {
         let mut rows: BTreeSet<(i64, String)> = held_rows(&scl).into_iter().collect();
         for l in lines {
             let mut rest = l.code.to_string();

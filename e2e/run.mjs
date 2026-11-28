@@ -947,6 +947,21 @@ const CHECKS = [
         expectEqual("the ids of the first upload that the manifest after the rename lacks", held.filter((id) => !manifest.ids.includes(id)), []);
         expectEqual("the session and name of each part sent after the rename", [...new Set(uploads.parts.map((p) => p.header.slice(2, 4).join(" ")))], [`${RENAME.after} ${starts[2]}`]);
         expectEqual("parts sent after the rename", uploads.parts.length, manifest.ids.length - held.length);
+        const listed = manifest.ids;
+        uploads.calls.length = 0;
+        uploads.parts.length = 0;
+
+        writeRenamed(s.wow, "taken", ctx.now);
+        const taken = exportSite(ctx, s);
+        expectEqual(`exit code of the export after a new character took the old name (${taken.err})`, taken.code, 0);
+        const kept = zlib.zstdDecompressSync(fs.readFileSync(path.join(s.out, RENAME.after, "fishing", "payloads", "fishing.scl"))).toString().split("\n");
+        expectEqual("the Fishing Log lines kept after a new character took the old name", kept.filter((l) => /\tJR\t/.test(l)).length, 1);
+        const three = await cli.run("sync");
+        expectEqual(`exit code of the upload after a new character took the old name (${three.err})`, three.code, 0);
+        expectEqual("requests that remove anything after a new character took the old name", uploads.calls.filter((c) => c.method === "DELETE"), []);
+        const renamedManifest = manifests().find((m) => m.character === RENAME.after);
+        expectEqual("the ids the renamed character's manifest stopped listing after a new character took the old name", listed.filter((id) => !renamedManifest.ids.includes(id)), []);
+        expectEqual("manifests of the old name, which has no data of its own yet", manifests().filter((m) => m.character === RENAME.before), []);
 
         const report = scarlet(ctx, "sales", "--out", s.out);
         expectEqual(`exit code of sales (${report.err})`, report.code, 0);
