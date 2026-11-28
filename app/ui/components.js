@@ -1,7 +1,7 @@
 // Components of DESIGN.md: the same drawn parts as the website and the addon, built from fills, lines and SVG paths.
 // lib.js re-exports everything here.
 
-import { el, elText, num, dur, displayName } from "./lib.js";
+import { el, elText, num, dur, displayName, money } from "./lib.js";
 import { GLYPHS, svg } from "./glyphs.js";
 import { drawCrest } from "./crests.js";
 import { BY_KEY } from "./feats-catalog.js";
@@ -520,6 +520,8 @@ export function sessionCard(r, { onOpen = null, who = true, chip = null, live = 
   if (deaths) parts.push(count(deaths, "death", "deaths"));
   if (xp) parts.push(`${num(xp)} XP`);
   if (xp && r.played >= 900) parts.push(`${num(xp / (r.played / 3600))} XP an hour`);
+  const later = (r.sold_later?.auction ?? 0) + (r.sold_later?.vendor ?? 0);
+  if (later) parts.push(`${money(later)} sold later`);
   card.append(elText("p", "sc-session-n", parts.join(" · ")));
   if (chip && r.feats?.earned?.length) {
     const row = el("div", "sc-session-f");

@@ -30,6 +30,7 @@ pub mod naowhforever;
 pub mod overview;
 pub mod recap;
 pub mod rxp;
+pub mod sales;
 pub mod tables;
 pub mod talents;
 pub mod upload;

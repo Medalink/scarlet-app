@@ -11,7 +11,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { launch } from "./cdp.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, FISHING, GRIND, GUILD, JOINED, LATER, RESET, WESTFALL, collapsed, dropped, fullBuild, german, relabeled, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeFullBuild, writeGrind, writeJoined, writeReset, writeTrades, writeWow } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, FISHING, GRIND, GUILD, JOINED, LATER, RESET, WESTFALL, collapsed, dropped, fullBuild, german, relabeled, sales, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeFullBuild, writeGrind, writeJoined, writeReset, writeSales, writeTrades, writeWow } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const WINDOWS = process.platform === "win32";
@@ -374,6 +374,19 @@ async function tradesApp(ctx) {
   await booted(ctx.trades);
   await selectCharacter(ctx.trades, trades(ctx.now).name);
   return ctx.trades;
+}
+
+async function salesApp(ctx) {
+  if (ctx.sales) return ctx.sales;
+  const s = ctx.site.sales;
+  fs.mkdirSync(s.home, { recursive: true });
+  writeSales(s.wow, ctx.now);
+  expectEqual("exporting the sales fixture", exportSite(ctx, s).code, 0);
+  fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+  ctx.sales = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+  await booted(ctx.sales);
+  await selectCharacter(ctx.sales, sales(ctx.now).name);
+  return ctx.sales;
 }
 
 const tradesSkills = async (app, pick, ch = "Trades-Fixture") =>
@@ -782,14 +795,35 @@ const CHECKS = [
   },
   {
     lane: "cli",
+    name: "a haul's sales are credited to the session it was looted or crafted in, and the sales add up to the copper",
+    run(ctx) {
+      const s = ctx.site.sales;
+      writeSales(s.wow, ctx.now);
+      expectEqual("exit code of the export", exportSite(ctx, s).code, 0);
+      const report = scarlet(ctx, "sales", "--out", s.out);
+      expectEqual(`exit code of sales (${report.err})`, report.code, 0);
+      expectMatch(
+        "the sales report",
+        report.out,
+        /Sales-Fixture\s+sales\s+4 auction, 2 vendor, 0 auction notices without money\s+total\s+0g 59s 05c\s+attributed\s+0g 54s 30c\s+unattributed\s+0g 04s 75c\s+conservation exact\s+sold in the session it came from 0g 02s 00c\s+session .* sold later 0g 43s 30c \(auction 0g 41s 80c, vendor 0g 01s 50c\), 3 unsold\s+session .* sold later 0g 09s 00c \(auction 0g 09s 00c, vendor 0g 00s 00c\), 0 unsold/,
+      );
+      const recaps = JSON.parse(read(path.join(s.out, "Sales-Fixture", "recaps.json")));
+      expectEqual("the sessions of the recaps", recaps.length, 3);
+      expectEqual("sold later by session, newest first", recaps.map((r) => r.sold_later ?? null), [null, { auction: 900, vendor: 0, held: 0 }, { auction: 4180, vendor: 150, held: 3 }]);
+      const lua = read(path.join(s.wow, "_forever_", "Interface", "AddOns", "ScarletData", "Recaps.lua"));
+      expectMatch("sold_later in Recaps.lua", lua, /sold_later=\{[^}]*auction=4180[^}]*\}/);
+    },
+  },
+  {
+    lane: "cli",
     name: "a bad invocation fails loudly",
     run(ctx) {
       const unknown = scarlet(ctx, "bogus", "--wow", ctx.site.cli.wow, "--out", ctx.site.cli.out);
       if (unknown.code === 0) throw mismatch("exit code of an unknown command", "not 0", "0");
-      expectMatch("the message for an unknown command", unknown.err, /unknown command 'bogus' \(use export, watch, logs or upload\)/);
+      expectMatch("the message for an unknown command", unknown.err, /unknown command 'bogus' \(use export, watch, logs, sales or upload\)/);
       const bare = scarlet(ctx);
       expectEqual("exit code with no command", bare.code, 2);
-      expectMatch("the usage line", bare.err, /usage: scarlet <export\|watch\|logs\|upload>/);
+      expectMatch("the usage line", bare.err, /usage: scarlet <export\|watch\|logs\|sales\|upload>/);
     },
   },
   {
@@ -1576,6 +1610,24 @@ const CHECKS = [
       expectEqual("entries of the app's default settings, profile, Documents and build folders, and the Run key", footprint(), ctx.footprint);
     },
   },
+  {
+    lane: "app",
+    name: "session cards and the run page show what a haul sold for later",
+    async run(ctx) {
+      const app = await salesApp(ctx);
+      await open(app, "sessions", /sold later/);
+      const cards = await app.evaluate(`[...document.querySelectorAll("#body .sc-sessions .sc-session")].map((c) => c.innerText.replace(/\\s+/g, " "))`);
+      expectEqual("session cards of the sales character", cards.length, 3);
+      expectNoMatch("the newest card, whose sales were of older hauls", cards[0], /sold later/);
+      expectMatch("the second card", cards[1], /9s sold later/);
+      expectMatch("the oldest card", cards[2], /43s 30c sold later/);
+      await app.screenshot(path.join(ctx.dir, "sold-later-list.png"));
+      const { sessions } = JSON.parse(await app.evaluate(`(async () => JSON.stringify(await (await import("/bridge.js")).invoke("session_list", { ch: ${JSON.stringify(sales(ctx.now).name)} })))()`));
+      const oldest = sessions[sessions.length - 1];
+      await open(app, "sessions", /Earned 2s · spent 0c · sold later 43s 30c|2s in 2m .* sold later 43s 30c/, null, `sessions/${oldest.from}-${oldest.to}`);
+      await app.screenshot(path.join(ctx.dir, "sold-later.png"));
+    },
+  },
 ];
 
 async function keepEvidence(ctx, check, number) {
@@ -1675,7 +1727,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };
@@ -1686,6 +1738,7 @@ async function main() {
     if ((await ctx.grind?.close().catch(() => null)) === 3) ctx.breach = true;
     if ((await ctx.full?.close().catch(() => null)) === 3) ctx.breach = true;
     if ((await ctx.trades?.close().catch(() => null)) === 3) ctx.breach = true;
+    if ((await ctx.sales?.close().catch(() => null)) === 3) ctx.breach = true;
     website.server.close();
     if (ctx.keep || result.failed) console.log(`files kept in ${dir}`);
     else removeFolder(dir);

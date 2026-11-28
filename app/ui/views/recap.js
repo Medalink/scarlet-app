@@ -135,6 +135,14 @@ function routePanel(recap) {
   return box;
 }
 
+const soldLater = (recap) => (recap.sold_later?.auction ?? 0) + (recap.sold_later?.vendor ?? 0);
+
+function goldNote(recap) {
+  const c = recap.counters;
+  const later = soldLater(recap);
+  return `Earned ${money(c.earned ?? 0)} · spent ${money(c.spent ?? 0)}${later ? ` · sold later ${money(later)}` : ""}`;
+}
+
 const totalXp = (recap) => Object.values(recap.xp).reduce((a, v) => a + v, 0);
 
 function tileGrid(recap, paces) {
@@ -145,8 +153,8 @@ function tileGrid(recap, paces) {
   if (xp && !paced("xp_h")) list.push(tile("Experience", num(xp), "", { size: "xl", count: [xp, num] }));
   if (c.kills && !paced("kills_h")) list.push(tile("Kills", num(c.kills), "", { size: "xl", count: [c.kills, num] }));
   const net = (c.earned ?? 0) - (c.spent ?? 0);
-  if ((c.earned || c.spent) && !paced("gold_h")) {
-    list.push(tile("Gold", moneyHtml(net, true), `Earned ${money(c.earned ?? 0)} · spent ${money(c.spent ?? 0)}`, { size: "xl", count: [Math.abs(net), (v) => moneyHtml(Math.sign(net) * v, true)] }));
+  if ((c.earned || c.spent || soldLater(recap)) && !paced("gold_h")) {
+    list.push(tile("Gold", moneyHtml(net, true), goldNote(recap), { size: "xl", count: [Math.abs(net), (v) => moneyHtml(Math.sign(net) * v, true)] }));
   }
   const distance = distanceTile(recap);
   if (distance && recap.route) list.push(distance);
@@ -390,7 +398,7 @@ function draw(into, recap, paces, run, nav, onAll, onWeb) {
   into.replaceChildren(head(recap, paces, run, nav, onAll, onWeb));
   const c = recap.counters;
   const totals = {};
-  if (c.earned || c.spent) totals.gold_h = `${money((c.earned ?? 0) - (c.spent ?? 0))} in ${dur(recap.played)} · earned ${money(c.earned ?? 0)} · spent ${money(c.spent ?? 0)}`;
+  if (c.earned || c.spent || soldLater(recap)) totals.gold_h = `${money((c.earned ?? 0) - (c.spent ?? 0))} in ${dur(recap.played)} · earned ${money(c.earned ?? 0)} · spent ${money(c.spent ?? 0)}${soldLater(recap) ? ` · sold later ${money(soldLater(recap))}` : ""}`;
   const selectRecordCharacter = () => {
     if (state.ch) return;
     const select = document.querySelector("#char");

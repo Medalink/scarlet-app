@@ -3,6 +3,7 @@
 
 use crate::agg::Agg;
 use crate::events::{Ev, event_parts, name_key};
+use crate::sales::{Sales, Sold};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -26,6 +27,7 @@ pub struct Facts<'a> {
     pub events: &'a dyn Events,
     pub names: &'a HashMap<String, String>,
     pub sessions: &'a [(i64, i64)],
+    pub sales: Option<&'a Sales>,
 }
 
 const BUCKET_SECS: i64 = 300;
@@ -315,6 +317,8 @@ pub struct SessionRecap {
     moments: Vec<Moment>,
     route: Option<Route>,
     pub feats: Feats,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sold_later: Option<Sold>,
     bests: Vec<&'static str>,
     own: Option<Own>,
     top: Top,
@@ -1362,6 +1366,7 @@ fn build_with(f: &Facts, spans: &[(i64, i64)], full: bool) -> Option<SessionReca
         moments,
         route,
         feats: Feats::default(),
+        sold_later: f.sales.map(|s| s.sold_in(&spans)).filter(|s| !s.is_empty()),
         bests,
         own,
         top,
@@ -1454,6 +1459,7 @@ pub fn for_character(
     character: &str,
     log: &Log,
     joins: &crate::joins::Joins,
+    sales: &Sales,
 ) -> (Vec<SessionRecap>, Vec<Tally>) {
     let names = log.names();
     let sessions = log.sessions();
@@ -1462,6 +1468,7 @@ pub fn for_character(
         events: log,
         names: &names,
         sessions: &sessions,
+        sales: Some(sales),
     };
     let mut all = tallies(&facts);
     joins.apply(&mut all);

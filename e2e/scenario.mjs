@@ -802,6 +802,82 @@ export function writeTrades(wow, now = Date.now()) {
   return wow;
 }
 
+const HERB = 2447;
+const ORE = 2770;
+const BOLT = 2996;
+const TRINKET = 9999;
+
+const salesSession = (start, lines) =>
+  session(start, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [2, "TP", 100000, 0],
+    ...lines,
+    [118, "TP", 100116, 0],
+    [120, "ES"],
+  ]);
+
+/**
+ * A character whose haul sells in later sessions, counted back from `now`.
+ * Session 1: 20 herbs and 10 ore are looted, 5 herbs are mailed away, 4 ore go to a vendor, and 10 and 5 herbs are posted.
+ * Session 2: the 10 herbs sell for 2850 after the cut, 3 bolts are crafted, and the 5 herbs' auction runs out.
+ * Session 3: the 5 herbs come back, are posted again and sell for 1330, the 3 bolts sell for 900, 3 ore go to a vendor
+ * for 150, and one trinket nobody here looted sells for 475.
+ * The sales add up to 5905 copper: 5430 credited to sessions 1 and 2 and 475 to no session.
+ */
+export const sales = (now = Date.now()) => ({
+  name: "Sales-Fixture",
+  account: "E2ESALES",
+  sessions: [
+    salesSession(noonDaysAgo(now, 6), [
+      [10, "IN", HERB, "Fixture Herb"],
+      [10, "I", HERB, 20, "l", 113, ""],
+      [11, "IN", ORE, "Fixture Ore"],
+      [11, "I", ORE, 10, "l", 113, ""],
+      [20, "I", ORE, -4, "v", 54, 50],
+      [20, "M", 200, 0, 3000],
+      [30, "ML", "s", "Fixture Friend", 0, 0, `${HERB}:5`, 0],
+      [30, "I", HERB, -5, "m"],
+      [40, "I", HERB, -10, "a"],
+      [40, "AU", "p", 1001, HERB, 10, 3000, 3000, 48, 0],
+      [41, "I", HERB, -5, "a"],
+      [41, "AU", "p", 1002, HERB, 5, 1500, 1500, 48, 0],
+    ]),
+    salesSession(noonDaysAgo(now, 4), [
+      [20, "AU", "s", 1001, HERB, 10],
+      [25, "AV", "seller", "Fixture Herb", 10, 3000, 3000, 100, 150, "i"],
+      [40, "IN", BOLT, "Fixture Bolt"],
+      [40, "I", BOLT, 3, "c"],
+    ]),
+    salesSession(noonDaysAgo(now, 2), [
+      [5, "AU", "e", 1002, HERB, 5],
+      [6, "I", HERB, 5, "m"],
+      [10, "I", HERB, -5, "a"],
+      [10, "AU", "p", 1003, HERB, 5, 1400, 1400, 48, 0],
+      [20, "AU", "s", 1003, HERB, 5],
+      [22, "AV", "seller", "Fixture Herb", 5, 1400, 1400, 60, 70, "i"],
+      [30, "I", BOLT, -3, "a"],
+      [30, "AU", "p", 1004, BOLT, 3, 950, 950, 48, 0],
+      [40, "AU", "s", 1004, BOLT, 3],
+      [41, "AV", "seller", "Fixture Bolt", 3, 950, 950, 40, 50, "i"],
+      [50, "I", ORE, -3, "v", 54, 50],
+      [60, "IN", TRINKET, "Fixture Trinket"],
+      [60, "AU", "s", 1005, TRINKET, 1],
+      [61, "AV", "seller", "Fixture Trinket", 1, 500, 500, 25, 25, "i"],
+    ]),
+  ],
+});
+
+/** Writes a World of Warcraft folder that holds `sales(now)` alone. */
+export function writeSales(wow, now = Date.now()) {
+  const character = sales(now);
+  const file = savedVariablesPath(wow, character);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(character, null));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
 /** How many lines the recording holds for one character, or for all of them, as the export counts them. */
 export const lineCount = ({ later = false, character = null } = {}) =>
   CHARACTERS.filter((c) => !character || c.name === character).reduce(

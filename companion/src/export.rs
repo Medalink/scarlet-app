@@ -20,6 +20,7 @@ use crate::naowhforever;
 use crate::overview::{self, Overview};
 use crate::recap;
 use crate::rxp;
+use crate::sales;
 use crate::tables;
 use flate2::read::{DeflateDecoder, ZlibDecoder};
 use serde::{Deserialize, Serialize};
@@ -510,7 +511,7 @@ pub fn set_group_by_account(wows: &[PathBuf], out: &Path, on: bool) {
 }
 
 /// Every payload of one character, in time order.
-fn load_events(dir: &Path, name: &str) -> std::io::Result<Vec<archive::Event>> {
+pub(crate) fn load_events(dir: &Path, name: &str) -> std::io::Result<Vec<archive::Event>> {
     let payloads =
         archive::char_payloads(dir)?
             .into_iter()
@@ -535,7 +536,7 @@ fn build_overview(name: &str, evs: &[archive::Event], own: &[String]) -> Overvie
     )
 }
 
-fn roster(out: &Path) -> Vec<String> {
+pub(crate) fn roster(out: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(out)
         .into_iter()
         .flatten()
@@ -547,7 +548,7 @@ fn roster(out: &Path) -> Vec<String> {
     names
 }
 
-const OVERVIEW_REV: &str = "10";
+const OVERVIEW_REV: &str = "11";
 const TABLES_REV: &str = "1";
 
 fn overview_rev_differs(out: &Path) -> bool {
@@ -574,7 +575,8 @@ fn write_recaps(dir: &Path, name: &str, evs: &[archive::Event]) {
         code: e.code.as_str(),
         fields: e.fields.as_slice(),
     }));
-    let (recaps, tallies) = recap::for_character(name, &log, &joins::Joins::read(dir));
+    let sales = sales::for_events(evs, dir);
+    let (recaps, tallies) = recap::for_character(name, &log, &joins::Joins::read(dir), &sales);
     let saved = featscore::saved(&featscore::score(&tallies));
     for (file, text) in [
         ("recaps.json", serde_json::to_string(&recaps)),
@@ -1132,9 +1134,14 @@ fn refresh_imports(
             }
         };
         let built = import::build(&archive, &evs, today);
+        let held = fs::read(imports_file(&dir, "payloads").join("import.scl")).ok();
         if let Err(e) = import::write(&dir, name, &built) {
             eprintln!("scarlet: {name}: import: {e}");
             continue;
+        }
+        let changed = fs::read(imports_file(&dir, "payloads").join("import.scl")).ok() != held;
+        if changed && !evs.is_empty() {
+            write_recaps(&dir, name, &evs);
         }
         if !built.kept.is_empty() || built.view.dropped != import::Dropped::default() {
             println!(

@@ -73,11 +73,13 @@ fn with_facts<T>(st: &Store, ch: u32, paths: bool, f: impl FnOnce(&Facts) -> T) 
         .collect();
     let character = st.chars.get(ch as usize).map_or("", String::as_str);
     let source = Source { st, ch, paths };
+    let sales = st.sales(ch);
     f(&Facts {
         character,
         events: &source,
         names: &st.names,
         sessions: &sessions,
+        sales: Some(&sales),
     })
 }
 

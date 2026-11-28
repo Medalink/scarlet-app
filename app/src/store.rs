@@ -9,6 +9,7 @@ use scarlet::events::{self, Ev};
 use scarlet::goals::Goals;
 use scarlet::lifetime::{self, Lifetime};
 use scarlet::recap::Tally;
+use scarlet::sales::Sales;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -59,6 +60,7 @@ pub struct Store {
     pub paths: Vec<Row>,
     tallies: Mutex<HashMap<u32, Arc<Vec<Tally>>>>,
     goals: Mutex<HashMap<u32, Arc<Goals>>>,
+    sales: Mutex<HashMap<u32, Arc<Sales>>>,
     worth: Mutex<HashMap<Option<u32>, crate::items::Worth>>,
     pub lifetimes: Vec<Lifetime>,
     /// Formatted timeline rows, built lazily on first Timeline access.
@@ -331,6 +333,7 @@ impl Store {
             paths,
             tallies: Mutex::default(),
             goals: Mutex::default(),
+            sales: Mutex::default(),
             worth: Mutex::default(),
             lifetimes,
             lines: OnceLock::new(),
@@ -381,6 +384,7 @@ impl Store {
             paths: vec![],
             tallies: Mutex::default(),
             goals: Mutex::default(),
+            sales: Mutex::default(),
             worth: Mutex::default(),
             lifetimes: vec![],
             lines: OnceLock::new(),
@@ -402,6 +406,40 @@ impl Store {
 
     pub fn goals(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Arc<Goals>>> {
         self.goals.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What character `ch`'s sales credit to the sessions of its haul, built once from its lines and its imported history.
+    pub fn sales(&self, ch: u32) -> Arc<Sales> {
+        if let Some(done) = self
+            .sales
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&ch)
+        {
+            return done.clone();
+        }
+        let imports = self
+            .chars
+            .get(ch as usize)
+            .map(|name| scarlet::sales::import_events(&self.data_dir.join(name)))
+            .unwrap_or_default();
+        let own = self
+            .events
+            .iter()
+            .filter(|r| r.ch == ch)
+            .map(|r| (r.ms, r.code.as_str(), r.fields.as_slice()));
+        let made = Arc::new(Sales::build(
+            own.chain(
+                imports
+                    .iter()
+                    .map(|e| (e.ms, e.code.as_str(), e.fields.as_slice())),
+            ),
+        ));
+        self.sales
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(ch, made.clone());
+        made
     }
 
     pub fn worth(&self) -> std::sync::MutexGuard<'_, HashMap<Option<u32>, crate::items::Worth>> {
