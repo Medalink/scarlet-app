@@ -177,6 +177,7 @@ pub(crate) fn collect(
     db: &Lua,
     cursor: &mut Cursor,
     held: &mut dyn FnMut(&Chunk) -> bool,
+    home: &dyn Fn(&str) -> String,
     runs: &mut BTreeMap<String, AddonRun>,
     bad: &mut u64,
 ) {
@@ -195,7 +196,7 @@ pub(crate) fn collect(
             cursor.unreadable();
             continue;
         };
-        let run = runs.entry(ch.c.clone()).or_insert_with(|| AddonRun {
+        let run = runs.entry(home(&ch.c)).or_insert_with(|| AddonRun {
             first_q: ch.q,
             last_q: ch.q,
             first_t: ch.t,

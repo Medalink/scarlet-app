@@ -27,6 +27,9 @@ pub struct CharState {
     /// Sessions the server holds parts of, from the last sync.
     #[serde(default)]
     pub sessions: u64,
+    /// The player GUID the last sync told the server this character holds; empty when it sent none.
+    #[serde(default)]
+    pub guid: String,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]

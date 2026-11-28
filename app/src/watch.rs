@@ -93,6 +93,7 @@ pub fn set_watch(app: &AppHandle, on: bool) {
 /// Exports and reloads the store only when the export wrote new lines.
 pub fn export_and_reload(app: &AppHandle, wows: &[PathBuf], out: &Path) -> Result<bool, String> {
     let wrote = scarlet::export::export_new_all(wows, out).map_err(|e| e.to_string())?;
+    crate::upload::follow_renames(app, &scarlet::renames::Book::load(out).renamed);
     if wrote {
         reload(app);
         crate::upload::start_if_on(app);

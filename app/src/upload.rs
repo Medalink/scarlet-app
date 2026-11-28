@@ -173,6 +173,20 @@ fn change(app: &AppHandle, f: impl FnOnce(&mut UploadConfig)) -> Result<Settings
     Ok(cur)
 }
 
+/// A character that was renamed keeps the upload choice made for its old name.
+pub fn follow_renames(app: &AppHandle, renamed: &BTreeMap<String, String>) {
+    if settings::load()
+        .upload
+        .characters
+        .keys()
+        .any(|name| renamed.contains_key(name))
+    {
+        let _ = change(app, |c| {
+            c.follow_renames(renamed);
+        });
+    }
+}
+
 fn set_error(e: Option<String>) {
     if let Ok(mut l) = LAST_ERROR.lock() {
         *l = e;

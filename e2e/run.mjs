@@ -11,7 +11,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { launch } from "./cdp.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, FISHING, GRIND, GUILD, JOINED, LATER, RESET, WESTFALL, collapsed, dropped, fullBuild, german, relabeled, sales, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeFullBuild, writeGrind, writeJoined, writeReset, writeSales, writeTrades, writeWow } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, fullBuild, german, relabeled, sales, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeFullBuild, writeGrind, writeJoined, writeRenamed, writeReset, writeSales, writeTrades, writeWow } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const WINDOWS = process.platform === "win32";
@@ -160,6 +160,84 @@ const listenUploads = () =>
     });
     server.listen(0, "127.0.0.1", () => resolve({ server, parts, url: `http://127.0.0.1:${server.address().port}` }));
   });
+
+const listenRenames = () =>
+  new Promise((resolve) => {
+    const calls = [];
+    const parts = [];
+    const held = new Map();
+    const owner = new Map();
+    const bodyOf = (request) =>
+      new Promise((done) => {
+        const pieces = [];
+        request.on("data", (piece) => pieces.push(piece));
+        request.on("end", () => done(Buffer.concat(pieces)));
+      });
+    const server = http.createServer(async (request, answer) => {
+      const body = await bodyOf(request);
+      const reply = (json) => {
+        answer.setHeader("content-type", "application/json");
+        answer.end(JSON.stringify(json));
+      };
+      const route = request.url.replace("/api/v1", "");
+      if (route === "/installs") return reply({ install: { id: "e2e-install" } });
+      if (route === "/upload/sync") {
+        calls.push({ route, character: JSON.parse(body.toString()).character });
+        return reply({ match: false });
+      }
+      if (route === "/upload/manifest") {
+        const manifest = JSON.parse(zlib.zstdDecompressSync(body).toString());
+        const ids = manifest.parts.map((part) => part.id);
+        const before = owner.get(manifest.guid);
+        if (manifest.guid && before && before !== manifest.character) {
+          held.set(manifest.character, held.get(before) ?? new Set());
+          held.delete(before);
+        }
+        if (manifest.guid) owner.set(manifest.guid, manifest.character);
+        const have = held.get(manifest.character) ?? new Set();
+        held.set(manifest.character, new Set(ids));
+        calls.push({ route, character: manifest.character, guid: manifest.guid ?? null, ids, renamedFrom: before && before !== manifest.character ? before : null });
+        return reply({ need: ids.filter((id) => !have.has(id)) });
+      }
+      if (route === "/upload/parts") {
+        const raw = zlib.zstdDecompressSync(body);
+        const here = [];
+        for (let at = 0; at < raw.length; at += 4 + raw.readUInt32LE(at)) here.push(raw.subarray(at + 4, at + 4 + raw.readUInt32LE(at)).toString());
+        parts.push(...here.map((text) => ({ text, header: text.split("\n")[0].split("\t") })));
+        calls.push({ route, count: here.length });
+        return reply({ stored: here.map((_, i) => i) });
+      }
+      calls.push({ route, method: request.method });
+      answer.statusCode = 404;
+      return answer.end("{}");
+    });
+    server.listen(0, "127.0.0.1", () => resolve({ server, calls, parts, url: `http://127.0.0.1:${server.address().port}` }));
+  });
+
+const uploadCli = (ctx, s) => {
+  const settings = path.join(s.home, "settings.json");
+  fs.mkdirSync(s.home, { recursive: true });
+  const env = { ...process.env, SCARLET_UPLOAD_CRED: `Scarlet e2e ${process.pid} ${path.basename(s.home)}` };
+  return {
+    settings,
+    run: (...args) =>
+      new Promise((done) => {
+        const child = spawn(ctx.cli, ["upload", ...args, "--out", s.out, "--settings", settings], { env, timeout: 60_000, windowsHide: true });
+        const said = { code: null, out: "", err: "" };
+        child.stdout.on("data", (piece) => (said.out += piece));
+        child.stderr.on("data", (piece) => (said.err += piece));
+        child.on("close", (code) => done({ ...said, code }));
+      }),
+  };
+};
+
+const payloadHeaders = (dir) =>
+  fs
+    .readdirSync(dir)
+    .filter((file) => file.endsWith(".scl"))
+    .map((file) => zlib.zstdDecompressSync(fs.readFileSync(path.join(dir, file))).toString().split("\n")[0].split("\t")[2]);
+
+const characterFolders = (s) => fs.readdirSync(s.out).filter((name) => fs.existsSync(path.join(s.out, name, "payloads")));
 
 const read = (file) => fs.readFileSync(file, "utf8");
 
@@ -812,6 +890,87 @@ const CHECKS = [
       expectEqual("sold later by session, newest first", recaps.map((r) => r.sold_later ?? null), [null, { auction: 900, vendor: 200, held: 0 }, { auction: 4180, vendor: 300, held: 0 }]);
       const lua = read(path.join(s.wow, "_forever_", "Interface", "AddOns", "ScarletData", "Recaps.lua"));
       expectMatch("sold_later in Recaps.lua", lua, /sold_later=\{[^}]*auction=4180[^}]*\}/);
+    },
+  },
+  {
+    lane: "cli",
+    name: "a renamed character keeps its history under the new name, uploads with its GUID and the part ids the server holds, and leaves nothing behind for the old name",
+    async run(ctx) {
+      const s = ctx.site.renamed;
+      const uploads = await listenRenames();
+      const cli = uploadCli(ctx, s);
+      const manifests = () => uploads.calls.filter((call) => call.route === "/upload/manifest");
+      try {
+        const starts = writeRenamed(s.wow, "before", ctx.now);
+        const first = exportSite(ctx, s);
+        expectEqual("exit code of the first export", first.code, 0);
+        expectMatch("the first export", first.out, new RegExp(`${RENAME.before}: 2 chunks`));
+        expectEqual("exit code of turning uploading on", (await cli.run("set", "--enable", "--server", uploads.url)).code, 0);
+        const one = await cli.run("sync");
+        expectEqual(`exit code of the first upload (${one.err})`, one.code, 0);
+        expectEqual("the characters of the first manifests", manifests().map((m) => m.character), [RENAME.before]);
+        expectEqual("the GUID of the first manifest", manifests()[0].guid, RENAME.guid);
+        const held = manifests()[0].ids;
+        expectEqual("the parts the first upload sent", uploads.parts.length, held.length);
+        expectEqual("the names in the headers of the parts the first upload sent", [...new Set(uploads.parts.map((p) => p.header[2]))], [RENAME.before]);
+        uploads.calls.length = 0;
+        uploads.parts.length = 0;
+
+        writeRenamed(s.wow, "after", ctx.now);
+        const second = exportSite(ctx, s);
+        expectEqual("exit code of the export after the rename", second.code, 0);
+        expectMatch("the export after the rename", second.out, new RegExp(`${RENAME.after}: renamed from ${RENAME.before}`));
+        expectMatch("the export after the rename", second.out, new RegExp(`${RENAME.after}: 1 chunks`));
+        expectEqual("the folders of the data folder", characterFolders(s), [RENAME.after]);
+        expectEqual("the names the payloads carry", [...new Set(payloadHeaders(path.join(s.out, RENAME.after, "payloads")))].sort(), [RENAME.after, RENAME.before].sort());
+        expectEqual("the book of renames", JSON.parse(read(path.join(s.out, "characters.json"))).renamed, { [RENAME.before]: RENAME.after });
+        expectEqual("the character the upload state holds", Object.keys(JSON.parse(read(path.join(s.out, "upload-state.json"))).characters), [RENAME.after]);
+        const again = exportSite(ctx, s);
+        expectMatch("a second export after the rename", again.out, /no new chunks/);
+        expectEqual("the folders after a second export", characterFolders(s), [RENAME.after]);
+
+        const two = await cli.run("sync");
+        expectEqual(`exit code of the upload after the rename (${two.err})`, two.code, 0);
+        expectEqual("the requests of the upload after the rename that name a character", uploads.calls.filter((c) => c.character).map((c) => [c.route, c.character]), [["/upload/sync", RENAME.after], ["/upload/manifest", RENAME.after]]);
+        expectEqual("requests that remove anything", uploads.calls.filter((c) => c.method === "DELETE"), []);
+        const [manifest] = manifests();
+        expectEqual("the GUID of the manifest after the rename", manifest.guid, RENAME.guid);
+        expectEqual("the old name the website was told about", manifest.renamedFrom, RENAME.before);
+        expectEqual("the ids of the first upload that the manifest after the rename lacks", held.filter((id) => !manifest.ids.includes(id)), []);
+        expectEqual("the session and name of each part sent after the rename", [...new Set(uploads.parts.map((p) => p.header.slice(2, 4).join(" ")))], [`${RENAME.after} ${starts[2]}`]);
+        expectEqual("parts sent after the rename", uploads.parts.length, manifest.ids.length - held.length);
+
+        const report = scarlet(ctx, "sales", "--out", s.out);
+        expectEqual(`exit code of sales (${report.err})`, report.code, 0);
+        expectMatch("the sales report", report.out, new RegExp(`${RENAME.after}\\s+sales\\s+4 auction, 2 vendor, 0 auction notices without money\\s+total\\s+0g 62s 55c\\s+attributed\\s+0g 57s 80c\\s+unattributed\\s+0g 04s 75c\\s+conservation exact`));
+        expectNoMatch("the sales report", report.out, new RegExp(RENAME.before));
+      } finally {
+        await cli.run("forget-identity");
+        uploads.server.close();
+      }
+    },
+  },
+  {
+    lane: "cli",
+    name: "a character switched off for upload stays off under its new name",
+    async run(ctx) {
+      const s = ctx.site.renamedOff;
+      const uploads = await listenRenames();
+      const cli = uploadCli(ctx, s);
+      try {
+        writeRenamed(s.wow, "before", ctx.now);
+        expectEqual("exit code of the first export", exportSite(ctx, s).code, 0);
+        expectEqual("exit code of turning uploading on", (await cli.run("set", "--enable", "--server", uploads.url, "--set-character", `${RENAME.before}=off`)).code, 0);
+        writeRenamed(s.wow, "after", ctx.now);
+        expectEqual("exit code of the export after the rename", exportSite(ctx, s).code, 0);
+        const sent = await cli.run("sync");
+        expectEqual(`exit code of the upload (${sent.err})`, sent.code, 0);
+        expectEqual("requests that name a character", uploads.calls.filter((c) => c.character), []);
+        expectEqual("the upload choices in the settings", JSON.parse(read(cli.settings)).upload.characters, { [RENAME.after]: false });
+      } finally {
+        await cli.run("forget-identity");
+        uploads.server.close();
+      }
     },
   },
   {
@@ -1759,7 +1918,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), sources: site(path.join(dir, "sources")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), sources: site(path.join(dir, "sources")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

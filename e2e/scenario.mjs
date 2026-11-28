@@ -511,7 +511,7 @@ export const LATER = { character: "Testa-Fixture", start: 1795270000, lines: [
 const savedVariables = (character, extra) => {
   const chunks = character.sessions.map((s, i) => chunk(i + 1, character.name, s.start, text(s.lines), i % 2 ? "txt" : "d64"));
   if (extra) chunks.push(chunk(chunks.length + 1, character.name, extra.start, text(extra.lines), "d64"));
-  const tables = [`ScarletDB = ${lua({ v: 1, seq: chunks.length, chunks, buf: [], chars: { [character.name]: { v: 1 } } })}`];
+  const tables = [`ScarletDB = ${lua({ v: 1, seq: chunks.length, chunks, buf: [], chars: { [character.name]: character.guid ? { v: 1, guid: character.guid } : { v: 1 } } })}`];
   if (character.name === CHARACTERS[0].name) {
     const start = character.sessions[0].start;
     const addons = { v: 1, seq: 1, chunks: [chunk(1, character.name, start, text(ADDON_LINES), "txt")], buf: [] };
@@ -882,6 +882,25 @@ export function writeSales(wow, now = Date.now()) {
   fs.writeFileSync(file, savedVariables(character, null));
   fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
   return wow;
+}
+
+export const RENAME = { before: "Ember-Fixture", after: "Cinder-Fixture", account: "E2ERENAME", guid: "Player-4242-0A1B2C3D" };
+
+/**
+ * The haul of `sales(now)` as the addon leaves it around a rename. "before": the first two sessions under the old name,
+ * which holds the GUID. "after": the character is called the new name, the table `chars` moved with its GUID, every old
+ * chunk's `c` was rewritten to the new name (the addon does it at login) and the third session is new.
+ */
+export function writeRenamed(wow, stage, now = Date.now()) {
+  const all = sales(now).sessions;
+  const character = stage === "before"
+    ? { name: RENAME.before, account: RENAME.account, guid: RENAME.guid, sessions: all.slice(0, 2) }
+    : { name: RENAME.after, account: RENAME.account, guid: RENAME.guid, sessions: all };
+  const file = savedVariablesPath(wow, character);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(character, null));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return all.map((s) => s.start);
 }
 
 /** How many lines the recording holds for one character, or for all of them, as the export counts them. */

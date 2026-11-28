@@ -7,6 +7,7 @@ use super::keys;
 use super::session::{CharReport, Session};
 use super::state;
 use super::{Error, Result};
+use crate::renames::Book;
 use std::path::PathBuf;
 
 pub const USAGE: &str = "usage: scarlet upload <command> [--out <dir>] [--settings <settings.json>]
@@ -82,7 +83,14 @@ fn print_hit(h: &Hit) {
 }
 
 fn load(a: &Args) -> Result<UploadConfig> {
-    config::load(&a.settings)
+    let renamed = Book::load(&a.out).renamed;
+    let cfg = config::load(&a.settings)?;
+    if cfg.characters.keys().any(|name| renamed.contains_key(name)) {
+        return config::update(&a.settings, |c| {
+            c.follow_renames(&renamed);
+        });
+    }
+    Ok(cfg)
 }
 
 fn open(a: &Args, cfg: &UploadConfig, create: bool) -> Result<Option<Session>> {

@@ -19,6 +19,7 @@ use crate::mastercraft;
 use crate::naowhforever;
 use crate::overview::{self, Overview};
 use crate::recap;
+use crate::renames::{self, Book};
 use crate::rxp;
 use crate::sales;
 use crate::tables;
@@ -183,25 +184,48 @@ fn line_id(ms: i64, code: &str, fields: &[String]) -> u64 {
 
 struct Archived<'a> {
     out: &'a Path,
+    book: Book,
     main: HashMap<String, HashSet<u64>>,
     addon: HashMap<String, HashSet<u64>>,
 }
 
 impl<'a> Archived<'a> {
-    fn new(out: &'a Path) -> Self {
+    fn new(out: &'a Path, book: Book) -> Self {
         Self {
             out,
+            book,
             main: HashMap::new(),
             addon: HashMap::new(),
         }
+    }
+
+    fn observe(&mut self, db: &Lua) -> Vec<renames::Rename> {
+        let at = std::time::SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let before = self.book.clone();
+        let moved = self.book.observe(self.out, &renames::seen(db), at);
+        if self.book != before
+            && let Err(e) = self.book.save(self.out)
+        {
+            err!("scarlet: {}: {e}", renames::FILE);
+        }
+        for r in &moved {
+            for held in [&mut self.main, &mut self.addon] {
+                held.remove(&r.from);
+                held.remove(&r.to);
+            }
+        }
+        moved
     }
 
     fn holds_chunk(&mut self, ch: &Chunk) -> bool {
         let Some(text) = decode(&ch.e, &ch.z) else {
             return true;
         };
-        let held = self.main.entry(ch.c.clone()).or_insert_with(|| {
-            load_events(&self.out.join(&ch.c), &ch.c)
+        let name = self.book.resolve(&ch.c);
+        let held = self.main.entry(name.clone()).or_insert_with(|| {
+            load_events(&self.out.join(&name), &name)
                 .unwrap_or_default()
                 .iter()
                 .map(|e| line_id(e.ms, &e.code, &e.fields))
@@ -219,8 +243,9 @@ impl<'a> Archived<'a> {
         let id = |cs: i64, key: &str, code: &str, fields: &[String]| {
             line_id(cs * 10, &format!("{key}\t{code}"), fields)
         };
-        let held = self.addon.entry(ch.c.clone()).or_insert_with(|| {
-            addons::read_payloads(&self.out.join(&ch.c))
+        let name = self.book.resolve(&ch.c);
+        let held = self.addon.entry(name.clone()).or_insert_with(|| {
+            addons::read_payloads(&self.out.join(&name))
                 .iter()
                 .map(|e| id(e.cs, &e.key, &e.code, &e.fields))
                 .collect()
@@ -289,7 +314,8 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
     let mut addon: BTreeMap<String, Vec<AddonRow>> = BTreeMap::new();
     let mut addon_runs: BTreeMap<String, addons::AddonRun> = BTreeMap::new();
 
-    let mut archived = Archived::new(out);
+    let mut archived = Archived::new(out, Book::load(out));
+    let mut moved: Vec<renames::Rename> = Vec::new();
     for sv in &files {
         let key = state_key(sv);
         let text = match fs::read_to_string(sv) {
@@ -299,6 +325,14 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
                 continue;
             }
         };
+        let main = lua::parse_main(&text);
+        if let Ok(db) = &main {
+            for r in archived.observe(db) {
+                out!("{}: renamed from {}", r.to, r.from);
+                moved.push(r);
+            }
+        }
+        let book = archived.book.clone();
         // The addon stream has its own table, chunk numbers and state key.
         if text.contains("ScarletAddonsDB") {
             match lua::parse_named(&text, "ScarletAddonsDB") {
@@ -309,6 +343,7 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
                         &adb,
                         &mut cursor,
                         &mut |ch| archived.holds_addon_chunk(ch),
+                        &|name| book.resolve(name),
                         &mut addon_runs,
                         &mut bad,
                     );
@@ -319,7 +354,7 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
                 Err(e) => err!("scarlet: {}: addons: {e}", sv.display()),
             }
         }
-        let db = match lua::parse_main(&text) {
+        let db = match main {
             Ok(d) => d,
             Err(e) => {
                 err!("scarlet: skipping {}: {e}", sv.display());
@@ -345,7 +380,7 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
             };
             let evs = events::parse_chunk_text(&text, ch.t);
             let run = runs
-                .entry(ch.c.clone())
+                .entry(book.resolve(&ch.c))
                 .or_insert_with(|| CharRun::new(ch.q, ch.t));
             run.chunks += 1;
             run.last_q = run.last_q.max(ch.q);
@@ -397,24 +432,7 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
             &payload,
         )?;
 
-        // Rebuild the relational tables from every payload this character
-        // has, in full, on each export.
-        let evs = load_events(&dir, name)?;
-        if let Err(e) = tables::write_char_tables(&evs, name, &dir.join("tables")) {
-            err!("scarlet: {name}: tables: {e}");
-        }
-        let ov = build_overview(name, &evs, &own);
-        if let Err(e) = write_overview(&dir, &ov) {
-            err!("scarlet: {name}: overview: {e}");
-        }
-        write_inventory(&dir, name, &evs);
-        if let Some(rows) = addon.get(name) {
-            record_joins(&dir, rows);
-        }
-        write_recaps(&dir, name, &evs);
-        if let Some(rows) = addon.get(name) {
-            crosscheck(name, &ov, rows);
-        }
+        rebuild_derived(&dir, name, &own, addon.get(name))?;
         out!(
             "{name}: {} chunks, {} events, {} bytes (.scl)",
             run.chunks,
@@ -432,6 +450,13 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
         );
     }
 
+    for r in &moved {
+        let dir = out.join(&r.to);
+        if !runs.contains_key(&r.to) && dir.join("payloads").is_dir() {
+            rebuild_derived(&dir, &r.to, &own, addon.get(&r.to))?;
+        }
+    }
+
     let mut rejoined = false;
     for (name, rows) in &addon {
         let dir = out.join(name);
@@ -447,6 +472,7 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
     }
 
     let mut touched: Vec<String> = runs.keys().cloned().collect();
+    touched.extend(moved.iter().map(|r| r.to.clone()));
     let rebuild_tables = tables_rev_differs(out);
     let mut tables_rebuilt = true;
     if rebuild_tables {
@@ -483,8 +509,12 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
         }
     }
     save_state(&state_path, &state)?;
-    let wrote =
-        !runs.is_empty() || !addon_runs.is_empty() || fishing_wrote || counts_wrote || rejoined;
+    let wrote = !runs.is_empty()
+        || !addon_runs.is_empty()
+        || fishing_wrote
+        || counts_wrote
+        || rejoined
+        || !moved.is_empty();
     if runs.is_empty() && addon_runs.is_empty() {
         let fail = if bad > 0 {
             format!(", {bad} chunk(s) failed to decode")
@@ -512,6 +542,31 @@ pub fn set_group_by_account(wows: &[PathBuf], out: &Path, on: bool) {
     for wow in wows {
         write_digest(wow, out, &accounts);
     }
+}
+
+fn rebuild_derived(
+    dir: &Path,
+    name: &str,
+    own: &[String],
+    rows: Option<&Vec<AddonRow>>,
+) -> Result<(), Box<dyn Error>> {
+    let evs = load_events(dir, name)?;
+    if let Err(e) = tables::write_char_tables(&evs, name, &dir.join("tables")) {
+        err!("scarlet: {name}: tables: {e}");
+    }
+    let ov = build_overview(name, &evs, own);
+    if let Err(e) = write_overview(dir, &ov) {
+        err!("scarlet: {name}: overview: {e}");
+    }
+    write_inventory(dir, name, &evs);
+    if let Some(rows) = rows {
+        record_joins(dir, rows);
+    }
+    write_recaps(dir, name, &evs);
+    if let Some(rows) = rows {
+        crosscheck(name, &ov, rows);
+    }
+    Ok(())
 }
 
 /// Every payload of one character, in time order.

@@ -95,6 +95,19 @@ impl UploadConfig {
         self.characters.get(name).copied().unwrap_or(true)
     }
 
+    /// Moves the choice made for a character's old name to its new one (`renamed` maps old to new), so a character the
+    /// player switched off stays off. A choice already made for the new name stays. True when anything moved.
+    pub fn follow_renames(&mut self, renamed: &BTreeMap<String, String>) -> bool {
+        let mut moved = false;
+        for (old, new) in renamed {
+            if let Some(on) = self.characters.remove(old) {
+                self.characters.entry(new.clone()).or_insert(on);
+                moved = true;
+            }
+        }
+        moved
+    }
+
     /// The switchable groups that are on.
     pub fn on_groups(&self) -> BTreeSet<String> {
         Groups::get()

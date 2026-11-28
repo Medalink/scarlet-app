@@ -48,6 +48,7 @@ pub mod mastercraft;
 pub mod naowhforever;
 pub mod overview;
 pub mod recap;
+pub mod renames;
 pub mod rxp;
 pub mod sales;
 pub mod tables;

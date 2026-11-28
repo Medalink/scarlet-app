@@ -7,7 +7,8 @@ use super::counts;
 use super::keys::{self, KeyStore};
 use super::state::{self, CharState, LogEntry, UploadState, now};
 use super::{Error, Result};
-use scarlet_part::build::{Built, Options, build_parts};
+use crate::renames::Book;
+use scarlet_part::build::{Built, Options, Stats, build_parts};
 use scarlet_part::load::{load_fishing, load_imports};
 use scarlet_part::payload::{Ev, parse_scl};
 use scarlet_part::pseudo::hex;
@@ -108,6 +109,7 @@ impl Session {
             state,
             groups_server_lacks: BTreeSet::new(),
         };
+        s.cfg.follow_renames(&Book::load(out).renamed);
         s.ensure_registered(false)?;
         Ok(Some(s))
     }
@@ -172,19 +174,29 @@ impl Session {
         &self.state
     }
 
-    fn build(&self, name: &str) -> Result<(String, Built)> {
+    fn build_by_name(&self, name: &str) -> Result<Built> {
         let dir = self.out.join(name);
-        let (character, main) =
-            load_payloads_without_repeats(&dir.join("payloads"), "scarlet", None)
-                .map_err(Error::local)?;
+        let book = Book::load(&self.out);
+        let mine = |header: &str| header == name || book.resolve(header) == name;
+        let mut main = load_payloads_by_header(&dir.join("payloads"), "scarlet", &mine)
+            .map_err(Error::local)?;
+        if main.is_empty() {
+            return Err(Error::local(format!(
+                "{}: no readable payload",
+                dir.join("payloads").display()
+            )));
+        }
         let addon_dir = dir.join("addons").join("payloads");
-        let addon = if addon_dir.is_dir() {
-            load_payloads_without_repeats(&addon_dir, "scarletaddons", Some(&character))
-                .map_err(Error::local)?
-                .1
+        let mut addon = if addon_dir.is_dir() {
+            load_payloads_by_header(&addon_dir, "scarletaddons", &mine).map_err(Error::local)?
         } else {
             Vec::new()
         };
+        for (header, _) in &addon {
+            if !main.iter().any(|(h, _)| h == header) {
+                main.push((header.clone(), Vec::new()));
+            }
+        }
         let opts = Options {
             on: self
                 .cfg
@@ -194,20 +206,30 @@ impl Session {
                 .collect(),
             name_key: self.name_key,
         };
-        let mut built = build_parts(&character, main, addon, &opts);
-        let imported = load_imports(&dir.join("imports").join("payloads"), &character);
+        let mut built = Built {
+            parts: Vec::new(),
+            stats: Stats::default(),
+        };
+        for (header, events) in main {
+            let at = addon.iter().position(|(h, _)| *h == header);
+            let lines = at.map_or_else(Vec::new, |i| std::mem::take(&mut addon[i].1));
+            built
+                .parts
+                .extend(build_parts(&header, events, lines, &opts).parts);
+        }
+        let imported = load_imports(&dir.join("imports").join("payloads"), name);
         built
             .parts
-            .extend(imports::build_parts(&character, imported, &opts));
-        let fished = load_fishing(&dir.join("fishing").join("payloads"), &character);
+            .extend(imports::build_parts(name, imported, &opts));
+        let fished = load_fishing(&dir.join("fishing").join("payloads"), name);
         built
             .parts
-            .extend(fishing::build_parts(&character, fished, &opts));
-        let counted = counts::load(&dir, &character);
+            .extend(fishing::build_parts(name, fished, &opts));
+        let counted = counts::load(&dir, name);
         built
             .parts
-            .extend(counts::build_parts(&character, counted, &opts));
-        Ok((character, built))
+            .extend(counts::build_parts(name, counted, &opts));
+        Ok(built)
     }
 
     /// Sync every character with uploading on, or only `only`.
@@ -262,7 +284,8 @@ impl Session {
 
     fn sync_character(&mut self, name: &str, report: &mut CharReport) -> Result<()> {
         for _ in 0..=config::all_groups().len() {
-            let (character, built) = self.build(name)?;
+            let built = self.build_by_name(name)?;
+            let character = name.to_string();
             report.name = character.clone();
             report.parts = built.parts.len();
             let held = self
@@ -322,6 +345,13 @@ impl Session {
             .into_iter()
             .filter(|g| !self.groups_server_lacks.contains(g))
             .collect();
+        let guid = Book::load(&self.out).guid_of(character).map(str::to_string);
+        let told = guid.as_deref().is_none_or(|g| {
+            self.state
+                .characters
+                .get(character)
+                .is_some_and(|s| s.guid == g)
+        });
         let ids: Vec<String> = built.parts.iter().map(|p| hex(&p.id)).collect();
         let digest = hex(&wire::set_digest(built.parts.iter().map(|p| &p.id)));
         let sync = json!({
@@ -336,9 +366,9 @@ impl Session {
             "/upload/sync",
             Some(("application/json", sync.as_bytes())),
         )?;
-        if reply.json.get("match").and_then(Value::as_bool) == Some(true) {
+        if told && reply.json.get("match").and_then(Value::as_bool) == Some(true) {
             report.matched = true;
-            return self.finish(character, built, &ids);
+            return self.finish(character, built, &ids, guid);
         }
 
         let entries: Vec<Value> = built
@@ -349,8 +379,11 @@ impl Session {
                 json!({"id": id, "session": p.session, "group": p.group, "lines": p.lines, "raw_bytes": p.text.len()})
             })
             .collect();
-        let manifest =
-            json!({"character": character, "groups": groups, "parts": entries}).to_string();
+        let mut manifest = json!({"character": character, "groups": groups, "parts": entries});
+        if let Some(g) = &guid {
+            manifest["guid"] = json!(g);
+        }
+        let manifest = manifest.to_string();
         let frame = zstd_frame(manifest.as_bytes())?;
         let reply = self.api("POST", "/upload/manifest", Some((MANIFEST_TYPE, &frame)))?;
         let need: Vec<&str> = reply
@@ -389,11 +422,17 @@ impl Session {
             report.parts_sent += idx.len();
         }
         report.sessions_sent = sessions.len();
-        self.finish(character, built, &ids)
+        self.finish(character, built, &ids, guid)
     }
 
     /// The server now holds exactly these parts: remember them.
-    fn finish(&mut self, character: &str, built: &Built, ids: &[String]) -> Result<()> {
+    fn finish(
+        &mut self,
+        character: &str,
+        built: &Built,
+        ids: &[String],
+        guid: Option<String>,
+    ) -> Result<()> {
         let mut acked = ids.to_vec();
         acked.sort();
         let sessions = built
@@ -408,6 +447,7 @@ impl Session {
             .entry(character.to_string())
             .or_default();
         st.acked = acked;
+        st.guid = guid.unwrap_or_default();
         st.last_sync = now();
         st.sessions = sessions;
         state::save(&self.out, &self.state)
@@ -578,11 +618,11 @@ fn zstd_frame(raw: &[u8]) -> Result<Vec<u8>> {
     enc.finish().map_err(err)
 }
 
-fn load_payloads_without_repeats(
+fn load_payloads_by_header(
     dir: &Path,
     magic: &str,
-    character: Option<&str>,
-) -> std::result::Result<(String, Vec<Ev>), String> {
+    mine: &dyn Fn(&str) -> bool,
+) -> std::result::Result<Vec<(String, Vec<Ev>)>, String> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .map(|e| e.map(|e| e.path()).map_err(|e| e.to_string()))
@@ -591,22 +631,26 @@ fn load_payloads_without_repeats(
         .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("scl"))
         .collect();
     files.sort();
-    let mut name = character.map(str::to_string).unwrap_or_default();
-    let mut per_file = Vec::new();
+    let mut by_name: Vec<(String, Vec<Vec<Ev>>)> = Vec::new();
     for path in files {
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        match parse_scl(&bytes, magic) {
-            Ok(p) if name.is_empty() || p.character == name => {
-                name = p.character;
-                per_file.push(p.events);
-            }
-            _ => {}
+        let Ok(p) = parse_scl(&bytes, magic) else {
+            continue;
+        };
+        if !mine(&p.character) {
+            continue;
+        }
+        match by_name.iter_mut().find(|(n, _)| *n == p.character) {
+            Some((_, files)) => files.push(p.events),
+            None => by_name.push((p.character, vec![p.events])),
         }
     }
-    if name.is_empty() {
-        return Err(format!("{}: no readable payload", dir.display()));
-    }
-    let events =
-        crate::archive::merge_by(per_file, |e, h| std::hash::Hash::hash(&(e.ms, &e.text), h));
-    Ok((name, events))
+    Ok(by_name
+        .into_iter()
+        .map(|(name, files)| {
+            let events =
+                crate::archive::merge_by(files, |e, h| std::hash::Hash::hash(&(e.ms, &e.text), h));
+            (name, events)
+        })
+        .collect())
 }
