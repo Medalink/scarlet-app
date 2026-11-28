@@ -805,11 +805,11 @@ const CHECKS = [
       expectMatch(
         "the sales report",
         report.out,
-        /Sales-Fixture\s+sales\s+4 auction, 2 vendor, 0 auction notices without money\s+total\s+0g 59s 05c\s+attributed\s+0g 54s 30c\s+unattributed\s+0g 04s 75c\s+conservation exact\s+sold in the session it came from 0g 02s 00c\s+session .* sold later 0g 43s 30c \(auction 0g 41s 80c, vendor 0g 01s 50c\), 3 unsold\s+session .* sold later 0g 09s 00c \(auction 0g 09s 00c, vendor 0g 00s 00c\), 0 unsold/,
+        /Sales-Fixture\s+sales\s+4 auction, 2 vendor, 0 auction notices without money\s+total\s+0g 62s 55c\s+attributed\s+0g 57s 80c\s+unattributed\s+0g 04s 75c\s+conservation exact\s+sold in the session it came from 0g 02s 00c\s+session .* sold later 0g 44s 80c \(auction 0g 41s 80c, vendor 0g 03s 00c\), 0 unsold\s+session .* sold later 0g 11s 00c \(auction 0g 09s 00c, vendor 0g 02s 00c\), 0 unsold/,
       );
       const recaps = JSON.parse(read(path.join(s.out, "Sales-Fixture", "recaps.json")));
       expectEqual("the sessions of the recaps", recaps.length, 3);
-      expectEqual("sold later by session, newest first", recaps.map((r) => r.sold_later ?? null), [null, { auction: 900, vendor: 0, held: 0 }, { auction: 4180, vendor: 150, held: 3 }]);
+      expectEqual("sold later by session, newest first", recaps.map((r) => r.sold_later ?? null), [null, { auction: 900, vendor: 200, held: 0 }, { auction: 4180, vendor: 300, held: 0 }]);
       const lua = read(path.join(s.wow, "_forever_", "Interface", "AddOns", "ScarletData", "Recaps.lua"));
       expectMatch("sold_later in Recaps.lua", lua, /sold_later=\{[^}]*auction=4180[^}]*\}/);
     },
@@ -1619,12 +1619,12 @@ const CHECKS = [
       const cards = await app.evaluate(`[...document.querySelectorAll("#body .sc-sessions .sc-session")].map((c) => c.innerText.replace(/\\s+/g, " "))`);
       expectEqual("session cards of the sales character", cards.length, 3);
       expectNoMatch("the newest card, whose sales were of older hauls", cards[0], /sold later/);
-      expectMatch("the second card", cards[1], /9s sold later/);
-      expectMatch("the oldest card", cards[2], /43s 30c sold later/);
+      expectMatch("the second card", cards[1], /11s sold later/);
+      expectMatch("the oldest card", cards[2], /44s 80c sold later/);
       await app.screenshot(path.join(ctx.dir, "sold-later-list.png"));
       const { sessions } = JSON.parse(await app.evaluate(`(async () => JSON.stringify(await (await import("/bridge.js")).invoke("session_list", { ch: ${JSON.stringify(sales(ctx.now).name)} })))()`));
       const oldest = sessions[sessions.length - 1];
-      await open(app, "sessions", /Earned 2s · spent 0c · sold later 43s 30c|2s in 2m .* sold later 43s 30c/, null, `sessions/${oldest.from}-${oldest.to}`);
+      await open(app, "sessions", /Earned 2s · spent 0c · sold later 44s 80c|2s in 2m .* sold later 44s 80c/, null, `sessions/${oldest.from}-${oldest.to}`);
       await app.screenshot(path.join(ctx.dir, "sold-later.png"));
     },
   },

@@ -6,13 +6,29 @@
 //! queue, a returned auction moves them back, and a sale takes units from the posted queue first and then from the
 //! owned one, crediting each unit's share of the net to its origin. Sale records are the `AV` seller invoices and the
 //! imported `YS` auction sales, a vendor sale is an `I` line with where `v`, and an `AU s` notice only pairs with the
-//! invoice or import that holds its money (the rule of `import::same_auction`).
+//! invoice or import that holds its money: an invoice read up to `MAIL_KEPT_MS` after the notice, or an import by the
+//! rule of `import::same_auction`.
 
 use crate::archive::Event;
 use crate::import::same_auction;
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
+
+const MAIL_KEPT_MS: i64 = 30 * 86_400_000;
+const CLOCK_SLACK_MS: i64 = 60_000;
+
+fn pays_notice(
+    same_item: bool,
+    count: i64,
+    notice_count: i64,
+    invoice_ms: i64,
+    notice_ms: i64,
+) -> bool {
+    same_item
+        && count == notice_count
+        && (-CLOCK_SLACK_MS..=MAIL_KEPT_MS).contains(&(invoice_ms - notice_ms))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Via {
@@ -170,6 +186,7 @@ impl Walk {
 
     fn receive(&mut self, id: i64, n: i64, ms: i64, place: &str) {
         let (origin, back) = match place {
+            "b" => return,
             "l" => (Origin::Looted, 0),
             "c" => (Origin::Crafted, 0),
             "v" => (Origin::Bought, 0),
@@ -430,13 +447,18 @@ impl Sales {
         for (ms, id, count) in sold_notices {
             let name = name_of(id);
             let mut hit = None;
-            for list in [&mut invoices, &mut imported] {
+            for (mailed, list) in [(true, &mut invoices), (false, &mut imported)] {
                 hit = list
                     .iter_mut()
                     .filter(|p| {
+                        let same = p.name == name;
                         !p.paired
                             && !name.is_empty()
-                            && same_auction(p.name == name, p.count, count, None, p.ms, ms)
+                            && if mailed {
+                                pays_notice(same, p.count, count, p.ms, ms)
+                            } else {
+                                same_auction(same, p.count, count, None, p.ms, ms)
+                            }
                     })
                     .min_by_key(|p| (p.ms - ms).abs());
                 if hit.is_some() {
