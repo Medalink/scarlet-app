@@ -29,9 +29,13 @@ cargo build --release
 target\release\scarlet-app.exe
 ```
 
-On medaviper, `scripts/dev-update.ps1 -Install` keeps `app\target\release\scarlet-app.exe` at the newest main: a
-scheduled task rebuilds it in a clone of its own after a ship, once no game has run for 10 minutes, and an open Scarlet
-shows "Restart to update".
+The `app` crate's updater is `fleet-updater` from [Medalink/fleet-kit](https://github.com/Medalink/fleet-kit), which is
+GPL-3.0 like this repo. Cargo fetches it by tag.
+
+On medaviper, the "Scarlet edge builder" task (roster `ship/builders/rust-edge.ps1 -App scarlet-app`) keeps
+`app\target\release\scarlet-app.exe` at the newest main: it builds each SHA the flow engine reports, in a clone of its
+own, once no game has run for 10 minutes, and an open Scarlet shows "Restart to update". The flow's `edge` ring passes
+when that SHA is in place.
 
 ## Checks before a ship
 
