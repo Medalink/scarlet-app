@@ -1433,6 +1433,38 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "sessions recorded through two sources come out whole, once each and in time order",
+    async run(ctx) {
+      const s = ctx.site.sources;
+      const name = "Source-Fixture";
+      const at = (minutes) => 1795100000000 + minutes * 60000;
+      const early = [[0, "S"], [1, "K", "1"], [2, "K", "2"], [3, "ES"]];
+      const cutFirst = [[60, "S"], [61, "K", "3"]];
+      const cutRest = [[62, "K", "4"], [63, "ES"]];
+      const late = [[120, "S"], [121, "K", "5"], [122, "ES"]];
+      const line = ([minutes, code, ...fields]) => [at(minutes), code, ...fields].join("\t");
+      const payload = (rows) => zlib.zstdCompressSync(Buffer.from([`scarlet\t1\t${name}`, ...rows.map(line), ""].join("\n")));
+      const dir = path.join(s.out, name, "payloads");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.mkdirSync(s.wow, { recursive: true });
+      fs.mkdirSync(s.home, { recursive: true });
+      fs.writeFileSync(path.join(dir, "1-1.scl"), payload([...late, ...cutFirst]));
+      fs.writeFileSync(path.join(dir, "2-2.scl"), payload([...early, ...cutRest, ...late]));
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "sessions", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        const rows = await app.evaluate(`(async () => (await import("/bridge.js")).invoke("sessions", { ch: null }))()`);
+        expectEqual("session starts, in the store's order", rows.map((r) => r.start), [at(0), at(60), at(120)]);
+        expectEqual("kills of each session", rows.map((r) => r.kills), [2, 2, 1]);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "nothing was reported",
     run(ctx) {
       expectEqual("exceptions, console errors and failed requests", running(ctx).problems, []);
@@ -1727,7 +1759,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), sources: site(path.join(dir, "sources")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };
