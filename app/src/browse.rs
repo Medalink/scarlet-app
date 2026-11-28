@@ -190,10 +190,12 @@ pub async fn browse_wow(app: AppHandle) -> Result<Option<String>, String> {
         .get_webview_window("main")
         .and_then(|w| w.hwnd().ok())
         .map_or(0, |h| h.0 as isize);
-    blocking(move || match pick_folder(owner, "Choose the folder that contains _forever_") {
-        None => Ok(None),
-        Some(p) => wow_root(&p).map(|r| Some(r.display().to_string())),
-    })
+    blocking(
+        move || match pick_folder(owner, "Choose the folder that contains _forever_") {
+            None => Ok(None),
+            Some(p) => wow_root(&p).map(|r| Some(r.display().to_string())),
+        },
+    )
     .await
 }
 
@@ -204,10 +206,8 @@ pub async fn browse_data(app: AppHandle) -> Option<String> {
         .get_webview_window("main")
         .and_then(|w| w.hwnd().ok())
         .map_or(0, |h| h.0 as isize);
-    blocking(move || {
-        pick_folder(owner, "Choose the data folder").map(|p| p.display().to_string())
-    })
-    .await
+    blocking(move || pick_folder(owner, "Choose the data folder").map(|p| p.display().to_string()))
+        .await
 }
 
 /// Shows the data folder (`"data"`) or the folder of the settings file (`"settings"`) in Explorer.

@@ -9,7 +9,6 @@ use std::path::Path;
 
 pub const FILE: &str = "joins.json";
 
-/// Two keys this close are the same session (the addon's own rule).
 const SAME_KEY_SECS: i64 = 3;
 
 /// Row key to the key of the session's first load, in epoch seconds.
