@@ -1,5 +1,6 @@
 // The checks to run before a ship: the real `scarlet` command and, on Windows, the real app on a desktop of its own.
 //   node e2e/run.mjs [--only cli|app] [--no-build] [--exe <scarlet-app.exe>] [--cli <scarlet>] [--keep <dir>]
+// A check with `needs` runs on Windows only. Off Windows it is skipped and counted in the `skip` line.
 // Exit 0 when every check passes, 1 when one fails, 2 on a usage error, 3 when a window of the app was found on the
 // desktop in use.
 import { spawn, spawnSync } from "node:child_process";
@@ -860,6 +861,7 @@ const CHECKS = [
   },
   {
     lane: "cli",
+    needs: "the Windows credential store",
     name: "an upload carries the skills header line in the professions part and in no other",
     async run(ctx) {
       const s = ctx.site.upload;
@@ -894,6 +896,7 @@ const CHECKS = [
   },
   {
     lane: "cli",
+    needs: "the Windows credential store",
     name: "the addon's own errors are exported, uploaded in a part of the errors group that holds only them, and stay home while the group is off",
     async run(ctx) {
       const s = ctx.site.faulted;
@@ -955,6 +958,7 @@ const CHECKS = [
   },
   {
     lane: "cli",
+    needs: "the Windows credential store",
     name: "a renamed character keeps its history under the new name, uploads with its GUID and the part ids the server holds, and leaves nothing behind for the old name",
     async run(ctx) {
       const s = ctx.site.renamed;
@@ -1041,6 +1045,7 @@ const CHECKS = [
   },
   {
     lane: "cli",
+    needs: "the Windows credential store",
     name: "a rename the app never saw is followed through the names the addon lists, and the chunks that went out are not exported again",
     async run(ctx) {
       const s = ctx.site.renamedWas;
@@ -1085,6 +1090,7 @@ const CHECKS = [
   },
   {
     lane: "cli",
+    needs: "the Windows credential store",
     name: "a rename whose folder could not move leaves the GUID where it was, keeps recording under the old name, and moves on the next export",
     async run(ctx) {
       const s = ctx.site.renamedStuck;
@@ -1136,6 +1142,7 @@ const CHECKS = [
   },
   {
     lane: "cli",
+    needs: "the Windows credential store",
     name: "a character switched off for upload stays off under its new name",
     async run(ctx) {
       const s = ctx.site.renamedOff;
@@ -2257,7 +2264,9 @@ async function main() {
     console.log("skip app: the app lane needs Windows");
     lanes = lanes.filter((lane) => lane !== "app");
   }
-  const checks = CHECKS.filter((check) => lanes.includes(check.lane));
+  const inLanes = CHECKS.filter((check) => lanes.includes(check.lane));
+  const checks = WINDOWS ? inLanes : inLanes.filter((check) => !check.needs);
+  if (checks.length < inLanes.length) console.log(`skip ${inLanes.length - checks.length} upload checks: uploading needs the Windows credential store`);
   const needsApp = lanes.includes("app");
   const buildSeconds = given["no-build"] ? 0 : build(needsApp ? ["companion", "app"] : ["companion"]);
 
