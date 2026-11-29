@@ -19,14 +19,12 @@ export async function surveyArt(map, openmap) {
   const dark = await fetchArt("map_image_dark", map);
   if (dark) return { raw: dark, source: "dark" };
   for (const source of openmap ? ["openmap", "legacy"] : ["legacy", "openmap"]) {
-    // A sheet drawn from OpenMap's art keeps to the zone's own land, not its neighbours'.
     const raw = source === "openmap" ? await fetchArt("map_image_openmap", map, { land: true }) : await fetchArt("map_image", map);
     if (raw) return { raw, source };
   }
   return null;
 }
 
-// The art with its colours muted, the paths staying the brightest thing on the map.
 function darken(c, px, img) {
   const d = px.data;
   for (let i = 0; i < d.length; i += 4) {
