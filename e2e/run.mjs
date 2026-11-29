@@ -1274,12 +1274,12 @@ const CHECKS = [
         await booted(app);
         await selectCharacter(app, SHEETS.name);
         const cards = [
-          [0, "long", ELWYNN],
-          [1, "short", ELWYNN],
-          [2, "square", 1463],
-          [3, "folder", FOLDER_MAP],
+          [0, "long", ELWYNN, null],
+          [1, "short", ELWYNN, [0.421, 0.658]],
+          [2, "square", 1463, [0.5, 0.5]],
+          [3, "folder", FOLDER_MAP, [0.3, 0.4]],
         ];
-        for (const [n, label, map] of cards) {
+        for (const [n, label, map, start] of cards) {
           const [from, to] = sheetSpan(n);
           await app.evaluate(`window.__card = document.querySelector("#body .recap-route"); location.hash = "sessions/${from}-${to}"`);
           await app.until(
@@ -1295,9 +1295,13 @@ const CHECKS = [
             await img.decode();
             const drawn = node.getBoundingClientRect();
             const frame = card.getBoundingClientRect();
-            return { map: node.dataset.map, widths: drawn.width / frame.width, shape: drawn.width / drawn.height / (img.naturalWidth / img.naturalHeight) };
+            const ring = card.querySelector("circle[r='4.5']").getBoundingClientRect();
+            const start = ${JSON.stringify(start)};
+            const miss = start && Math.hypot(drawn.left + start[0] * drawn.width - (ring.left + ring.width / 2), drawn.top + start[1] * drawn.height - (ring.top + ring.height / 2));
+            return { map: node.dataset.map, widths: drawn.width / frame.width, shape: drawn.width / drawn.height / (img.naturalWidth / img.naturalHeight), miss };
           })()`);
           expectEqual(`the map of the ${label} route's art`, art.map, String(map));
+          if (start && art.miss > 2) throw mismatch(`how far in pixels the ${label} route's start sits from its place on the map's art`, "2 or fewer", art.miss.toFixed(1));
           if (art.widths > 9) throw mismatch(`how many card widths wide the ${label} route's art is drawn`, "9 or fewer", art.widths.toFixed(1));
           if (Math.abs(art.shape - 1) > 0.02) throw mismatch(`the ${label} route's art against the shape of its picture`, "the same shape", art.shape.toFixed(3));
           await app.screenshot(path.join(ctx.dir, `route-${label}.png`));
