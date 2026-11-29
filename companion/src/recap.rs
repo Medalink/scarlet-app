@@ -41,6 +41,8 @@ const SHEET: f64 = 1000.0;
 const SHEET_POINTS: usize = 400;
 const LEG_POINTS: usize = 600;
 const MAP_ASPECT: f64 = 1.5;
+const SQUARE_MAPS: [u32; 2] = [1463, 1464];
+const MIN_SPAN_SHARE: f64 = 0.12;
 const MIN_SHEET_ASPECT: f64 = 0.4;
 const MAX_SHEET_ASPECT: f64 = 2.5;
 const MILE_YD: f64 = 1760.0;
@@ -1121,6 +1123,11 @@ fn route(legs_in: &[RawLeg]) -> Option<Route> {
             }
         })
         .collect();
+    let aspect = if SQUARE_MAPS.contains(&map) {
+        1.0
+    } else {
+        MAP_ASPECT
+    };
     let on_map: Vec<&&RawLeg> = lines.iter().filter(|p| p.map == map).collect();
     let total: usize = on_map.iter().map(|p| p.pts.len()).sum();
     let stride = total.div_ceil(SHEET_POINTS).max(1);
@@ -1130,7 +1137,7 @@ fn route(legs_in: &[RawLeg]) -> Option<Route> {
             let cap = (p.pts.len() / stride).max(2);
             let flat = thin(&p.pts, cap)
                 .into_iter()
-                .map(|(x, y)| (x * MAP_ASPECT, y))
+                .map(|(x, y)| (x * aspect, y))
                 .collect();
             (p.dash, flat)
         })
@@ -1149,6 +1156,15 @@ fn route(legs_in: &[RawLeg]) -> Option<Route> {
     };
     let (mut left, _, mut w) = extent(|p| p.0);
     let (_, mut top, mut h) = extent(|p| p.1);
+    let min_span = 100.0 * aspect * MIN_SPAN_SHARE;
+    let longest = w.max(h);
+    if longest < min_span {
+        let grow = min_span / longest;
+        left -= (w * grow - w) / 2.0;
+        top += (h * grow - h) / 2.0;
+        w *= grow;
+        h *= grow;
+    }
     if w > h * MAX_SHEET_ASPECT {
         let grown = w / MAX_SHEET_ASPECT;
         top += (grown - h) / 2.0;
@@ -1180,9 +1196,9 @@ fn route(legs_in: &[RawLeg]) -> Option<Route> {
         sheet: Sheet {
             map,
             frame: [
-                left / MAP_ASPECT / 100.0,
+                left / aspect / 100.0,
                 (top - h) / 100.0,
-                (left + w) / MAP_ASPECT / 100.0,
+                (left + w) / aspect / 100.0,
                 top / 100.0,
             ],
             aspect: w / h,

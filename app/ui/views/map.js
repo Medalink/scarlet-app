@@ -6,11 +6,10 @@
 // layers the buttons switch.
 
 import { invoke, el, dur, esc, PALETTE, state, openmapMissing } from "../lib.js";
-import { P, styleMap, mergeLabels, drawLabels, drawLayers, drawMark, LAYERS } from "./mapstyle.js";
+import { mergeLabels, drawLabels, drawLayers, drawMark, LAYERS } from "./mapstyle.js";
+import { surveyArt, restyle } from "./mapart.js";
 
 const CREDIT = "Map art © Blizzard Entertainment, read from your OpenMap install";
-// Art from OpenMap is drawn without the strokes copied from it, like the shipped sheets.
-const OPENMAP_STYLE = { ...P, ink: "off" };
 
 // Art by "<source>:<look>:<map id>", oldest first. One map is about 11 MB of GPU bitmap, so few are kept.
 const styled = new Map();
@@ -28,17 +27,6 @@ try {
 } catch {}
 // The mark drawn on a layer's button; the others have none.
 const SWATCH = { paths: "paths", met: "met", names: "names", travel: "teleport", deaths: "death", gather: "gather", people: "npc", quests: "quest", found: "found", camps: "camp" };
-
-// The art with its colours muted, the paths staying the brightest thing on the map.
-function darken(c, px, img) {
-  const d = px.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const l = 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2];
-    for (let k = 0; k < 3; k++) d[i + k] = (l + (d[i + k] - l) * 0.8) * 0.9;
-  }
-  c.putImageData(px, 0, 0);
-  return img;
-}
 
 let dispose = null;
 export function cleanup() {
@@ -196,43 +184,27 @@ export async function render(body) {
       return hit;
     }
     try {
-      let raw, source;
       if (want === "game") {
-        raw = await fetchArt("map_image_openmap", map);
-        source = "openmap";
-      } else {
-        raw = await fetchArt("map_image_dark", map);
-        if (raw) {
-          const bmp = await createImageBitmap(new Blob([raw]));
-          return keep(key, { img: bmp, asp: bmp.height / bmp.width, source: "dark" });
-        }
-        for (const s of openmap ? ["openmap", "legacy"] : ["legacy", "openmap"]) {
-          // A sheet drawn from OpenMap's art keeps to the zone's own land, not its neighbours'.
-          raw = s === "openmap" ? await fetchArt("map_image_openmap", map, { land: true }) : await fetchArt("map_image", map);
-          if (raw) { source = s; break; }
-        }
+        const raw = await fetchArt("map_image_openmap", map);
+        if (!raw) return null;
+        const bmp = await createImageBitmap(new Blob([raw]));
+        const img = document.createElement("canvas");
+        img.width = bmp.width;
+        img.height = bmp.height;
+        img.getContext("2d").drawImage(bmp, 0, 0);
+        const asp = bmp.height / bmp.width;
+        bmp.close();
+        return keep(key, { img: await createImageBitmap(img), asp, source: "openmap" });
       }
-      if (!raw) return null;
-      const bmp = await createImageBitmap(new Blob([raw]));
-      const img = document.createElement("canvas");
-      img.width = bmp.width;
-      img.height = bmp.height;
-      const c = img.getContext("2d", { willReadFrequently: true });
-      c.drawImage(bmp, 0, 0);
-      const asp = bmp.height / bmp.width;
-      bmp.close();
-      if (want === "game") return keep(key, { img: await createImageBitmap(img), asp, source });
-      const px = c.getImageData(0, 0, img.width, img.height);
-      let out;
-      try {
-        const t0 = performance.now();
-        out = styleMap(px.data, img.width, img.height, source === "openmap" ? OPENMAP_STYLE : P);
-        console.debug(`map ${map} styled from ${source} in ${Math.round(performance.now() - t0)} ms`);
-      } catch {
-        out = darken(c, px, img);
+      const found = await surveyArt(map, openmap);
+      if (!found) return null;
+      if (found.source === "dark") {
+        const bmp = await createImageBitmap(new Blob([found.raw]));
+        return keep(key, { img: bmp, asp: bmp.height / bmp.width, source: "dark" });
       }
+      const { sheet, asp } = await restyle(found.raw, found.source, map);
       // A bitmap stays on the GPU, so redraws while moving do not upload the pixels again.
-      return keep(key, { img: await createImageBitmap(out), asp, source });
+      return keep(key, { img: await createImageBitmap(sheet), asp, source: found.source });
     } catch {
       return null;
     }

@@ -243,6 +243,83 @@ export const GRIND = { name: "Grind-Lane", account: "E2EGRIND", sessions: Array.
 /** A second character that played 20 minutes on each of the same six days, starting 10 minutes into the run of `GRIND`. */
 export const ALT = { name: "Alt-Lane", account: "E2EALT", sessions: Array.from({ length: 6 }, (_, n) => grindSession(n, { offset: ALT_OFFSET, run: ALT_RUN })) };
 
+const SQUARE_MAP = 1463;
+export const FOLDER_MAP = 7777;
+const SHEET_START = 1795600000;
+const SHEET_RUN = 170;
+
+const sheetSession = (day, map, area, points) =>
+  session(SHEET_START + day * GRIND_DAY, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 5, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3500, 60],
+    [1, "Z", map, 0, "none", 0, area, area],
+    ...walk(2, map, points),
+    [SHEET_RUN, "ES"],
+  ]);
+
+const longWalk = Array.from({ length: 30 }, (_, i) => [2000 + i * 180, 7500 - i * 130 + (i % 2) * 60, i % 16]);
+const shortWalk = (x, y) => Array.from({ length: 5 }, (_, i) => [x + i * 20, y + i * 15, i]);
+
+/** A character with a long route on Elwynn, a short one there, a short one on a square continent map and a short one on a map that has no dark sheet. */
+export const SHEETS = {
+  name: "Sheet-Lane",
+  account: "E2ESHEET",
+  sessions: [
+    sheetSession(0, ELWYNN, "Elwynn Forest", longWalk),
+    sheetSession(1, ELWYNN, "Elwynn Forest", shortWalk(4210, 6580)),
+    sheetSession(2, SQUARE_MAP, "Square Land", shortWalk(5000, 5000)),
+    sheetSession(3, FOLDER_MAP, "Folder Land", shortWalk(3000, 4000)),
+  ],
+};
+
+/** The `from` and `to` of a session of `SHEETS`, in milliseconds. */
+export const sheetSpan = (n) => [(SHEET_START + n * GRIND_DAY) * 1000, (SHEET_START + n * GRIND_DAY + SHEET_RUN) * 1000];
+
+const crcOf = (bytes) => {
+  const crc = zlib.crc32(bytes);
+  const out = Buffer.alloc(4);
+  out.writeUInt32BE(crc);
+  return out;
+};
+
+const pngChunk = (type, data) => {
+  const body = Buffer.concat([Buffer.from(type), data]);
+  const size = Buffer.alloc(4);
+  size.writeUInt32BE(data.length);
+  return Buffer.concat([size, body, crcOf(body)]);
+};
+
+/** A 96 by 64 picture in a gradient, as a PNG. */
+export function gradientPng() {
+  const rows = Buffer.alloc(64 * (1 + 96 * 3));
+  for (let y = 0; y < 64; y++) {
+    for (let x = 0; x < 96; x++) {
+      const at = y * (1 + 96 * 3) + 1 + x * 3;
+      rows[at] = 60 + x;
+      rows[at + 1] = 90 + y * 2;
+      rows[at + 2] = 70;
+    }
+  }
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(96, 0);
+  head.writeUInt32BE(64, 4);
+  head[8] = 8;
+  head[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk("IHDR", head), pngChunk("IDAT", zlib.deflateSync(rows)), pngChunk("IEND", Buffer.alloc(0))]);
+}
+
+/** Writes a World of Warcraft folder that holds `SHEETS` alone, and the `maps` folder next to `out` with a picture of `FOLDER_MAP`. */
+export function writeSheets(wow, out) {
+  const maps = path.join(path.dirname(out), "maps");
+  fs.mkdirSync(maps, { recursive: true });
+  fs.writeFileSync(path.join(maps, `${FOLDER_MAP}.png`), gradientPng());
+  fs.writeFileSync(path.join(maps, "index.json"), JSON.stringify({ maps: [{ id: FOLDER_MAP, name: "Folder Land", file: `${FOLDER_MAP}.png` }] }));
+  const file = savedVariablesPath(wow, SHEETS);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(SHEETS, null));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
 const noonDaysAgo = (now, days) => {
   const d = new Date(now);
   return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate() - days, 12).getTime() / 1000);

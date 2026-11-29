@@ -11,7 +11,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { launch } from "./cdp.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeFaulted, writeFullBuild, writeGrind, writeJoined, writeRenamed, writeReset, writeSales, writeTrades, writeWow } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeFaulted, writeFullBuild, writeGrind, writeJoined, writeRenamed, writeReset, writeSales, writeTrades, writeWow, FOLDER_MAP, SHEETS, sheetSpan, writeSheets } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const WINDOWS = process.platform === "win32";
@@ -1262,6 +1262,54 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "a route card draws its map's art in proportion for a long route, a short one, a square map and a map with art in the maps folder only",
+    async run(ctx) {
+      const s = ctx.site.sheets;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeSheets(s.wow, s.out);
+      expectEqual("exporting the sheets fixture", exportSite(ctx, s).code, 0);
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        await selectCharacter(app, SHEETS.name);
+        const cards = [
+          [0, "long", ELWYNN],
+          [1, "short", ELWYNN],
+          [2, "square", 1463],
+          [3, "folder", FOLDER_MAP],
+        ];
+        for (const [n, label, map] of cards) {
+          const [from, to] = sheetSpan(n);
+          await app.evaluate(`window.__card = document.querySelector("#body .recap-route"); location.hash = "sessions/${from}-${to}"`);
+          await app.until(
+            `(() => { const card = document.querySelector("#body .recap-route"); return card !== window.__card && card?.querySelector("image[data-map='${map}']") !== null && card.querySelector(".rt-line polyline") !== null; })()`,
+            `the ${label} route's card draws the art of map ${map}`,
+            15000,
+          );
+          const art = await app.evaluate(`(async () => {
+            const card = document.querySelector("#body .recap-route svg.sc-svg");
+            const node = card.querySelector("image[data-map]");
+            const img = new Image();
+            img.src = node.getAttribute("href");
+            await img.decode();
+            const drawn = node.getBoundingClientRect();
+            const frame = card.getBoundingClientRect();
+            return { map: node.dataset.map, widths: drawn.width / frame.width, shape: drawn.width / drawn.height / (img.naturalWidth / img.naturalHeight) };
+          })()`);
+          expectEqual(`the map of the ${label} route's art`, art.map, String(map));
+          if (art.widths > 9) throw mismatch(`how many card widths wide the ${label} route's art is drawn`, "9 or fewer", art.widths.toFixed(1));
+          if (Math.abs(art.shape - 1) > 0.02) throw mismatch(`the ${label} route's art against the shape of its picture`, "the same shape", art.shape.toFixed(3));
+          await app.screenshot(path.join(ctx.dir, `route-${label}.png`));
+        }
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "the Map view draws the map's art behind the paths",
     async run(ctx) {
       const app = running(ctx);
@@ -2144,7 +2192,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };
