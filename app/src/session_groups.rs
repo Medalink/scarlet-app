@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Two store sessions closer than this belong to one WoW run: a /reload or a character switch leaves a gap of seconds.
-/// The website joins one character's sessions by the same rule (docs/API.md "session runs" in scarlet-web).
+/// The website joins one character's sessions by the same rule (the "Run" entry of docs/DESIGN.md in scarlet-web).
 pub const RUN_GAP_MS: i64 = 5 * 60_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
