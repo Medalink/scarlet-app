@@ -14,6 +14,7 @@ import zlib from "node:zlib";
 import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeJoined, writeRenamed, writeReset, writeSales, writeTrades, writeWow, FOLDER_MAP, SHEETS, sheetSpan, writeSheets } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
+const debugDir = (crate) => path.join(path.resolve(process.env.CARGO_TARGET_DIR || path.join(REPO, crate, "target")), "debug");
 const WINDOWS = process.platform === "win32";
 const USAGE = "usage: node e2e/run.mjs [--only cli|app] [--no-build] [--exe <scarlet-app.exe>] [--cli <scarlet>] [--keep <dir>]";
 const TESTA = CHARACTERS[0].name;
@@ -345,8 +346,8 @@ const footprint = () => {
     path.join(process.env.APPDATA ?? "", identifier),
     path.join(process.env.LOCALAPPDATA ?? "", identifier),
     path.join(documents(), "Scarlet"),
-    path.join(REPO, "app", "target", "debug"),
-    path.join(REPO, "companion", "target", "debug"),
+    debugDir("app"),
+    debugDir("companion"),
   ];
   return {
     entries: Object.fromEntries(watched.map((place) => [place, names(place)])),
@@ -2260,8 +2261,8 @@ async function main() {
   const needsApp = lanes.includes("app");
   const buildSeconds = given["no-build"] ? 0 : build(needsApp ? ["companion", "app"] : ["companion"]);
 
-  const cli = path.resolve(given.cli ?? path.join(REPO, "companion", "target", "debug", WINDOWS ? "scarlet.exe" : "scarlet"));
-  const exe = path.resolve(given.exe ?? path.join(REPO, "app", "target", "debug", "scarlet-app.exe"));
+  const cli = path.resolve(given.cli ?? path.join(debugDir("companion"), WINDOWS ? "scarlet.exe" : "scarlet"));
+  const exe = path.resolve(given.exe ?? path.join(debugDir("app"), "scarlet-app.exe"));
   for (const [what, file] of [["scarlet", cli], ...(needsApp ? [["scarlet-app.exe", exe]] : [])]) {
     if (!fs.existsSync(file)) {
       console.error(`${what} is not at ${file}: build it, or point --${what === "scarlet" ? "cli" : "exe"} at it\n${USAGE}`);
