@@ -132,7 +132,9 @@ impl Chunk {
 
 pub(crate) fn folder_name(name: &str) -> bool {
     !name.is_empty()
+        && name.len() <= 64
         && !name.ends_with(['.', ' '])
+        && !name.contains("..")
         && !name
             .chars()
             .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))

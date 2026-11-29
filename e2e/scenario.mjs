@@ -1021,6 +1021,29 @@ export function writeRenamed(wow, stage, now = Date.now(), { guid = true, was = 
   return all.map((s) => s.start);
 }
 
+/** A SavedVariables store whose chunks carry character names that may not name a folder: one that climbs out of the
+ * data folder with `..`, and one the game could never write. A good chunk beside them still exports. */
+export const ESCAPE = { name: "Good-Fixture", account: "E2EBAD" };
+
+export function writeEscape(wow) {
+  const lines = text([
+    [0, "S", "1.15.8", "WARRIOR", "Human", 5, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [10, "ES"],
+  ]);
+  const chunks = [
+    chunk(1, ESCAPE.name, 1796100000, lines, "txt"),
+    chunk(2, "../Escape", 1796100100, lines, "txt"),
+    chunk(3, "?", 1796100200, lines, "txt"),
+  ];
+  const db = { v: 1, seq: chunks.length, chunks, buf: [], chars: { [ESCAPE.name]: { v: 1 } } };
+  const file = savedVariablesPath(wow, ESCAPE);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, ["", `ScarletDB = ${lua(db)}`, ""].join("\n"));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
 /** How many lines the recording holds for one character, or for all of them, as the export counts them. */
 export const lineCount = ({ later = false, character = null } = {}) =>
   CHARACTERS.filter((c) => !character || c.name === character).reduce(

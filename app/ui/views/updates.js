@@ -128,6 +128,7 @@ function folderRow(f, track, onChange) {
   line(row, "Installed", f.installed ? f.installed : f.manager === "missing" ? "Not installed" : "Unknown");
   line(row, `Latest ${trackName}`, f.latest || "Unknown");
   if (f.kept_by) line(row, "Managed by", f.kept_by);
+  if (f.modified) line(row, "Files", "Modified since the install");
   const err = el("div", "status err");
   err.textContent = failures.get(f.name) || "";
   row.appendChild(err);

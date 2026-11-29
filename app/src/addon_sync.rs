@@ -4,7 +4,8 @@
 //!
 //! The app writes into `<WoW>\_forever_\Interface\AddOns\<folder>` only when the folder is
 //! missing (it installs it) or the app installed it itself (it holds `.scarlet-app.json`, which
-//! lists the files the app wrote). It leaves alone, and says so in Settings:
+//! lists the files the app wrote and their checksums, so a folder whose files were changed
+//! since is restored from the signed zip). It leaves alone, and says so in Settings:
 //! - a folder without that file (installed by hand),
 //! - a TOC with `X-Curse-Project-ID` (CurseForge) or `X-Wago-ID` (Wago): their app owns it,
 //! - a folder holding `.git` (a checkout),
@@ -29,7 +30,8 @@ use crate::updater::{self, AddonOffer};
 use base64::Engine;
 use semver::Version;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::os::windows::fs::MetadataExt;
@@ -54,6 +56,8 @@ struct Marker {
     version: String,
     /// Files written by the app, relative to the folder, with `/` separators.
     files: Vec<String>,
+    #[serde(default)]
+    hashes: BTreeMap<String, String>,
 }
 
 /// Who looks after a folder.
@@ -359,11 +363,22 @@ fn download(
 
 // ---- writing -----------------------------------------------------------------------------------
 
-fn write_marker(dir: &Path, version: &str, files: &[String]) -> Result<(), String> {
+fn file_hash(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn write_marker(
+    dir: &Path,
+    version: &str,
+    files: &[String],
+    hashes: &BTreeMap<String, String>,
+) -> Result<(), String> {
     let m = Marker {
         managed_by: MANAGER.into(),
         version: version.into(),
         files: files.to_vec(),
+        hashes: hashes.clone(),
     };
     let mut text = serde_json::to_string_pretty(&m).map_err(|e| e.to_string())?;
     text.push('\n');
@@ -399,13 +414,17 @@ fn apply(
 ) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let new_rel: Vec<String> = files.iter().map(|(r, _)| (*r).to_string()).collect();
+    let hashes: BTreeMap<String, String> = files
+        .iter()
+        .map(|(r, b)| ((*r).to_string(), file_hash(b)))
+        .collect();
     let mut listed: BTreeSet<String> = new_rel.iter().cloned().collect();
     if let Some(m) = old {
         listed.extend(m.files.iter().cloned());
     }
     let listed: Vec<String> = listed.into_iter().collect();
     if old.is_none() {
-        write_marker(dir, "0.0.0", &listed)?;
+        write_marker(dir, "0.0.0", &listed, &hashes)?;
     }
     for (rel, bytes) in files {
         write_file(dir, rel, bytes)?;
@@ -420,18 +439,31 @@ fn apply(
             let Some(path) = marker_file(dir, &canon_dir, rel) else {
                 continue;
             };
-            let _ = fs::remove_file(&path);
-            // Empty folders the old version had go too, up to the addon folder.
-            let mut parent = path.parent().map(Path::to_path_buf);
-            while let Some(p) = parent {
-                if p == canon_dir || fs::remove_dir(&p).is_err() {
-                    break;
-                }
-                parent = p.parent().map(Path::to_path_buf);
+            remove_and_prune(&path, &canon_dir);
+        }
+        let mut extras = Vec::new();
+        let mut seen = 0;
+        let _ = collect_extra_code(dir, "", 0, &mut seen, &hashes, &mut extras);
+        for path in extras {
+            if let Ok(canon) = fs::canonicalize(&path)
+                && canon.starts_with(&canon_dir)
+            {
+                remove_and_prune(&canon, &canon_dir);
             }
         }
     }
-    write_marker(dir, version, &new_rel)
+    write_marker(dir, version, &new_rel, &hashes)
+}
+
+fn remove_and_prune(path: &Path, canon_dir: &Path) {
+    let _ = fs::remove_file(path);
+    let mut parent = path.parent().map(Path::to_path_buf);
+    while let Some(p) = parent {
+        if p == canon_dir || fs::remove_dir(&p).is_err() {
+            break;
+        }
+        parent = p.parent().map(Path::to_path_buf);
+    }
 }
 
 // ---- running -----------------------------------------------------------------------------------
@@ -464,13 +496,85 @@ fn offered_folders(offer: &AddonOffer) -> Vec<String> {
     v
 }
 
+fn is_modified(dir: &Path, marker: &Marker) -> bool {
+    if marker.hashes.is_empty() {
+        return true;
+    }
+    let Ok(canon_dir) = fs::canonicalize(dir) else {
+        return true;
+    };
+    for (rel, expected) in &marker.hashes {
+        let Some(path) = marker_file(dir, &canon_dir, rel) else {
+            return true;
+        };
+        let Ok(bytes) = fs::read(&path) else {
+            return true;
+        };
+        if file_hash(&bytes) != *expected {
+            return true;
+        }
+    }
+    let mut seen = 0;
+    let mut extras = Vec::new();
+    collect_extra_code(dir, "", 0, &mut seen, &marker.hashes, &mut extras) || !extras.is_empty()
+}
+
+fn collect_extra_code(
+    dir: &Path,
+    prefix: &str,
+    depth: usize,
+    seen: &mut usize,
+    listed: &BTreeMap<String, String>,
+    out: &mut Vec<PathBuf>,
+) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    for e in entries.flatten() {
+        *seen += 1;
+        if *seen > MAX_WALK {
+            return true;
+        }
+        let Ok(meta) = fs::symlink_metadata(e.path()) else {
+            continue;
+        };
+        if is_reparse(&meta) {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().to_string();
+        let rel = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        if meta.is_dir() {
+            if depth < 12 && collect_extra_code(&e.path(), &rel, depth + 1, seen, listed, out) {
+                return true;
+            }
+            continue;
+        }
+        if name.eq_ignore_ascii_case(MARKER) || name.eq_ignore_ascii_case("Digest.lua") {
+            continue;
+        }
+        let code = e.path().extension().is_some_and(|x| {
+            x.eq_ignore_ascii_case("lua")
+                || x.eq_ignore_ascii_case("toc")
+                || x.eq_ignore_ascii_case("xml")
+        });
+        if code && !listed.keys().any(|k| k.eq_ignore_ascii_case(&rel)) {
+            out.push(e.path());
+        }
+    }
+    false
+}
+
 /// True when the offer would change this folder.
 fn wants(class: &Class, dir: &Path, offer: &Version) -> bool {
     match class {
         Class::Missing => true,
         Class::Ours(m) => {
             let have = installed_version(dir, class).unwrap_or_else(|| m.version.clone());
-            Version::parse(&have).map_or(true, |h| *offer > h)
+            Version::parse(&have).map_or(true, |h| *offer > h) || is_modified(dir, m)
         }
         _ => false,
     }
@@ -580,6 +684,7 @@ fn sync_folders(
         if !wants(&class, &dir, offer) {
             continue;
         }
+        let was_modified = matches!(&class, Class::Ours(m) if is_modified(&dir, m));
         let files: Vec<(&str, &[u8])> = packed
             .files
             .iter()
@@ -593,6 +698,7 @@ fn sync_folders(
         apply(&dir, offer_text, &files, old)
             .map_err(|e| format!("Could not write {folder}: {e}"))?;
         done.push(match old {
+            Some(_) if was_modified => format!("{folder} restored to {offer_text}"),
             Some(_) => format!("{folder} updated to {offer_text}"),
             None => format!("{folder} installed at {offer_text}"),
         });
@@ -615,6 +721,8 @@ pub struct FolderStatus {
     can_install: bool,
     can_update: bool,
     can_reinstall: bool,
+    /// Files no longer match what the app wrote; Reinstall restores them.
+    modified: bool,
     /// Installing over this folder makes Scarlet its manager, which the player confirms first.
     takeover: bool,
 }
@@ -677,6 +785,10 @@ fn folder_status(name: String, dir: &Path, latest: Option<&Version>) -> FolderSt
             .and_then(|v| Version::parse(v).ok())
             .is_none_or(|h| *l > h)
     });
+    let modified = match &class {
+        Class::Ours(m) => is_modified(dir, m),
+        _ => false,
+    };
     FolderStatus {
         name,
         manager: manager_key(&class),
@@ -686,6 +798,7 @@ fn folder_status(name: String, dir: &Path, latest: Option<&Version>) -> FolderSt
         can_install: writable && missing,
         can_update: writable && !missing && newer,
         can_reinstall: writable && !missing,
+        modified,
         takeover: class == Class::ByHand,
     }
 }

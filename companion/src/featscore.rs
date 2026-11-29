@@ -484,7 +484,7 @@ fn lua_num(v: f64) -> String {
 
 /// The text of Feats.lua, `source = "local"`. A counter feat is written only for a character whose lifetime counters
 /// are in the addon's file, since `b` is read from them; `s` is the tier the addon has toasted, or the current tier
-/// for a character whose addon has toasted nothing yet.
+/// for a character whose addon has toasted nothing yet. A count that is not finite or is negative is ignored.
 pub fn feats_lua(chars: &[(String, Saved, Kept)], made: i64) -> String {
     let mut out = format!(
         "ScarletFeats = {{\n  v = 1, made = {made},\n  catalog = {},\n  source = \"local\",\n  chars = {{\n",
@@ -495,6 +495,9 @@ pub fn feats_lua(chars: &[(String, Saved, Kept)], made: i64) -> String {
             .iter()
             .filter_map(|f| {
                 let v = *saved.values.get(f.key)?;
+                if !v.is_finite() || v < 0.0 {
+                    return None;
+                }
                 let b = lifetime_base(f, &kept.lifetime);
                 let is_counter = f.live.as_ref().is_some_and(|l| l.kind == "counter");
                 if is_counter && (kept.lifetime.is_empty() || b.is_none()) {
