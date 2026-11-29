@@ -4,6 +4,7 @@
 //! what this PC keeps by name. A rename never changes an exported payload's id: payload files keep the header they
 //! were written with.
 
+use crate::export::folder_name;
 use crate::lua::Lua;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -82,11 +83,14 @@ pub fn live(db: &Lua) -> BTreeSet<String> {
         .collect()
 }
 
-/// The keys of `ScarletDB.chars` that hold a GUID, one for each GUID: when an older addon left two keys with the
-/// same GUID, the one played most recently (its newest `ov.sess` row), then the smaller name.
+/// The keys of `ScarletDB.chars` that hold a GUID and can name a folder, one for each GUID: when an older addon left
+/// two keys with the same GUID, the one played most recently (its newest `ov.sess` row), then the smaller name.
 pub fn seen(db: &Lua) -> Vec<Seen> {
     let mut best: BTreeMap<String, Seen> = BTreeMap::new();
     for (name, ch) in db.get("chars").and_then(Lua::items).unwrap_or_default() {
+        if !folder_name(name) {
+            continue;
+        }
         let Some(guid) = ch.get("guid").and_then(Lua::as_str).filter(|g| is_guid(g)) else {
             continue;
         };

@@ -130,7 +130,7 @@ impl Chunk {
     }
 }
 
-fn folder_name(name: &str) -> bool {
+pub(crate) fn folder_name(name: &str) -> bool {
     !name.is_empty()
         && !name.ends_with(['.', ' '])
         && !name
