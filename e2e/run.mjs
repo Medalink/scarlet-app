@@ -11,7 +11,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { launch } from "./cdp.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, fullBuild, german, relabeled, sales, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeFullBuild, writeGrind, writeJoined, writeRenamed, writeReset, writeSales, writeTrades, writeWow } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeFaulted, writeFullBuild, writeGrind, writeJoined, writeRenamed, writeReset, writeSales, writeTrades, writeWow } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const WINDOWS = process.platform === "win32";
@@ -196,7 +196,7 @@ const listenRenames = () =>
         if (manifest.guid) owner.set(manifest.guid, manifest.character);
         const have = held.get(manifest.character) ?? new Set();
         held.set(manifest.character, new Set(ids));
-        calls.push({ route, character: manifest.character, guid: manifest.guid ?? null, ids, renamedFrom: before && before !== manifest.character ? before : null });
+        calls.push({ route, character: manifest.character, guid: manifest.guid ?? null, ids, groups: manifest.groups, renamedFrom: before && before !== manifest.character ? before : null });
         return reply({ need: ids.filter((id) => !have.has(id)) });
       }
       if (route === "/upload/parts") {
@@ -869,6 +869,46 @@ const CHECKS = [
       const headers = (group) => grouped.filter((part) => part.group === group).flatMap((part) => part.lines.filter(([code]) => code === "SV"));
       expectEqual("the skills header lines in the professions parts", headers("professions").sort(), [["SV", "Professions", "0", ""], ["SV", "Professions", "1", ""], ["SV", "Weapon Skills", "0", "6"], ["SV", "Weapon Skills", "0", "6"]].sort());
       expectEqual("skills header lines in any other part", grouped.filter((part) => part.group !== "professions").flatMap((part) => part.lines.filter(([code]) => code === "SV")), []);
+    },
+  },
+  {
+    lane: "cli",
+    name: "the addon's own errors are exported, uploaded in a part of the errors group that holds only them, and stay home while the group is off",
+    async run(ctx) {
+      const s = ctx.site.faulted;
+      const { name, sessions } = faulted(ctx.now);
+      writeFaulted(s.wow, ctx.now);
+      const exported = exportSite(ctx, s);
+      expectEqual(`exit code of the export (${exported.err})`, exported.code, 0);
+      const shown = read(path.join(s.out, name, "scarlet.txt")).split("\n").filter((line) => /\sER\s/.test(line));
+      expectEqual("the ER lines of the exported text", shown.length, FAULTS.length);
+      expectMatch("the first ER line of the exported text", shown[0], /attempt to index field 'hud' \(a nil value\)/);
+      const uploads = await listenRenames();
+      const cli = uploadCli(ctx, s);
+      const manifests = () => uploads.calls.filter((call) => call.route === "/upload/manifest");
+      const erLines = (part) => part.text.split("\n").filter((line) => /\tER\t/.test(line));
+      try {
+        expectEqual("exit code of turning uploading on with errors off", (await cli.run("set", "--enable", "--server", uploads.url, "--group", "errors=off")).code, 0);
+        const off = await cli.run("sync", "--character", name);
+        expectEqual(`exit code of the upload with errors off (${off.err})`, off.code, 0);
+        expectEqual("the groups of the manifest with errors off that name errors", manifests()[0].groups.filter((g) => g === "errors"), []);
+        expectEqual("ER lines sent with errors off", uploads.parts.flatMap(erLines), []);
+        expectEqual("parts of the errors group sent with errors off", uploads.parts.filter((p) => p.header[4] === "errors").length, 0);
+        uploads.calls.length = 0;
+        uploads.parts.length = 0;
+
+        expectEqual("exit code of turning errors on", (await cli.run("set", "--group", "errors=on")).code, 0);
+        const on = await cli.run("sync", "--character", name);
+        expectEqual(`exit code of the upload with errors on (${on.err})`, on.code, 0);
+        expectEqual("the errors group in the manifest with errors on", manifests()[0].groups.filter((g) => g === "errors"), ["errors"]);
+        expectEqual("the groups of the parts sent once errors are on", uploads.parts.map((p) => p.header[4]), ["errors"]);
+        const [part] = uploads.parts;
+        expectEqual("the name and session in the header of the errors part", part.header.slice(2, 4), [name, String(sessions[0].start)]);
+        expectEqual("the lines of the errors part", part.text.split("\n").slice(1).filter(Boolean).map((line) => line.split("\t").slice(1)), FAULTS.map(([, ...fields]) => fields.map(String)));
+      } finally {
+        await cli.run("forget-identity");
+        uploads.server.close();
+      }
     },
   },
   {
@@ -1562,7 +1602,7 @@ const CHECKS = [
   },
   {
     lane: "app",
-    name: "the website settings offer Counts from other addons, on",
+    name: "the website settings offer Counts from other addons and Scarlet errors, on, and say what the errors hold",
     async run(ctx) {
       const app = running(ctx);
       await selectCharacter(app, "");
@@ -1570,6 +1610,10 @@ const CHECKS = [
       await app.until(
         `[...document.querySelectorAll("#body .switch")].some((s) => s.textContent.includes("Counts from other addons") && s.classList.contains("on") && s.getAttribute("aria-checked") === "true")`,
         "the website settings show Counts from other addons switched on",
+      );
+      await app.until(
+        `[...document.querySelectorAll("#body .switch")].some((s) => s.textContent.includes("Scarlet errors") && s.classList.contains("on") && s.getAttribute("aria-checked") === "true") && ${BODY}.includes("Never local values or another addon's errors")`,
+        "the website settings show Scarlet errors switched on with what it holds",
       );
       expectEqual("requests the website address received", ctx.website.seen, []);
     },
@@ -2041,7 +2085,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

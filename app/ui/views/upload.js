@@ -19,6 +19,7 @@ const HOLDS = {
   social: "Groups, guild, friends, players seen, chat counts. Other players' names are sent only with this on.",
   collections: "Legacy Challenges and points, mounts, pets, reputation, statistics.",
   client: "Client checks, addon list, UI errors, screenshots, loading screens.",
+  errors: "Errors in Scarlet itself and its blocked calls: the file and line, the message, how often, the frames above it. Never local values or another addon's errors.",
   addons: "Lines other addons write through Scarlet.",
   imports: "Earlier sales, purchases, returned auctions and gold history imported from other addons.",
   fishing: "Catches, records and tournament data from The Fishing Log.",

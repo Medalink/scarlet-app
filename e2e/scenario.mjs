@@ -327,6 +327,27 @@ export const trades = (now = Date.now()) => ({
   ],
 });
 
+export const FAULTS = [
+  [5, "ER", "e", "Gather.lua:621", 1, "attempt to index field 'hud' (a nil value)", "Gather.lua:621<UI.lua:753<Kit.lua:410"],
+  [6, "ER", "b", "Gather.lua:621", 1, "UNKNOWN()", "Gather.lua:621<Gather.lua:1193<UI.lua:753"],
+  [7, "ER", "b", "Gather.lua:621", 2, "UNKNOWN()", "Gather.lua:621<Gather.lua:1193<UI.lua:753"],
+];
+
+const faultedSession = (start, faults) =>
+  session(start, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    ...faults,
+    [60, "ES"],
+  ]);
+
+/** A character whose first session hit the addon's own errors (`FAULTS`) and whose second hit none; its times are counted back from `now`. */
+export const faulted = (now = Date.now()) => ({
+  name: "Fault-Fixture",
+  account: "E2EFAULT",
+  sessions: [faultedSession(noonDaysAgo(now, 2), FAULTS), faultedSession(noonDaysAgo(now, 1), [])],
+});
+
 const HEADED = [
   [43, "Swords", 6],
   [171, "Alchemy", 11],
@@ -798,6 +819,16 @@ export function writeTrades(wow, now = Date.now()) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, savedVariables(character, null));
   }
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
+/** Writes a World of Warcraft folder that holds `faulted(now)` alone. */
+export function writeFaulted(wow, now = Date.now()) {
+  const character = faulted(now);
+  const file = savedVariablesPath(wow, character);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(character, null));
   fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
   return wow;
 }
