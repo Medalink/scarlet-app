@@ -1,6 +1,6 @@
 // Shell: sidebar nav, character filter, store-changed refresh, hash routing.
 
-import { invoke, listen, el, $, num, esc, displayName, state, dayRange, refreshStamps } from "./lib.js";
+import { invoke, listen, el, elText, $, num, esc, displayName, state, dayRange, refreshStamps } from "./lib.js";
 import * as roster from "./views/roster.js";
 import * as feats from "./views/feats.js";
 import { stopToasts } from "./feat-toast.js";
@@ -187,7 +187,16 @@ function setView() {
       body = fresh;
     }
     delete body.dataset.ready;
-    await activeMod.render(body, known(key) ? sub : undefined);
+    try {
+      await activeMod.render(body, known(key) ? sub : undefined);
+    } catch (error) {
+      const label = labelOf(current);
+      console.error(`${label} could not be drawn:`, error);
+      const box = el("div", "view-error");
+      box.append(elText("p", "view-error-title", `${label} could not be drawn.`), elText("pre", "view-error-text", error?.message ?? String(error)));
+      body.replaceChildren(box);
+      return;
+    }
     body.dataset.ready = "1";
     if (mine === navSeq) invoke("save_view", { view: known(key) ? route : current });
   });
