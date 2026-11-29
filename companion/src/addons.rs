@@ -4,7 +4,7 @@
 //! format is `<dt>\t<integration key>\t<code>\t<fields>`; see docs/ADDONS.md
 //! in the addon repository.
 
-use crate::export::{Chunk, chunk, decode};
+use crate::export::{Chunk, chunk};
 use crate::lua::Lua;
 use crate::marks::{Cursor, Seen};
 use chrono::{Local, TimeZone};
@@ -191,7 +191,7 @@ pub(crate) fn collect(
             cursor.skipped(&ch);
             continue;
         }
-        let Some(text) = decode(&ch.e, &ch.z) else {
+        let Some(text) = ch.text() else {
             *bad += 1;
             cursor.unreadable();
             continue;

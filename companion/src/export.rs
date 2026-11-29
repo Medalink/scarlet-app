@@ -111,16 +111,31 @@ fn inflate(raw: &[u8]) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-pub(crate) fn decode(e: &str, z: &str) -> Option<String> {
-    use base64::Engine;
-    match e {
-        "txt" => Some(z.to_string()),
-        "d64" => {
-            let raw = base64::engine::general_purpose::STANDARD.decode(z).ok()?;
-            inflate(&raw)
+impl Chunk {
+    pub(crate) fn text(&self) -> Option<String> {
+        use base64::Engine;
+        if !folder_name(&self.c) {
+            return None;
         }
-        _ => None,
+        match self.e.as_str() {
+            "txt" => Some(self.z.clone()),
+            "d64" => {
+                let raw = base64::engine::general_purpose::STANDARD
+                    .decode(&self.z)
+                    .ok()?;
+                inflate(&raw)
+            }
+            _ => None,
+        }
     }
+}
+
+fn folder_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.ends_with(['.', ' '])
+        && !name
+            .chars()
+            .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
 }
 
 struct CharRun {
@@ -222,7 +237,7 @@ impl<'a> Archived<'a> {
     }
 
     fn holds_chunk(&mut self, ch: &Chunk) -> bool {
-        let Some(text) = decode(&ch.e, &ch.z) else {
+        let Some(text) = ch.text() else {
             return true;
         };
         let name = self.book.resolve(&ch.c);
@@ -239,7 +254,7 @@ impl<'a> Archived<'a> {
     }
 
     fn holds_addon_chunk(&mut self, ch: &Chunk) -> bool {
-        let Some(text) = decode(&ch.e, &ch.z) else {
+        let Some(text) = ch.text() else {
             return true;
         };
         let id = |cs: i64, key: &str, code: &str, fields: &[String]| {
@@ -381,7 +396,7 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
                 cursor.skipped(&ch);
                 continue;
             }
-            let Some(text) = decode(&ch.e, &ch.z) else {
+            let Some(text) = ch.text() else {
                 bad += 1;
                 cursor.unreadable();
                 continue;
@@ -422,7 +437,8 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
     }
     for (name, run) in &runs {
         let dir = out.join(name);
-        fs::create_dir_all(dir.join("payloads"))?;
+        let payloads = dir.join("payloads");
+        fs::create_dir_all(&payloads).map_err(|e| format!("{}: {e}", payloads.display()))?;
         if !run.txt.is_empty() {
             let mut f = fs::OpenOptions::new()
                 .create(true)
