@@ -146,6 +146,7 @@ const listenUploads = () =>
       };
       const route = request.url.replace("/api/v1", "");
       if (route === "/installs") return reply({ install: { id: "e2e-install" } });
+      if (route === "/installs/me") return reply({ linked: true, characters: 1 });
       if (route === "/upload/sync") return reply({ match: false });
       if (route === "/upload/manifest") return reply({ need: JSON.parse(zlib.zstdDecompressSync(body).toString()).parts.map((part) => part.id) });
       if (route === "/upload/parts") {
@@ -797,7 +798,8 @@ const CHECKS = [
       expectEqual("exit code of the first export", first.code, 0);
       expectMatch("the first export", first.out, /Joined-Fixture: 2 chunks/);
       expectEqual("two-hour sessions after 1 h and a /reload and 1 h", longHaul(s), 1);
-      expectEqual("what the export kept of the joined rows", JSON.parse(read(path.join(s.out, JOINED.name, "joins.json"))), { 1796000000: 1796000000, 1796003610: 1796000000 });
+      const opening = JOINED.loads[0].start;
+      expectEqual("what the export kept of the joined rows", JSON.parse(read(path.join(s.out, JOINED.name, "joins.json"))), { [opening]: opening, [opening + 3610]: opening });
       const feats = read(path.join(s.wow, "_forever_", "Interface", "AddOns", "ScarletData", "Feats.lua"));
       expectMatch("Feats.lua counts the joined session", feats, /\["long-haul"\] = \{ v = 1,/);
 
@@ -1902,6 +1904,59 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "a session's recap links to the website only when the website shows that same session",
+    async run(ctx) {
+      const s = ctx.site.link;
+      const first = JOINED.loads[0].start;
+      const settingsFile = path.join(s.home, "settings.json");
+      const credential = `Scarlet e2e link ${process.pid}`;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeJoined(s.wow, "reloaded");
+      expectEqual("exporting the joined loads", exportSite(ctx, s).code, 0);
+      const uploads = await listenUploads();
+      const settings = { wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: true, server: uploads.url } };
+      fs.writeFileSync(settingsFile, JSON.stringify(settings));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true, env: { SCARLET_UPLOAD_CRED: credential } });
+      const press = (text) => app.evaluate(`[...document.querySelectorAll("#body .sc-seg button")].find((b) => b.textContent === ${JSON.stringify(text)}).click()`);
+      const webButton = `[...document.querySelectorAll("#body .recap-actions button")].find((b) => b.textContent.startsWith("Open on the website"))`;
+      const recapOpen = async (hash) => {
+        await app.evaluate(`location.hash = ${JSON.stringify(hash)}`);
+        await app.until(`document.querySelectorAll("#body .sc-sessions .sc-session").length === 1`, "the list shows one session");
+        await app.evaluate(`document.querySelector("#body .sc-sessions .sc-session").click()`);
+        await app.until(`/^#sessions\\/\\d+-\\d+$/.test(location.hash) && document.querySelector("#body .recap-actions select")`, "a card opens its session page");
+        return app.evaluate(`(() => { const button = ${webButton}; return button ? button.dataset.href : null; })()`);
+      };
+      try {
+        await booted(app);
+        await app.evaluate(`(async () => (await import("/bridge.js")).invoke("upload_now"))()`);
+        await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${JSON.stringify(JOINED.name)} && c.last_sync > 0))()`, "the joined loads are uploaded", 30000);
+        await app.evaluate(`window.dispatchEvent(new Event("scarlet:web"))`);
+
+        const address = await recapOpen("sessions");
+        expectEqual("the Open on the website address of the run", address, `${uploads.url}/c/${JOINED.name}/sessions/${first}`);
+        expectMatch("the address ends in the first load's start", address ?? "", new RegExp(`/sessions/${first}$`));
+
+        await app.evaluate(`location.hash = "sessions"`);
+        await app.until(`document.querySelector("#body .sc-seg") && document.querySelectorAll("#body .sc-sessions .sc-session").length === 1`, "the list is back");
+        fs.writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(read(settingsFile)), session_marks: [{ from: (first + 1000) * 1000, to: (first + 2000) * 1000 }] }));
+        await press("Manual");
+        for (let i = 0; i < 150 && JSON.parse(read(settingsFile)).session_mode !== "manual"; i++) await sleep(20);
+        expectEqual("session_mode in settings.json", JSON.parse(read(settingsFile)).session_mode, "manual");
+        await app.until(`(() => { const cards = document.querySelectorAll("#body .sc-sessions .sc-session"); return cards.length === 1 && !/2h/.test(cards[0].innerText); })()`, "Manual shows the marked stretch alone");
+        expectEqual("the Open on the website address of a mark that cuts the run", await recapOpen("sessions"), null);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+        await new Promise((done) => {
+          const child = spawn(ctx.cli, ["upload", "forget-identity", "--out", s.out, "--settings", settingsFile], { env: { ...process.env, SCARLET_UPLOAD_CRED: credential }, timeout: 60_000, windowsHide: true });
+          child.on("close", done);
+        });
+        uploads.server.close();
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "nothing was reported",
     run(ctx) {
       expectEqual("exceptions, console errors and failed requests", running(ctx).problems, []);
@@ -2196,7 +2251,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")),joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

@@ -725,7 +725,7 @@ export function writeWow(wow, { later = false } = {}) {
   return wow;
 }
 
-const JOINED_START = 1796000000;
+const JOINED_START = 1795500000;
 const joinedSession = (start, seconds) =>
   session(start, [
     [0, "S", "1.15.8", "WARRIOR", "Human", 5, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],

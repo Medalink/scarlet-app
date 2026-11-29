@@ -29,7 +29,7 @@ const ownEnvironment = (home, port, reducedMotion) => {
 
 /**
  * Starts `exe` on a desktop of its own with `home` as its SCARLET_HOME (`reducedMotion` skips the entrances, so numbers
- * are final when a check reads them) and returns the page's handle:
+ * are final when a check reads them; `env` adds variables to its environment) and returns the page's handle:
  * `evaluate(expression)`, `until(expression, what, ms)`, `screenshot(file, { full, clip })` (`clip` is a `{ x, y, width,
  * height }` of the page, the rest of it left out), `viewport(width, height)` (the page
  * lays out at that size, for a narrow-window check), `problems`, `close()`, `pid` and
@@ -38,10 +38,10 @@ const ownEnvironment = (home, port, reducedMotion) => {
  * ended after 10 s and the launcher was killed. The launcher ends the app when this process is gone. An error thrown
  * while starting carries the launcher's exit code as `launcherExit`.
  */
-export async function launch({ exe, home, reducedMotion = false }) {
+export async function launch({ exe, home, reducedMotion = false, env = {} }) {
   const port = await freePort();
   const launcher = spawn("pwsh", ["-NoProfile", "-File", LAUNCHER, "-Parent", String(process.pid), "-Exe", exe], {
-    env: ownEnvironment(home, port, reducedMotion),
+    env: { ...ownEnvironment(home, port, reducedMotion), ...env },
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });

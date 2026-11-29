@@ -117,6 +117,7 @@ function head(recap, paces, run, nav, onAll, onWeb) {
     web.type = "button";
     web.append(svg("svg", { viewBox: "0 0 24 24", width: 14, height: 14, fill: "none", stroke: "currentColor", "stroke-width": 1.9, "stroke-linecap": "round", "stroke-linejoin": "round" }));
     web.lastChild.innerHTML = GLYPHS.arrow;
+    web.dataset.href = onWeb;
     web.onclick = () => invoke("open_session_on_web", { character: recap.character, start: recap.start, end: recap.end }).catch(() => {});
     actions.append(web);
   }
@@ -420,8 +421,8 @@ function row(kind, ...panels) {
 }
 
 async function onTheWebsite(recap) {
-  if ((await webState()).state !== "linked") return false;
-  return invoke("session_on_web", { character: recap.character, start: recap.start, end: recap.end }).catch(() => false);
+  if ((await webState()).state !== "linked") return null;
+  return invoke("session_on_web", { character: recap.character, start: recap.start, end: recap.end }).catch(() => null);
 }
 
 function draw(into, recap, paces, run, nav, onAll, onWeb) {

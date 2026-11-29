@@ -2,8 +2,9 @@
 //! holds the app's switches, runs an upload in the background after each export, and answers the
 //! Settings view. With uploading off nothing here makes a network request.
 
-use crate::commands::{blocking, state};
+use crate::commands::{blocking, state, with_store};
 use crate::settings::{self, Settings};
+use crate::store::Store;
 use scarlet::upload::api::jitter;
 use scarlet::upload::config::{self, UploadConfig};
 use scarlet::upload::keys;
@@ -549,7 +550,7 @@ fn percent_encoded(text: &str) -> String {
         .collect()
 }
 
-fn session_page(character: &str, start: i64, end: i64) -> Option<String> {
+fn session_page(st: &Store, character: &str, start: i64, end: i64) -> Option<String> {
     let s = settings::load();
     let linked = s.upload.enabled
         && s.upload.server_problem().is_none()
@@ -559,7 +560,8 @@ fn session_page(character: &str, start: i64, end: i64) -> Option<String> {
         return None;
     }
     let synced = ustate::load(&s.data).characters.get(character)?.last_sync;
-    (i64::try_from(synced).ok()? >= end).then(|| {
+    let run = crate::session_groups::run_secs(st, st.char_index(character)?, start)?;
+    (i64::try_from(synced).ok()? >= end && run == (start, end)).then(|| {
         format!(
             "{}/c/{}/sessions/{start}",
             config::site(&s.upload.server),
@@ -568,17 +570,33 @@ fn session_page(character: &str, start: i64, end: i64) -> Option<String> {
     })
 }
 
-/// Whether a session of this character is on the website, so its recap can link there.
+/// The website's address of the session a recap shows, so the recap can link there: the one run of this character that
+/// starts at `start` and ends at `end` (seconds), once it is uploaded. None when the website shows a different stretch.
 #[tauri::command]
-pub async fn session_on_web(character: String, start: i64, end: i64) -> Result<bool, String> {
-    blocking(move || Ok(session_page(&character, start, end).is_some())).await
+pub async fn session_on_web(
+    app: AppHandle,
+    character: String,
+    start: i64,
+    end: i64,
+) -> Result<Option<String>, String> {
+    blocking(move || {
+        Ok(with_store(&app, |st| {
+            session_page(st, &character, start, end)
+        }))
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn open_session_on_web(character: String, start: i64, end: i64) -> Result<(), String> {
+pub async fn open_session_on_web(
+    app: AppHandle,
+    character: String,
+    start: i64,
+    end: i64,
+) -> Result<(), String> {
     blocking(move || {
-        let url =
-            session_page(&character, start, end).ok_or("This session is not on the website.")?;
+        let url = with_store(&app, |st| session_page(st, &character, start, end))
+            .ok_or("This session is not on the website.")?;
         open_url(&url)
     })
     .await

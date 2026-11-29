@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Two store sessions closer than this belong to one WoW run: a /reload or a character switch leaves a gap of seconds.
+/// The website joins one character's sessions by the same rule (docs/API.md "session runs" in scarlet-web).
 pub const RUN_GAP_MS: i64 = 5 * 60_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +112,15 @@ fn auto(parts: Vec<Part>) -> Vec<Group> {
         }
     }
     out
+}
+
+/// The run of `ch` that holds a session starting at `start` seconds, as its first start and last end in seconds: the
+/// stretch the website shows as one session. Other characters' sessions neither join nor split it.
+pub fn run_secs(st: &Store, ch: u32, start: i64) -> Option<(i64, i64)> {
+    auto(parts_of(st, Some(ch)))
+        .into_iter()
+        .map(|g| (g.from / 1000, g.to / 1000))
+        .find(|run| run.0 <= start && start <= run.1)
 }
 
 fn local_day(ms: i64) -> NaiveDate {
