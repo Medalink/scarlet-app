@@ -123,13 +123,24 @@ function head(recap, paces, run, nav, onAll, onWeb) {
   return box;
 }
 
+const darkSheet = async (map) => {
+  const raw = await invoke("map_image_dark", { map });
+  if (!raw.byteLength) return null;
+  return new Promise((done) => {
+    const reader = new FileReader();
+    reader.onload = () => done(reader.result);
+    reader.onerror = () => done(null);
+    reader.readAsDataURL(new Blob([raw], { type: "image/webp" }));
+  });
+};
+
 function routePanel(recap) {
   if (!recap.route) return null;
   const box = el("div", "sc-panel recap-route");
   box.style.height = "356px";
   const span = Math.max(1, recap.end - recap.start);
   const levels = recap.levels.map((l) => ({ frac: Math.min(1, l.at / span) }));
-  box.append(routeCard(recap.route, { levels, reveal: true }));
+  box.append(routeCard(recap.route, { levels, reveal: true, art: darkSheet }));
   const flown = recap.route.sheet.air?.includes(true);
   box.append(legend([["Walked, newest brightest", "var(--s-1)"], ...(flown ? [["Teleported", "var(--m-flight)"]] : [])]));
   return box;

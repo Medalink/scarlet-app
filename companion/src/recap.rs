@@ -201,6 +201,8 @@ pub struct Leg {
 
 #[derive(Serialize)]
 pub struct Sheet {
+    map: u32,
+    frame: [f64; 4],
     aspect: f64,
     points: Vec<i64>,
     breaks: Vec<usize>,
@@ -1176,6 +1178,13 @@ fn route(legs_in: &[RawLeg]) -> Option<Route> {
     Some(Route {
         legs: Some(legs),
         sheet: Sheet {
+            map,
+            frame: [
+                left / MAP_ASPECT / 100.0,
+                (top - h) / 100.0,
+                (left + w) / MAP_ASPECT / 100.0,
+                top / 100.0,
+            ],
             aspect: w / h,
             points,
             breaks,

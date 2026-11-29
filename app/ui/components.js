@@ -393,13 +393,17 @@ let routes = 0;
  * The recorded path on a hairline grid: scarlet, newest brightest, flights dashed violet, a start ring, an end diamond
  * and a diamond at each level. With `reveal` the path draws itself start to end when the page plays. `route.sheet` is
  * the shape the addon reads: x, y pairs with the long side at 1000 and y up, `aspect` (width over height), `breaks`
- * (the 1-based point where each leg after the first starts) and `air` (true at a point reached by a flight).
+ * (the 1-based point where each leg after the first starts) and `air` (true at a point reached by a flight). With
+ * `art` (`map => Promise<image address | null>`) and `sheet.map` and `sheet.frame` (the part of the map's picture the
+ * sheet shows, as fractions of it), the map's picture is drawn behind the path.
  */
-export function routeCard(route, { levels = [], height = 356, reveal = false } = {}) {
+export function routeCard(route, { levels = [], height = 356, reveal = false, art = null } = {}) {
   const W = 640;
   const H = height;
   const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", class: "sc-svg", preserveAspectRatio: "xMidYMid slice" });
   root.style.height = `${H}px`;
+  const backdrop = svg("g", { class: "rt-art" });
+  root.append(backdrop);
   for (let gx = 40; gx < W; gx += 40) root.append(svg("rect", { x: gx, y: 0, width: 1, height: H, fill: "rgba(255,255,255,0.035)" }));
   for (let gy = 40; gy < H; gy += 40) root.append(svg("rect", { x: 0, y: gy, width: W, height: 1, fill: "rgba(255,255,255,0.035)" }));
   const sheet = route?.sheet;
@@ -411,6 +415,18 @@ export function routeCard(route, { levels = [], height = 356, reveal = false } =
   const ox = (W - boxW) / 2;
   const oy = (H - boxH) / 2;
   const unit = boxW / (aspect >= 1 ? 1000 : 1000 * aspect);
+  const [fx0, fy0, fx1, fy1] = sheet.frame ?? [];
+  if (art && sheet.map && fx1 > fx0 && fy1 > fy0) {
+    const fullW = boxW / (fx1 - fx0);
+    const fullH = boxH / (fy1 - fy0);
+    art(sheet.map)
+      .then((href) => {
+        if (!href) return;
+        const image = svg("image", { href, x: ox - fx0 * fullW, y: oy - fy0 * fullH, width: fullW, height: fullH, preserveAspectRatio: "none", "data-map": sheet.map });
+        backdrop.append(image);
+      })
+      .catch(() => {});
+  }
   const pts = [];
   for (let i = 0; i + 1 < sheet.points.length; i += 2) pts.push([ox + sheet.points[i] * unit, oy + boxH - sheet.points[i + 1] * unit]);
   const starts = new Set((sheet.breaks ?? []).map((b) => b - 1));

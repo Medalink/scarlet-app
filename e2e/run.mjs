@@ -1225,6 +1225,65 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "a session's route card draws the map's art behind the path",
+    async run(ctx) {
+      const app = running(ctx);
+      await selectCharacter(app, PROBE);
+      await app.evaluate(`location.hash = "sessions/1795000000000-1795000130000"`);
+      await app.until(`document.querySelector("#body .recap-route svg.sc-svg .rt-line polyline") !== null`, "the session page draws its route");
+      await app.until(`document.querySelector("#body .recap-route image[data-map]") !== null`, "the route card draws the art of its map");
+      const art = await app.evaluate(`(async () => {
+        const node = document.querySelector("#body .recap-route image[data-map]");
+        const img = new Image();
+        img.src = node.getAttribute("href");
+        await img.decode();
+        const probe = document.createElement("canvas");
+        probe.width = probe.height = 48;
+        const c = probe.getContext("2d", { willReadFrequently: true });
+        c.drawImage(img, 0, 0, 48, 48);
+        const px = c.getImageData(0, 0, 48, 48).data;
+        let sum = 0, sq = 0;
+        for (let i = 0; i < px.length; i += 4) {
+          const l = 0.3 * px[i] + 0.59 * px[i + 1] + 0.11 * px[i + 2];
+          sum += l;
+          sq += l * l;
+        }
+        const n = px.length / 4;
+        const art = node.getBoundingClientRect();
+        const path = document.querySelector("#body .recap-route .rt-line").getBoundingClientRect();
+        return { map: node.dataset.map, wide: img.naturalWidth, deviation: Math.sqrt(sq / n - (sum / n) ** 2), covers: art.left <= path.left && art.top <= path.top && art.right >= path.right && art.bottom >= path.bottom };
+      })()`);
+      if (!["1429", "1436"].includes(art.map)) throw mismatch("the map of the route card's art", "1429 or 1436", art.map);
+      if (art.wide < 1000) throw mismatch("the width of the route card's art in pixels", "1000 or more", String(art.wide));
+      if (art.deviation < 3) throw mismatch("the route card's art is not one flat colour", "a spread of 3 or more", art.deviation.toFixed(1));
+      expectEqual("the art covers the path", art.covers, true);
+      await app.screenshot(path.join(ctx.dir, "route-art.png"));
+    },
+  },
+  {
+    lane: "app",
+    name: "the Map view draws the map's art behind the paths",
+    async run(ctx) {
+      const app = running(ctx);
+      await selectCharacter(app, TESTA);
+      await open(app, "map", /Elwynn Forest 2m 9s Westfall 2m 4s/);
+      const covered = `(() => {
+        const canvas = document.querySelector("#map-canvas");
+        const c = canvas.getContext("2d", { willReadFrequently: true });
+        const px = c.getImageData(0, 0, canvas.width, canvas.height).data;
+        let seen = 0, total = 0;
+        for (let i = 3; i < px.length; i += 4 * 61) {
+          total++;
+          if (px[i] > 0) seen++;
+        }
+        return seen / total;
+      })()`;
+      await app.until(`${covered} > 0.5`, "the Map view draws art over most of its canvas", 15000);
+      await app.screenshot(path.join(ctx.dir, "map-art.png"));
+    },
+  },
+  {
+    lane: "app",
     name: "the Character page leads with progress to the level cap and a Records row, and a session page shows its pace",
     async run(ctx) {
       const app = running(ctx);
