@@ -7,6 +7,9 @@ use scarlet_part::sales::Sales;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+mod card;
+pub use card::{CardMap, CardScan, Mate, Mates, card_scan, mates, merge_mates};
+
 /// One event of one character.
 #[derive(Clone, Copy)]
 pub struct Rec<'a> {
@@ -39,6 +42,7 @@ const HISTORY_NEEDED: usize = 5;
 const TOP: usize = 8;
 const SHEET: f64 = 1000.0;
 const SHEET_POINTS: usize = 400;
+const CARD_POINTS: usize = 160;
 const LEG_POINTS: usize = 600;
 const MAP_ASPECT: f64 = 1.5;
 const SQUARE_MAPS: [u32; 2] = [1463, 1464];
@@ -375,6 +379,7 @@ struct Scan<'a> {
     quest_zones: HashMap<String, i64>,
     combat: Vec<(i64, i64)>,
     xp_at: Vec<(i64, i64)>,
+    earned_at: Vec<(i64, i64)>,
     last_death: Option<(i64, usize)>,
     gathered: Gathered,
     coin: i64,
@@ -445,6 +450,7 @@ impl<'a> Scan<'a> {
             quest_zones: HashMap::new(),
             combat: vec![],
             xp_at: vec![],
+            earned_at: vec![],
             last_death: None,
             gathered: Gathered::default(),
             coin: 0,
@@ -673,7 +679,11 @@ impl<'a> Scan<'a> {
             return;
         }
         let f = r.fields;
+        let earned = self.agg.earned;
         self.agg.apply(self.ch, r.code, f, r.ms);
+        if self.agg.earned > earned {
+            self.earned_at.push((r.ms, self.agg.earned - earned));
+        }
         match r.code {
             "S" => {
                 self.close_zone(r.ms);
@@ -960,15 +970,22 @@ fn bucket_layout(total_ms: i64) -> (i64, usize) {
     (secs, count(secs) as usize)
 }
 
+fn per_bucket(s: &Scan, at: &[(i64, i64)], end: i64) -> Vec<i64> {
+    let (secs, n) = bucket_layout(end - s.t0);
+    let width = secs * 1000;
+    let mut sums = vec![0i64; n];
+    for (ms, amount) in at {
+        let i = (((ms - s.t0) / width) as usize).min(n - 1);
+        sums[i] += amount;
+    }
+    sums
+}
+
 fn buckets(s: &Scan, end: i64) -> Buckets {
     let (secs, n) = bucket_layout(end - s.t0);
     let width = secs * 1000;
-    let mut xp = vec![0i64; n];
+    let xp = per_bucket(s, &s.xp_at, end);
     let mut combat = vec![0f64; n];
-    for (ms, amount) in &s.xp_at {
-        let i = (((ms - s.t0) / width) as usize).min(n - 1);
-        xp[i] += amount;
-    }
     for (ended, seconds) in &s.combat {
         let to = *ended - s.t0;
         let from = (to - seconds * 1000).max(0);
@@ -1099,16 +1116,24 @@ fn thin(points: &[(f64, f64)], cap: usize) -> Vec<(f64, f64)> {
     out
 }
 
-fn route(legs_in: &[RawLeg]) -> Option<Route> {
-    let lines: Vec<&RawLeg> = legs_in.iter().filter(|p| p.pts.len() >= 2).collect();
+fn lines_of(legs_in: &[RawLeg]) -> Vec<&RawLeg> {
+    legs_in.iter().filter(|p| p.pts.len() >= 2).collect()
+}
+
+fn dominant_map(lines: &[&RawLeg]) -> Option<u32> {
     let mut by_map: HashMap<u32, usize> = HashMap::new();
     for p in lines.iter().filter(|p| !p.dash) {
         *by_map.entry(p.map).or_default() += p.pts.len();
     }
-    let map = by_map
+    by_map
         .iter()
         .max_by_key(|(m, n)| (**n, std::cmp::Reverse(**m)))
-        .map(|(m, _)| *m)?;
+        .map(|(m, _)| *m)
+}
+
+fn route(legs_in: &[RawLeg]) -> Option<Route> {
+    let lines = lines_of(legs_in);
+    let map = dominant_map(&lines)?;
     let legs: Vec<Leg> = lines
         .iter()
         .map(|p| {
@@ -1123,6 +1148,14 @@ fn route(legs_in: &[RawLeg]) -> Option<Route> {
             }
         })
         .collect();
+    let sheet = sheet_of(&lines, map, SHEET_POINTS)?;
+    Some(Route {
+        legs: Some(legs),
+        sheet,
+    })
+}
+
+fn sheet_of(lines: &[&RawLeg], map: u32, max_points: usize) -> Option<Sheet> {
     let aspect = if SQUARE_MAPS.contains(&map) {
         1.0
     } else {
@@ -1130,7 +1163,7 @@ fn route(legs_in: &[RawLeg]) -> Option<Route> {
     };
     let on_map: Vec<&&RawLeg> = lines.iter().filter(|p| p.map == map).collect();
     let total: usize = on_map.iter().map(|p| p.pts.len()).sum();
-    let stride = total.div_ceil(SHEET_POINTS).max(1);
+    let stride = total.div_ceil(max_points).max(1);
     let kept: Vec<(bool, Vec<(f64, f64)>)> = on_map
         .iter()
         .map(|p| {
@@ -1191,21 +1224,18 @@ fn route(legs_in: &[RawLeg]) -> Option<Route> {
     while air.last() == Some(&false) {
         air.pop();
     }
-    Some(Route {
-        legs: Some(legs),
-        sheet: Sheet {
-            map,
-            frame: [
-                left / aspect / 100.0,
-                (top - h) / 100.0,
-                (left + w) / aspect / 100.0,
-                top / 100.0,
-            ],
-            aspect: w / h,
-            points,
-            breaks,
-            air,
-        },
+    Some(Sheet {
+        map,
+        frame: [
+            left / aspect / 100.0,
+            (top - h) / 100.0,
+            (left + w) / aspect / 100.0,
+            top / 100.0,
+        ],
+        aspect: w / h,
+        points,
+        breaks,
+        air,
     })
 }
 

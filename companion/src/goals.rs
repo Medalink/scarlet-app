@@ -181,6 +181,20 @@ pub struct Pace {
     new_best: bool,
 }
 
+/// The one rate a run is told by: experience an hour below the level cap, money an hour at it.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Rate {
+    Xp {
+        #[serde(rename = "perHour")]
+        per_hour: i64,
+    },
+    Gold {
+        #[serde(rename = "perHour")]
+        per_hour: i64,
+    },
+}
+
 fn peak((r, v): (&Row, f64)) -> Peak {
     Peak {
         value: v,
@@ -1045,6 +1059,21 @@ impl Goals {
             .filter(|r| r.qualifies())
             .filter_map(|r| value(r).filter(|v| *v > 0.0).map(|v| (r, v)))
             .max_by(|a, b| a.1.total_cmp(&b.1).then_with(|| b.0.from.cmp(&a.0.from)))
+    }
+
+    /// The `xp_h` pace of `row` when it started below the cap, else its `gold_h` pace (net of what was spent, so it can
+    /// be negative). None under the minimum time played and when the pace has no value, the same as in `paces`.
+    pub fn rate(&self, row: &Row) -> Option<Rate> {
+        if !row.qualifies() {
+            return None;
+        }
+        let (key, make): (&str, fn(i64) -> Rate) = if self.cap == 0 || row.a.level[0] < self.cap {
+            ("xp_h", |per_hour| Rate::Xp { per_hour })
+        } else {
+            ("gold_h", |per_hour| Rate::Gold { per_hour })
+        };
+        let metric = METRICS.iter().find(|m| m.key == key)?;
+        metric.of(&row.a, self.cap).map(|v| make(v.round() as i64))
     }
 
     /// How `row` did on each rate it has, against the other runs of the same character that it does not overlap.
