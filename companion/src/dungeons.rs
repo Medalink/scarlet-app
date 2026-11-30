@@ -102,8 +102,15 @@ pub struct KillPlace {
 }
 
 #[derive(Default)]
-struct Acc {
+struct NameVote {
     name: String,
+    not_stay_first: u32,
+    lines: u32,
+}
+
+#[derive(Default)]
+struct Acc {
+    names: Vec<NameVote>,
     kind: String,
     runs: Vec<Run>,
     bosses: Vec<BossStat>,
@@ -116,6 +123,35 @@ struct Acc {
 }
 
 impl Acc {
+    fn vote(&mut self, name: &str, stay_first: bool) {
+        if name.is_empty() {
+            return;
+        }
+        let at = match self.names.iter().position(|v| v.name == name) {
+            Some(i) => i,
+            None => {
+                self.names.push(NameVote {
+                    name: name.to_string(),
+                    ..NameVote::default()
+                });
+                self.names.len() - 1
+            }
+        };
+        let v = &mut self.names[at];
+        v.not_stay_first += u32::from(!stay_first);
+        v.lines += 1;
+    }
+
+    fn most_voted(&self) -> Option<&str> {
+        let mut best: Option<&NameVote> = None;
+        for v in &self.names {
+            if best.is_none_or(|b| (v.not_stay_first, v.lines) > (b.not_stay_first, b.lines)) {
+                best = Some(v);
+            }
+        }
+        best.map(|v| v.name.as_str())
+    }
+
     fn boss(&mut self, encounter: i64) -> &mut BossStat {
         let at = match self.bosses.iter().position(|b| b.encounter == encounter) {
             Some(i) => i,
@@ -202,10 +238,6 @@ impl Reader<'_> {
         self.since = ms;
         let (level, group) = (self.level, self.group);
         let a = self.acc.entry(inst).or_default();
-        let name = text(f, 4);
-        if !name.is_empty() {
-            a.name = name.to_string();
-        }
         a.kind = text(f, 2).to_string();
         if started || a.runs.is_empty() {
             a.runs.push(Run {
@@ -222,6 +254,12 @@ impl Reader<'_> {
         let before = self.split.inside();
         let started = self.split.zone(ms, f);
         let after = self.split.inside();
+        if let Some(inst) = after {
+            self.acc
+                .entry(inst)
+                .or_default()
+                .vote(text(f, 4), before != after);
+        }
         if before == after {
             return;
         }
@@ -584,7 +622,7 @@ impl Reader<'_> {
 
         Dungeon {
             instance,
-            name: a.name,
+            name: a.most_voted().unwrap_or_default().to_string(),
             kind: a.kind,
             runs: a.runs,
             bosses: a.bosses,
