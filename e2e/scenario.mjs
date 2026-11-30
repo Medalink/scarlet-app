@@ -1143,7 +1143,8 @@ export function writeSales(wow, now = Date.now()) {
 const FISH_SPELL = 7620;
 const GATHER_SPELLS = { herb: 2366, ore: 2575 };
 const GOODS = { herb: 2447, bloom: 2450, ore: 2770, tin: 2771, fish: 6358, linen: 2589, bolt: 2996, mantle: 3000 };
-const GATHER_SELLS = { [GOODS.herb]: 100, [GOODS.bloom]: 250, [GOODS.ore]: 150, [GOODS.tin]: 400, [GOODS.fish]: 60, [GOODS.linen]: 130, [GOODS.bolt]: 520, [GOODS.mantle]: 900 };
+const UNPRICED_REAGENT = 9999;
+const GATHER_SELLS ={ [GOODS.herb]: 100, [GOODS.bloom]: 250, [GOODS.ore]: 150, [GOODS.tin]: 400, [GOODS.fish]: 60, [GOODS.linen]: 130, [GOODS.bolt]: 520, [GOODS.mantle]: 900 };
 const GATHER_NAMES = [
   [GOODS.herb, "Fixture Herb"],
   [GOODS.bloom, "Fixture Bloom"],
@@ -1191,8 +1192,10 @@ const craftAt = (from, { recipe, item, count, every = 10 }) =>
  * mantles crafted from a recipe with no `RQ` line, and some herbs and ore sold to a vendor. Late in session 2 the bolt's
  * recipe and the mantle's are read again with no reagents, which leaves the bolt's complete list in force and the mantle
  * with no recipe on record.
+ * With `asks`, the bolt takes a tin as well as 2 linen, the mantle's recipe is on record with a tin and a reagent no
+ * price covers, and a vendor lists linen at 60 copper each.
  */
-export const gatherer = (now = Date.now()) => ({
+export const gatherer = (now = Date.now(), asks = false) => ({
   name: "Gatherer-Fixture",
   account: "E2EGATHER",
   sessions: [
@@ -1210,7 +1213,8 @@ export const gatherer = (now = Date.now()) => ({
     gathererSession(noonDaysAgo(now, 1), [
       [1, "SL", 182, 2, 300, 0, "s"],
       [1, "SL", 197, 1, 300, 0, "s"],
-      [2, "RQ", 2963, GOODS.bolt, 1, 1, `${GOODS.linen}:2`, 0, 1],
+      [2, "RQ", 2963, GOODS.bolt, 1, 1, asks ? `${GOODS.linen}:2,${GOODS.tin}:1` : `${GOODS.linen}:2`, 0, 1],
+      ...(asks ? [[2, "RQ", 3001, GOODS.mantle, 1, 1, `${GOODS.tin}:1,${UNPRICED_REAGENT}:1`, 0, 1], [3, "VS", 4001, 1, `${GOODS.linen}:120:2:-1:`]] : []),
       [3, "I", GOODS.linen, 12, "l"],
       ...gatherAt(10, { map: WESTFALL, x: 5230, y: 4410, kind: "herb", count: 10, every: 25, item: GOODS.bloom, qty: 1, node: 1618 }),
       [300, "TS", 1, 197],
@@ -1226,9 +1230,9 @@ export const gatherer = (now = Date.now()) => ({
   ],
 });
 
-/** Writes a World of Warcraft folder that holds `gatherer(now)` alone. */
-export function writeGatherer(wow, now = Date.now()) {
-  const character = gatherer(now);
+/** Writes a World of Warcraft folder that holds `gatherer(now, asks)` alone. */
+export function writeGatherer(wow, now = Date.now(), asks = false) {
+  const character = gatherer(now, asks);
   const file = savedVariablesPath(wow, character);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, savedVariables(character, null));

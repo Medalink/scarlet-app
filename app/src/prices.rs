@@ -49,7 +49,6 @@ pub struct Credit {
 struct Entry {
     copper: i64,
     from: Source,
-    /// The least a vendor asks for one, when the website knows one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     vendor_buy: Option<i64>,
 }

@@ -631,8 +631,6 @@ pub async fn upload_link() -> Result<LinkView, String> {
     .await
 }
 
-/// Opens an address in the default browser. Only called with an address the website returned for this
-/// install: its link address or its price credit.
 pub(crate) fn open_url(url: &str) -> Result<(), String> {
     use windows_sys::Win32::System::Com::{
         COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,

@@ -136,9 +136,10 @@ const listenWebsite = () =>
 
 const SPKI_ED25519 = Buffer.from("302a300506032b6570032100", "hex");
 
-const listenUploads = ({ market = null, scannedAt = null } = {}) =>
+const listenUploads = ({ market = null, scannedAt = null, credit = "https://ahledger.example" } = {}) =>
   new Promise((resolve) => {
     const parts = [];
+    const stored = [];
     const priceCalls = [];
     const keys = new Map();
     const bodyOf = (request) =>
@@ -147,6 +148,15 @@ const listenUploads = ({ market = null, scannedAt = null } = {}) =>
         request.on("data", (piece) => pieces.push(piece));
         request.on("end", () => done(Buffer.concat(pieces)));
       });
+    const storedStream = () =>
+      Buffer.concat(
+        stored.map((part) => {
+          const body = zlib.zstdCompressSync(part);
+          const head = Buffer.alloc(4);
+          head.writeUInt32LE(body.length);
+          return Buffer.concat([head, body]);
+        }),
+      );
     const signedOk = (request, body, url) => {
       const key = keys.get(request.headers["scarlet-install"]);
       if (!key || request.headers["scarlet-site"] !== request.headers.host.toLowerCase()) return false;
@@ -178,7 +188,7 @@ const listenUploads = ({ market = null, scannedAt = null } = {}) =>
         if (route === "/installs/me/item-values") {
           const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean).map(Number);
           if (ids.length > 500) return reply({ error: { code: "too_many_ids", message: "At most 500 ids." } }, 422);
-          return reply({ scanned_at: scannedAt, credit: { name: "AHledger", url: "https://ahledger.example" }, values: ids.filter((id) => market.has(id)).map((id) => ({ item_id: id, ...market.get(id) })) });
+          return reply({ scanned_at: scannedAt, credit: { name: "AHledger", url: credit }, values: ids.filter((id) => market.has(id)).map((id) => ({ item_id: id, ...market.get(id) })) });
         }
         const days = /^\/installs\/me\/item-values\/(\d+)\/days$/.exec(route);
         if (days) {
@@ -193,14 +203,18 @@ const listenUploads = ({ market = null, scannedAt = null } = {}) =>
       if (route === "/upload/parts") {
         const raw = zlib.zstdDecompressSync(body);
         const here = [];
-        for (let at = 0; at < raw.length; at += 4 + raw.readUInt32LE(at)) here.push(raw.subarray(at + 4, at + 4 + raw.readUInt32LE(at)).toString());
+        for (let at = 0; at < raw.length; at += 4 + raw.readUInt32LE(at)) {
+          const part = raw.subarray(at + 4, at + 4 + raw.readUInt32LE(at));
+          here.push(part.toString());
+          stored.push(part);
+        }
         parts.push(...here);
         return reply({ stored: here.map((_, i) => i) });
       }
       answer.statusCode = 404;
       return answer.end("{}");
     });
-    server.listen(0, "127.0.0.1", () => resolve({ server, parts, priceCalls, url: `http://127.0.0.1:${server.address().port}` }));
+    server.listen(0, "127.0.0.1", () => resolve({ server, parts, storedStream, priceCalls, url: `http://127.0.0.1:${server.address().port}` }));
   });
 
 const listenRenames = () =>
@@ -540,6 +554,18 @@ const professionsView = async (app, ctx, tab, period = "all", ch = gatherer(ctx.
 
 const professionItem = async (app, ctx, tab, item, crafted, period = "all") =>
   JSON.parse(await app.evaluate(`(async () => JSON.stringify(await (await import("/bridge.js")).invoke("profession_item", { ch: ${JSON.stringify(gatherer(ctx.now).name)}, period: ${JSON.stringify(period)}, tab: ${JSON.stringify(tab)}, item: ${item}, crafted: ${crafted} })))()`));
+
+const partSales = (stream) => {
+  const target = path.join(path.resolve(process.env.CARGO_TARGET_DIR || path.join(REPO, "companion", "target")), "part-bin");
+  const meta = spawnSync("cargo", ["metadata", "--format-version", "1", "--manifest-path", path.join(REPO, "companion", "Cargo.toml")], { cwd: REPO, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
+  if (meta.status !== 0) throw new Error(`cargo metadata failed: ${meta.stderr}`);
+  const manifest = JSON.parse(meta.stdout).packages.find((p) => p.name === "scarlet-part")?.manifest_path;
+  const built = spawnSync("cargo", ["build", "--manifest-path", manifest, "--bin", "scarlet-part"], { cwd: REPO, env: { ...process.env, CARGO_TARGET_DIR: target }, encoding: "utf8", windowsHide: true });
+  if (built.status !== 0) throw new Error(`building scarlet-part failed: ${built.stderr}`);
+  const ran = spawnSync(path.join(target, "debug", WINDOWS ? "scarlet-part.exe" : "scarlet-part"), ["sales", "--stdin"], { input: stream, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
+  if (ran.status !== 0) throw new Error(`scarlet-part sales failed: ${ran.stderr}`);
+  return ran.stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+};
 
 const coins = (copper) => {
   const gold = Math.floor(copper / 10000);
@@ -1038,7 +1064,7 @@ const CHECKS = [
       );
       const recaps = JSON.parse(read(path.join(s.out, "Sales-Fixture", "recaps.json")));
       expectEqual("the sessions of the recaps", recaps.length, 3);
-      expectEqual("sold later by session, newest first", recaps.map((r) => r.sold_later ?? null), [null, { auction: 900, vendor: 200, held: 0 }, { auction: 4180, vendor: 300, held: 0 }]);
+      expectEqual("sold later by session, newest first", recaps.map((r) => r.sold_later ?? null), [null, { auction: 900, held: 0, vendor: 200 }, { auction: 4180, held: 0, vendor: 300 }]);
       const lua = read(path.join(s.wow, "_forever_", "Interface", "AddOns", "ScarletData", "Recaps.lua"));
       expectMatch("sold_later in Recaps.lua", lua, /sold_later=\{[^}]*auction=4180[^}]*\}/);
     },
@@ -2622,6 +2648,98 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the Professions view costs a reagent at the lowest vendor ask, leaves a craft with an unpriced reagent uncosted, links the credit outside the window, and an item's sold and held equal what scarlet-part reads from the same upload",
+    async run(ctx) {
+      const s = ctx.site.asks;
+      const credential = `Scarlet e2e asks ${process.pid}`;
+      const settingsFile = path.join(s.home, "settings.json");
+      fs.mkdirSync(s.home, { recursive: true });
+      writeGatherer(s.wow, ctx.now, true);
+      expectEqual("exporting the gatherer fixture", exportSite(ctx, s).code, 0);
+      const market = new Map([
+        [2447, { copper: 120, from: "market" }],
+        [2450, { copper: 300, from: "market" }],
+        [2770, { copper: 150, from: "market" }],
+        [2771, { copper: 500, from: "market", vendor_buy: 300 }],
+        [2589, { copper: 150, from: "market", vendor_buy: 90 }],
+        [2996, { copper: 600, from: "market" }],
+      ]);
+      const credit = "http://localhost:9/ahledger";
+      const uploads = await listenUploads({ market, scannedAt: new Date(ctx.now - 2 * 3_600_000).toISOString(), credit });
+      fs.writeFileSync(settingsFile, JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: true, server: uploads.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true, env: { SCARLET_UPLOAD_CRED: credential } }).catch((error) => {
+        uploads.server.close();
+        throw error;
+      });
+      try {
+        await booted(app);
+        await selectCharacter(app, gatherer(ctx.now).name);
+        await app.evaluate(`(async () => (await import("/bridge.js")).invoke("upload_now"))()`);
+        await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${JSON.stringify(gatherer(ctx.now).name)} && c.last_sync > 0))()`, "the gatherer is uploaded and the install registered", 30000);
+        await openProfessions(app, "c197");
+        await app.until(`/Prices from AHledger/.test(document.querySelector("#body .pf-prices")?.innerText ?? "")`, "the credit line", 15000);
+
+        const bolt = await professionItem(app, ctx, "c197", 2996, true);
+        const reagents = [...bolt.reagents].sort((a, b) => a.item - b.item).map((r) => [r.name, r.count, r.each, r.cost, r.vendor]);
+        expectEqual("the bolt's reagents at the lowest vendor ask, linen from the player's own list at 60 and tin from the website's at 300", reagents, [["Fixture Linen", 12, 60, 720, true], ["Fixture Tin", 6, 300, 1800, true]]);
+        expectEqual("the bolt's cost and profit, against 4800 and -1200 at market values", [bolt.row.cost, bolt.row.profit], [2520, 1080]);
+        const mantle = await professionItem(app, ctx, "c197", 3000, true);
+        expectEqual("the mantle, whose tin is cheap and whose other reagent has no price, stays uncosted with no reagents listed", [mantle.row.cost, mantle.row.profit, mantle.reagents], [null, null, []]);
+        const view = await professionsView(app, ctx, "c197");
+        expectEqual("crafts with a reagent no price covers", view.unpriced_crafts, 2);
+        expectEqual("the crafting tab's cost and profit count the bolt alone", [view.figs.cost, view.figs.profit], [2520, 1080]);
+
+        await app.viewport(1280, 840);
+        await app.evaluate(`[...document.querySelectorAll("#body .pf-table tbody tr")].find((r) => /Fixture Bolt/.test(r.innerText)).click()`);
+        await app.until(`/Reagents used/.test(document.querySelector("#body .pf-detail")?.innerText ?? "")`, "the bolt's reagents listed");
+        expectEqual("the vendor tag beside both bolt reagents", await text(app, "#body .pf-detail small.dim"), ["vendor", "vendor"]);
+        const detail = await app.evaluate(`document.querySelector("#body .pf-detail").innerText.replace(/\\s+/g, " ")`);
+        expectMatch("the bolt's reagent rows", detail, /Fixture Tin vendor 6 3s 18s Fixture Linen vendor 12 60c 7s ?20c/);
+        await app.evaluate(`document.querySelector("#body .pf-detail").scrollIntoView({ block: "start" })`);
+        await app.screenshot(path.join(ctx.dir, "professions-vendor-reagents-1280.png"), { clip: { x: 0, y: 0, width: 1280, height: 840 } });
+
+        const link = await app.evaluate(`(() => {
+          const a = document.querySelector("#body .pf-prices a");
+          const before = location.href;
+          let prevented = null;
+          document.addEventListener("click", (e) => { prevented = e.defaultPrevented; }, { once: true });
+          a.click();
+          return { text: a.textContent, href: a.getAttribute("href"), prevented, same: location.href === before };
+        })()`);
+        expectEqual("the credit link: its name, the address the website gave, a click kept out of the window", link, { text: "AHledger", href: credit, prevented: true, same: true });
+
+        const sold = async (tab, item) => {
+          const d = await professionItem(app, ctx, tab, item, false);
+          return { auction: d.sold.auction, vendor: d.sold.vendor, held: d.sold.held, each: d.each };
+        };
+        const rows = partSales(uploads.storedStream());
+        for (const [tab, item] of [["herb", 2447], ["ore", 2770]]) {
+          const mine = rows.filter((r) => r.item_id === item);
+          const flow = (via) => mine.filter((r) => r.t === "sale" && r.via === via).reduce((n, r) => ({ copper: n.copper + r.copper, units: n.units + r.units }), { copper: 0, units: 0 });
+          const heldUnits = mine.filter((r) => r.t === "holding").reduce((n, r) => n + r.units, 0);
+          const shown = await sold(tab, item);
+          expectEqual(`item ${item}: sold at auction and to a vendor equal the crate's`, [shown.auction, shown.vendor], [flow("auction"), flow("vendor")]);
+          expectEqual(`item ${item}: units held equal the crate's, valued at the item's each`, shown.held, { copper: heldUnits * shown.each, units: heldUnits });
+          if (shown.vendor.units === 0 && shown.held.units === 0) throw mismatch(`item ${item}: sold or held`, "some of either", JSON.stringify(shown));
+        }
+        await openProfessions(app, "herb");
+        await app.evaluate(`[...document.querySelectorAll("#body .pf-table tbody tr")].find((r) => /^Fixture Herb/.test(r.innerText)).click()`);
+        await app.until(`/Sold to vendors/.test(document.querySelector("#body .pf-detail")?.innerText ?? "")`, "the herb's sold and held");
+        await app.evaluate(`document.querySelector("#body .pf-detail").scrollIntoView({ block: "start" })`);
+        await app.screenshot(path.join(ctx.dir, "professions-item-sold-held-1280.png"), { clip: { x: 0, y: 0, width: 1280, height: 840 } });
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+        await new Promise((done) => {
+          const child = spawn(ctx.cli, ["upload", "forget-identity", "--out", s.out, "--settings", settingsFile], { env: { ...process.env, SCARLET_UPLOAD_CRED: credential }, timeout: 60_000, windowsHide: true });
+          child.on("close", done);
+        });
+        uploads.server.close();
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "the Professions view opens a zone in the Map view with its best places numbered by gold an hour",
     async run(ctx) {
       const accent = `(() => {
@@ -2766,7 +2884,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), straddle: site(path.join(dir, "straddle")), prices: site(path.join(dir, "prices")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), straddle: site(path.join(dir, "straddle")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };
