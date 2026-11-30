@@ -623,9 +623,9 @@ pub fn import_events(char_dir: &Path) -> Vec<Event> {
 }
 
 /// The model of a character from its lines and the imported history kept in its folder.
-pub fn for_events(events: &[Event], char_dir: &Path) -> Sales {
+pub fn for_events(events: &[Event], char_dir: &Path) -> scarlet_part::sales::Sales {
     let imports = import_events(char_dir);
-    Sales::build(
+    scarlet_part::sales::Sales::build(
         events
             .iter()
             .chain(imports.iter())
@@ -674,7 +674,7 @@ pub fn report(out: &Path) -> Result<bool, Box<dyn std::error::Error>> {
                 out!("  conservation BROKEN: {e}");
             }
         }
-        let mut rows: Vec<((i64, i64), Sold)> = log
+        let mut rows: Vec<((i64, i64), scarlet_part::sales::Sold)> = log
             .sessions()
             .into_iter()
             .map(|s| (s, sales.sold_in(&[s])))

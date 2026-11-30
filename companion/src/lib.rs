@@ -57,4 +57,6 @@ pub mod tables;
 pub mod talents;
 pub mod upload;
 
+pub use scarlet_part as part;
+
 pub const DEFAULT_WOW: &str = r"F:\Games\World of Warcraft";

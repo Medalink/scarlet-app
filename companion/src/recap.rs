@@ -3,7 +3,7 @@
 
 use crate::agg::Agg;
 use crate::events::{Ev, event_parts, name_key};
-use crate::sales::{Sales, Sold};
+use scarlet_part::sales::Sales;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -322,7 +322,7 @@ pub struct SessionRecap {
     route: Option<Route>,
     pub feats: Feats,
     #[serde(skip_serializing_if = "Option::is_none")]
-    sold_later: Option<Sold>,
+    sold_later: Option<serde_json::Value>,
     bests: Vec<&'static str>,
     own: Option<Own>,
     top: Top,
@@ -1391,7 +1391,11 @@ fn build_with(f: &Facts, spans: &[(i64, i64)], full: bool) -> Option<SessionReca
         moments,
         route,
         feats: Feats::default(),
-        sold_later: f.sales.map(|s| s.sold_in(&spans)).filter(|s| !s.is_empty()),
+        sold_later: f
+            .sales
+            .map(|s| s.sold_in(&spans))
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_json()),
         bests,
         own,
         top,

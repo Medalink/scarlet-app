@@ -1102,8 +1102,8 @@ impl Model<'_> {
                 .filter(|c| c.item == item && near(&ats, c.origin_ms))
             {
                 let flow = match c.via {
-                    scarlet::sales::Via::Auction => &mut sold.auction,
-                    scarlet::sales::Via::Vendor => &mut sold.vendor,
+                    scarlet::part::sales::Via::Auction => &mut sold.auction,
+                    scarlet::part::sales::Via::Vendor => &mut sold.vendor,
                 };
                 flow.copper += c.copper;
                 flow.units += c.units;

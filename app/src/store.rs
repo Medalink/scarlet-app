@@ -10,7 +10,7 @@ use scarlet::goals::Goals;
 use scarlet::lifetime::{self, Lifetime};
 use scarlet::professions::Decoded;
 use scarlet::recap::Tally;
-use scarlet::sales::Sales;
+use scarlet::part::sales::Sales;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
