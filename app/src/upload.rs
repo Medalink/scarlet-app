@@ -637,7 +637,10 @@ pub(crate) fn open_url(url: &str) -> Result<(), String> {
     };
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    if !(url.starts_with("https://") || url.starts_with("http://127.0.0.1")) {
+    let local = url
+        .strip_prefix("http://127.0.0.1")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']));
+    if !(url.starts_with("https://") || local) {
         return Err("The link address is not safe to open.".into());
     }
     let wide = |s: &str| {
