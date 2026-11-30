@@ -1140,6 +1140,96 @@ export function writeSales(wow, now = Date.now()) {
   return wow;
 }
 
+const FISH_SPELL = 7620;
+const GATHER_SPELLS = { herb: 2366, ore: 2575 };
+const GOODS = { herb: 2447, bloom: 2450, ore: 2770, tin: 2771, fish: 6358, linen: 2589, bolt: 2996, mantle: 3000 };
+const GATHER_NAMES = [
+  [GOODS.herb, "Fixture Herb"],
+  [GOODS.bloom, "Fixture Bloom"],
+  [GOODS.ore, "Fixture Ore"],
+  [GOODS.tin, "Fixture Tin"],
+  [GOODS.fish, "Fixture Fish"],
+  [GOODS.linen, "Fixture Linen"],
+  [GOODS.bolt, "Fixture Bolt"],
+  [GOODS.mantle, "Fixture Mantle"],
+];
+
+const gatherAt = (from, { map, x, y, kind, count, every, item, qty, price, node, up = null }) =>
+  Array.from({ length: count }, (_, n) => {
+    const at = from + 2 + n * every;
+    const loot = at + (kind === "fish" ? 9 : 1);
+    return [
+      [at - 1, "P", map, x, y, 0],
+      ...(kind === "fish" ? [[at, "C", FISH_SPELL, ""], [at + 8, "CH", FISH_SPELL, 8]] : [[at, "C", GATHER_SPELLS[kind], 1.5]]),
+      [loot, "LO", "g", node, 1, `${item}x${qty}`, 0],
+      [loot, "I", item, qty, "l", node, price],
+      ...(up && up.at === n ? [[loot + 1, "SL", up.line, up.rank, 300, 0, "c"]] : []),
+    ];
+  }).flat();
+
+const gathererSession = (start, lines) =>
+  session(start, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    ...GATHER_NAMES.map(([id, name]) => [1, "IN", id, name]),
+    ...lines.sort((a, b) => a[0] - b[0]),
+  ]);
+
+const craftAt = (from, { recipe, item, count, price, every = 10 }) =>
+  Array.from({ length: count }, (_, n) => {
+    const at = from + n * every;
+    return [[at, "CB"], [at + 3, "CR", item, 1, 0, 0, recipe, 0], [at + 3, "I", item, 1, "c", "", price]];
+  }).flat();
+
+/**
+ * A character who gathers and crafts, counted back from `now`.
+ * Session 1, three days ago: herbs at two places (16 attempts each), ore at two (12 and 7), 12 fish. Place 2 of the herbs
+ * and the 12 ore are the best gold an hour, the 7 ore span under 5 minutes and show no rate.
+ * Session 2, a day ago: 10 more herbs at the best herb place, 6 bolts crafted from a recipe on record (2 linen each), 2
+ * mantles crafted from a recipe with no `RQ` line, and some herbs and ore sold to a vendor.
+ */
+export const gatherer = (now = Date.now()) => ({
+  name: "Gatherer-Fixture",
+  account: "E2EGATHER",
+  sessions: [
+    gathererSession(noonDaysAgo(now, 3), [
+      [1, "SL", 182, 1, 300, 0, "s"],
+      [1, "SL", 186, 1, 300, 0, "s"],
+      [1, "SL", 356, 1, 300, 0, "s"],
+      ...gatherAt(10, { map: ELWYNN, x: 3410, y: 6270, kind: "herb", count: 16, every: 25, item: GOODS.herb, qty: 2, price: 100, node: 1617, up: { at: 4, line: 182, rank: 2 } }),
+      ...gatherAt(400, { map: WESTFALL, x: 5230, y: 4410, kind: "herb", count: 16, every: 25, item: GOODS.bloom, qty: 1, price: 250, node: 1618 }),
+      ...gatherAt(800, { map: WESTFALL, x: 3070, y: 7120, kind: "ore", count: 12, every: 40, item: GOODS.tin, qty: 1, price: 400, node: 1731, up: { at: 6, line: 186, rank: 2 } }),
+      ...gatherAt(1260, { map: ELWYNN, x: 4620, y: 3150, kind: "ore", count: 7, every: 40, item: GOODS.ore, qty: 1, price: 150, node: 1732 }),
+      ...gatherAt(1520, { map: WESTFALL, x: 6100, y: 5300, kind: "fish", count: 12, every: 30, item: GOODS.fish, qty: 1, price: 60, node: 180 }),
+      [1900, "ES"],
+    ]),
+    gathererSession(noonDaysAgo(now, 1), [
+      [1, "SL", 182, 2, 300, 0, "s"],
+      [1, "SL", 197, 1, 300, 0, "s"],
+      [2, "RQ", 2963, GOODS.bolt, 1, 1, `${GOODS.linen}:2`, 0, 1],
+      [3, "I", GOODS.linen, 12, "l", 113, 130],
+      ...gatherAt(10, { map: WESTFALL, x: 5230, y: 4410, kind: "herb", count: 10, every: 25, item: GOODS.bloom, qty: 1, price: 250, node: 1618 }),
+      [300, "TS", 1, 197],
+      ...craftAt(310, { recipe: 2963, item: GOODS.bolt, count: 6, price: 520 }),
+      [364, "SL", 197, 2, 300, 0, "c"],
+      ...craftAt(380, { recipe: 3001, item: GOODS.mantle, count: 2, price: 900 }),
+      [420, "I", GOODS.herb, -6, "v", 54, 100],
+      [421, "I", GOODS.ore, -4, "v", 54, 150],
+      [500, "ES"],
+    ]),
+  ],
+});
+
+/** Writes a World of Warcraft folder that holds `gatherer(now)` alone. */
+export function writeGatherer(wow, now = Date.now()) {
+  const character = gatherer(now);
+  const file = savedVariablesPath(wow, character);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(character, null));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
 export const RENAME = { before: "Ember-Fixture", after: "Cinder-Fixture", account: "E2ERENAME", guid: "Player-4242-0A1B2C3D", alt: "Player-4242-0E0F1A2B" };
 
 /**

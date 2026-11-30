@@ -83,6 +83,8 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "prices_info",
             "item_values_get",
             "item_value_days",
+            "professions_view",
+            "profession_item",
         ]),
     ))?;
     Ok(())

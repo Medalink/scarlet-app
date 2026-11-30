@@ -8,6 +8,7 @@ use scarlet::archive::{self, Event};
 use scarlet::events::{self, Ev};
 use scarlet::goals::Goals;
 use scarlet::lifetime::{self, Lifetime};
+use scarlet::professions::Decoded;
 use scarlet::recap::Tally;
 use scarlet::sales::Sales;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -61,6 +62,7 @@ pub struct Store {
     tallies: Mutex<HashMap<u32, Arc<[Tally]>>>,
     goals: Mutex<HashMap<u32, Arc<Goals>>>,
     sales: Mutex<HashMap<u32, Arc<Sales>>>,
+    professions: Mutex<HashMap<u32, Arc<Decoded>>>,
     worth: Mutex<HashMap<Option<u32>, crate::items::Worth>>,
     local_prices: OnceLock<crate::prices::Local>,
     pub lifetimes: Vec<Lifetime>,
@@ -337,6 +339,7 @@ impl Store {
             tallies: Mutex::default(),
             goals: Mutex::default(),
             sales: Mutex::default(),
+            professions: Mutex::default(),
             worth: Mutex::default(),
             local_prices: OnceLock::new(),
             lifetimes,
@@ -389,6 +392,7 @@ impl Store {
             tallies: Mutex::default(),
             goals: Mutex::default(),
             sales: Mutex::default(),
+            professions: Mutex::default(),
             worth: Mutex::default(),
             local_prices: OnceLock::new(),
             lifetimes: vec![],
@@ -441,6 +445,41 @@ impl Store {
             ),
         ));
         self.sales
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(ch, made.clone());
+        made
+    }
+
+    /// What character `ch`'s lines say it gathered and crafted, decoded once with its positions in place.
+    pub fn professions(&self, ch: u32) -> Arc<Decoded> {
+        if let Some(done) = self
+            .professions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&ch)
+        {
+            return done.clone();
+        }
+        let mut own = self
+            .events
+            .iter()
+            .filter(|r| r.ch == ch && (r.code == "S" || scarlet::professions::reads(&r.code)))
+            .peekable();
+        let mut paths = self.paths.iter().filter(|r| r.ch == ch).peekable();
+        let mut lines: Vec<(i64, &str, &[String])> = Vec::new();
+        loop {
+            let take_path = match (own.peek(), paths.peek()) {
+                (Some(e), Some(p)) => p.ms <= e.ms,
+                (None, Some(_)) => true,
+                (_, None) => false,
+            };
+            let next = if take_path { paths.next() } else { own.next() };
+            let Some(r) = next else { break };
+            lines.push((r.ms, r.code.as_str(), r.fields.as_slice()));
+        }
+        let made = Arc::new(scarlet::professions::decode(lines));
+        self.professions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(ch, made.clone());

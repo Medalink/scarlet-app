@@ -12,7 +12,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { launch } from "./cdp.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeJoined, writeRenamed, writeReset, writeSales, writeTrades, writeWow, FOLDER_MAP, SHEETS, sheetSpan, writeSheets, DELVE, DEADMINES, writeDungeons } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeJoined, writeRenamed, writeReset, writeSales, writeTrades, writeWow, FOLDER_MAP, SHEETS, sheetSpan, writeSheets, DELVE, DEADMINES, writeDungeons } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const debugDir = (crate) => path.join(path.resolve(process.env.CARGO_TARGET_DIR || path.join(REPO, crate, "target")), "debug");
@@ -67,6 +67,7 @@ const VIEWS = [
   { key: "map", shows: /Elwynn Forest 2m 9s Westfall 2m 4s Paths Flights and teleports Deaths Creatures met/, never: /No paths recorded yet/ },
   { key: "loot", shows: /^(?=.*Drop rates .* Stonetusk Boar 1 corpse Chunk of Boar Meat 1 of 1 Linen Cloth 1 of 1)(?=.*Items received Common 3 Uncommon 1 Rare 1 Received Rolls won Testa Fixture Solo 3 1 Group members \(1\) 1 player 2)/, never: /No creature loot with an item list|No loot recorded yet/ },
   { key: "dungeons", shows: /No dungeon runs recorded yet/, never: /could not be drawn|undefined|NaN/ },
+  { key: "professions", shows: /No gathering or crafting recorded yet\./, never: /could not be drawn|undefined|NaN|Could not/ },
   { key: "character", hash: "character/class", shows: /Spells cast most Heroic Strike 1/, never: /Select a character|Loading the class section/ },
   { key: "character", hash: "character/talents", shows: /Points spent 3 \/ 4 .* Unspent 1 0 class · 1 spec Arms 3 Fury 0 Arms · 3 points I 2\/3 D 2\/2 .* Fury · 0 points .* Order points were taken Level 6 3 points already spent in 2 talents when Scarlet first read group 1 .* Improved Heroic Strike Picked · point 4 · Arms .* 1→2\/3/, never: /No talent lines recorded|Select a character/ },
   { key: "legacy", shows: /^(?=.*Earned 2 \/ 65)(?=.*Spent 0 To spend 2 Next rank 1 Can afford)(?!.*Next ranks)(?!.*Ranks bought)(?=.*Professions · 0 points .* Adventure · 0 points .* Progression · 0 points)(?=.*Progression G Gourmand 1 \/ 3 33% Next rank costs 1 · Can afford Increases the duration of beneficial effects from eating food by 33\/67\/100%\.)(?!.*Rank 2 Increases)(?=.*Well Fed duration)(?=.*Rank 0 15\.0 min measured in 1 buffs)(?=.*Rank 1 20\.0 min measured in 1 buffs · \+33% against rank 0 · tooltip 33%)/, never: /No Legacy lines recorded|Select a character/ },
@@ -471,6 +472,32 @@ async function salesApp(ctx) {
   await selectCharacter(ctx.sales, sales(ctx.now).name);
   return ctx.sales;
 }
+
+async function gathererApp(ctx) {
+  if (ctx.gatherer) return ctx.gatherer;
+  const s = ctx.site.gatherer;
+  fs.mkdirSync(s.home, { recursive: true });
+  writeGatherer(s.wow, ctx.now);
+  expectEqual("exporting the gatherer fixture", exportSite(ctx, s).code, 0);
+  fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+  ctx.gatherer = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+  await booted(ctx.gatherer);
+  await selectCharacter(ctx.gatherer, gatherer(ctx.now).name);
+  return ctx.gatherer;
+}
+
+const professionsView = async (app, ctx, tab, period = "all") =>
+  JSON.parse(await app.evaluate(`(async () => JSON.stringify(await (await import("/bridge.js")).invoke("professions_view", { ch: ${JSON.stringify(gatherer(ctx.now).name)}, period: ${JSON.stringify(period)}, tab: ${JSON.stringify(tab)} })))()`));
+
+const allTime = async (app) => {
+  await app.evaluate(`[...document.querySelectorAll("#body .seg button")].find((b) => b.textContent === "All time").click()`);
+  await app.until(`document.querySelector('#body .seg button[aria-pressed="true"]')?.textContent === "All time" && document.querySelectorAll("#body .pf-table tbody tr").length > 0`, "the all time figures drawn");
+};
+
+const openProfessions = async (app, tab) => {
+  await open(app, "professions", /All professions/, null, tab === "all" ? "professions" : `professions/${tab}`);
+  await allTime(app);
+};
 
 const tradesSkills = async (app, pick, ch = "Trades-Fixture") =>
   JSON.parse(await app.evaluate(`(async () => { const skills = (await (await import("/bridge.js")).invoke("goals", { ch: ${JSON.stringify(ch)} })).caps.skills; return JSON.stringify(${pick}); })()`));
@@ -2269,6 +2296,103 @@ const CHECKS = [
       await app.screenshot(path.join(ctx.dir, "sold-later.png"));
     },
   },
+  {
+    lane: "app",
+    name: "the Professions view totals gathering and crafting, ranks places by gold an hour and counts reagent cost and profit",
+    async run(ctx) {
+      const app = await gathererApp(ctx);
+      await openProfessions(app, "all");
+      const tabs = (await text(app, "#body .pf-tabs a")).map((t) => t.replace(/\s+\d.*$/, ""));
+      expectEqual("tabs", tabs, ["All professions", "Herbalism", "Mining", "Tailoring", "Fishing"]);
+      const all = await professionsView(app, ctx, "all");
+      expectEqual("gathered worth and crafting profit of all professions", [all.figs.worth, all.figs.cost, all.figs.profit, all.figs.total], [16270, 1560, 1560, 17830]);
+      expectEqual("attempts and crafts", [all.figs.attempts, all.figs.crafts], [73, 8]);
+      expectEqual("crafts with no recipe on record", all.no_recipe, 2);
+      expectEqual("places on the All tab", all.places.length, 5);
+      const rates = all.places.map((p) => p.rate);
+      expectEqual("places ranked best to worst, a place under 5 minutes last", rates, [...rates].sort((a, b) => (b ?? -1) - (a ?? -1)));
+      expectEqual("the place under 5 minutes shows no rate", all.places.filter((p) => p.rate == null).map((p) => [p.zone, p.x, p.y]), [["Elwynn Forest", 46.5, 31.5]]);
+      const page = await app.evaluate(BODY);
+      expectMatch("the figures and the note", page, /^(?=.*Total)(?=.*Gathered)(?=.*Crafting profit)(?=.*2 crafts have no recipe on record and are left out of profit)(?=.*Best place)(?=.*Best item)(?=.*Best profession)/);
+      expectEqual("place rows on the page", (await text(app, "#body .pf-place")).length, 5);
+      const heads = await text(app, "#body .pf-table th");
+      expectEqual("item columns", heads, ["Item", "Quantity", "Each", "Worth", "Cost", "Profit"]);
+      expectEqual("items on the All tab", (await text(app, "#body .pf-table tbody tr")).length, all.items.length);
+      expectEqual("exceptions, console errors and failed requests", app.problems, []);
+    },
+  },
+  {
+    lane: "app",
+    name: "a gathering tab lists its places best to worst beside the zone and searches its items with how each is farmed",
+    async run(ctx) {
+      const app = await gathererApp(ctx);
+      const herb = await professionsView(app, ctx, "herb");
+      expectEqual("herb places", herb.places.map((p) => [p.zone, p.x, p.y, p.attempts]), [["Westfall", 52.5, 44.5, 26], ["Elwynn Forest", 34.5, 62.5, 16]]);
+      if (!(herb.places[0].rate > herb.places[1].rate)) throw mismatch("the better herb place first", "a higher rate first", JSON.stringify(herb.places.map((p) => p.rate)));
+      expectEqual("herb worth", herb.figs.worth, 9700);
+      expectEqual("herb skill gained", herb.figs.skill_ups, 1);
+      const ore = await professionsView(app, ctx, "ore");
+      expectEqual("ore places, the one under 5 minutes without a rate and last", ore.places.map((p) => [p.zone, p.rate == null]), [["Westfall", false], ["Elwynn Forest", true]]);
+      await openProfessions(app, "herb");
+      expectEqual("place rows", (await text(app, "#body .pf-place")).length, 2);
+      await app.until(`document.querySelectorAll("#body .pf-map .pf-pin").length > 0 && document.querySelector("#body .pf-map canvas")`, "the zone's sheet drawn with pins");
+      const search = `(() => { const q = document.querySelector("#body .pf-items input"); q.value = "bloom"; q.dispatchEvent(new Event("input")); })()`;
+      await app.evaluate(search);
+      await app.until(`document.querySelectorAll("#body .pf-table tbody tr").length === 1`, "the search narrows to one item");
+      await app.evaluate(`document.querySelector("#body .pf-table tbody tr").click()`);
+      await app.until(`/Where you get it, best to worst/.test(document.querySelector("#body .pf-detail")?.innerText ?? "")`, "the item's detail names where it is farmed");
+      const detail = await app.evaluate(`document.querySelector("#body .pf-detail").innerText.replace(/\\s+/g, " ")`);
+      expectMatch("the detail", detail, /^Fixture Bloom .*Quantity 26 .*Where you get it, best to worst 1\s*Westfall 52\.5, 44\.5 .*an hour/);
+      expectEqual("exceptions, console errors and failed requests", app.problems, []);
+    },
+  },
+  {
+    lane: "app",
+    name: "a crafting tab shows worth, reagent cost and profit, and an item's reagents with their cost",
+    async run(ctx) {
+      const app = await gathererApp(ctx);
+      const view = await professionsView(app, ctx, "c197");
+      expectEqual("crafts, recipes and skill gained", [view.figs.crafts, view.figs.recipes, view.figs.skill_ups], [8, 2, 1]);
+      expectEqual("reagent cost and profit", [view.figs.cost, view.figs.profit], [1560, 1560]);
+      expectEqual("crafts with no recipe on record", view.no_recipe, 2);
+      await openProfessions(app, "c197");
+      expectEqual("item columns", await text(app, "#body .pf-table th"), ["Item", "Quantity", "Each", "Worth", "Cost", "Profit"]);
+      const rows = await text(app, "#body .pf-table tbody tr");
+      expectMatch("the bolt first, by profit", rows[0], /^Fixture Bolt 6 /);
+      await app.evaluate(`document.querySelector("#body .pf-table tbody tr").click()`);
+      await app.until(`/Reagents/.test(document.querySelector("#body .pf-detail")?.innerText ?? "")`, "the bolt's reagents listed");
+      const detail = await app.evaluate(`document.querySelector("#body .pf-detail").innerText.replace(/\\s+/g, " ")`);
+      expectMatch("the reagents of one bolt", detail, /Reagent Count Each Cost Fixture Linen 2 1s ?30c 2s ?60c/);
+      expectEqual("exceptions, console errors and failed requests", app.problems, []);
+    },
+  },
+  {
+    lane: "app",
+    name: "the Professions view draws at 1280 and 960 pixels wide",
+    async run(ctx) {
+      const app = await gathererApp(ctx);
+      const shoot = (name, width, height) => app.screenshot(path.join(ctx.dir, `professions-${name}-${width}.png`), { clip: { x: 0, y: 0, width, height } });
+      const scrollTo = (selector) => app.evaluate(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: "start" })`);
+      for (const [width, height] of [[1280, 840], [960, 620]]) {
+        await app.viewport(width, height);
+        for (const [label, tab] of [["all", "all"], ["herb", "herb"], ["crafting", "c197"]]) {
+          await openProfessions(app, tab);
+          if (tab !== "c197") await app.until(`document.querySelectorAll("#body .pf-pin").length > 0`, "pins drawn");
+          const wide = await app.evaluate(`document.documentElement.scrollWidth > document.documentElement.clientWidth`);
+          expectEqual(`${label} at ${width}: no sideways scroll`, wide, false);
+          await shoot(label, width, height);
+          await scrollTo("#body .pf-split, #body .pf-ranked");
+          await shoot(`${label}-lists`, width, height);
+        }
+        await openProfessions(app, "herb");
+        await app.evaluate(`document.querySelectorAll("#body .pf-table tbody tr")[1].click()`);
+        await app.until(`/Where you get it/.test(document.querySelector("#body .pf-detail")?.innerText ?? "")`, "an item's detail");
+        await scrollTo("#body .pf-detail");
+        await shoot("item", width, height);
+      }
+      expectEqual("exceptions, console errors and failed requests", app.problems, []);
+    },
+  },
 ];
 
 async function keepEvidence(ctx, check, number) {
@@ -2370,7 +2494,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };
@@ -2382,6 +2506,7 @@ async function main() {
     if ((await ctx.full?.close().catch(() => null)) === 3) ctx.breach = true;
     if ((await ctx.trades?.close().catch(() => null)) === 3) ctx.breach = true;
     if ((await ctx.sales?.close().catch(() => null)) === 3) ctx.breach = true;
+    if ((await ctx.gatherer?.close().catch(() => null)) === 3) ctx.breach = true;
     website.server.close();
     if (ctx.keep || result.failed) console.log(`files kept in ${dir}`);
     else removeFolder(dir);

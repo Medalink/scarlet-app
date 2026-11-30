@@ -25,6 +25,7 @@ mod openmap;
 mod ops;
 mod playtime;
 mod prices;
+mod professions;
 mod recap;
 mod roster;
 mod run;
@@ -192,6 +193,8 @@ fn main() {
             prices::item_values_get,
             prices::prices_info,
             prices::prices_refresh,
+            professions::professions_view,
+            professions::profession_item,
             feats::feats_get,
             feats::feats_seen,
         ])

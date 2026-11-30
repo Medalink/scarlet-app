@@ -91,6 +91,8 @@
     "allow-prices-info",
     "allow-item-values-get",
     "allow-item-value-days",
+    "allow-professions-view",
+    "allow-profession-item",
     "allow-class-icon"
   ]
 }

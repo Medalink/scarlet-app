@@ -64,6 +64,17 @@ pub struct Credit {
     pub sale_ms: i64,
     pub via: Via,
     pub copper: i64,
+    /// The item sold, 0 when the sale named none.
+    pub item: i64,
+    pub units: i64,
+}
+
+/// Units of one item, received at `ms`, that the character still owns or has posted.
+#[derive(Clone, Copy, Debug)]
+pub struct HeldLot {
+    pub ms: i64,
+    pub item: i64,
+    pub units: i64,
 }
 
 /// What a session's haul sold for after the session, and how much of it is still unsold.
@@ -84,6 +95,7 @@ impl Sold {
 pub struct Sales {
     credits: Vec<Credit>,
     held: Vec<(i64, i64)>,
+    held_lots: Vec<HeldLot>,
     /// Copper of every sale the character made, auctions and vendors.
     pub total: i64,
     /// The part of `total` whose units were looted, gathered or crafted in a known session.
@@ -311,6 +323,8 @@ impl Walk {
                     sale_ms: sale.at,
                     via: sale.via,
                     copper: share,
+                    item: id.unwrap_or(0),
+                    units: part.count,
                 });
             } else {
                 self.out.unattributed += share;
@@ -528,15 +542,21 @@ impl Sales {
             walk.step(ms, step);
         }
         let mut sales = walk.out;
-        for queue in walk.owned.values().chain(walk.posted.values()) {
+        for (item, queue) in walk.owned.iter().chain(walk.posted.iter()) {
             for lot in queue {
                 if lot.origin.attributed() {
                     sales.held.push((lot.ms, lot.count));
+                    sales.held_lots.push(HeldLot {
+                        ms: lot.ms,
+                        item: *item,
+                        units: lot.count,
+                    });
                 }
             }
         }
         sales.credits.sort_by_key(|c| (c.origin_ms, c.sale_ms));
         sales.held.sort_unstable();
+        sales.held_lots.sort_by_key(|h| (h.ms, h.item));
         sales
     }
 
@@ -585,6 +605,11 @@ impl Sales {
     /// Every credit, oldest origin first.
     pub fn credits(&self) -> &[Credit] {
         &self.credits
+    }
+
+    /// Every unsold lot of a looted or crafted item, oldest first.
+    pub fn held_lots(&self) -> &[HeldLot] {
+        &self.held_lots
     }
 }
 

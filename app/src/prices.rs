@@ -9,7 +9,7 @@ use crate::feats::registered_session;
 use crate::settings;
 use crate::store::Store;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::AppHandle;
@@ -174,7 +174,6 @@ fn answer(json: &serde_json::Value, into: &mut Site) -> Option<()> {
     Some(())
 }
 
-/// Reads the website's value of `ids`, 500 at a time, and keeps it. Any failure leaves what was kept.
 fn fetch(ids: &[i64]) -> Option<Site> {
     let mut sess = registered_session().ok().flatten()?;
     let mut got = Site {
@@ -192,24 +191,18 @@ fn fetch(ids: &[i64]) -> Option<Site> {
     Some(got)
 }
 
-/// The ids of the items the player knows by name.
-fn known_ids(st: &Store) -> Vec<i64> {
-    let ids: HashSet<i64> = st
-        .names
-        .keys()
-        .filter_map(|k| k.strip_prefix('i')?.parse().ok())
-        .collect();
-    let mut ids: Vec<i64> = ids.into_iter().collect();
-    ids.sort_unstable();
-    ids
-}
-
 /// Reads today's values from the website and keeps them; the answer says what the page now holds.
 #[tauri::command]
 pub async fn prices_refresh(app: AppHandle) -> PriceInfo {
-    let ids = with_store(&app, known_ids);
+    let ids = blocking({
+        let app = app.clone();
+        move || with_store(&app, crate::professions::price_ids)
+    })
+    .await;
     blocking(move || {
-        if let Some(got) = fetch(&ids) {
+        if !ids.is_empty()
+            && let Some(got) = fetch(&ids)
+        {
             keep(got);
         }
         info(&site())

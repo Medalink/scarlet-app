@@ -48,6 +48,7 @@ pub mod marks;
 pub mod mastercraft;
 pub mod naowhforever;
 pub mod overview;
+pub mod professions;
 pub mod recap;
 pub mod renames;
 pub mod rxp;

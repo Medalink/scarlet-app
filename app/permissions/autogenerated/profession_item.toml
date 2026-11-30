@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-profession-item"
+description = "Enables the profession_item command without any pre-configured scope."
+commands.allow = ["profession_item"]
+
+[[permission]]
+identifier = "deny-profession-item"
+description = "Denies the profession_item command without any pre-configured scope."
+commands.deny = ["profession_item"]

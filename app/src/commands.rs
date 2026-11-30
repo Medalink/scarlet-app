@@ -160,6 +160,21 @@ fn zone_seconds<K: std::hash::Hash + Eq + Clone>(
     secs
 }
 
+/// The client's own map name, then the openmap name, then the zone seen while on the map.
+pub fn map_name(st: &Store, id: u32) -> String {
+    st.map_index
+        .get(&id)
+        .map(|(name, _)| name.clone())
+        .or_else(|| {
+            crate::openmap::maps()
+                .iter()
+                .find(|m| m.id == id)
+                .map(|m| m.name.clone())
+        })
+        .or_else(|| st.zones.get(&id).cloned())
+        .unwrap_or_else(|| format!("Map {id}"))
+}
+
 fn maps_of(st: &Store, ch: Option<u32>) -> Vec<MapInfo> {
     let mut counts: BTreeMap<u32, u64> = BTreeMap::new();
     for pl in st.polylines.iter().filter(|pl| !pl.dash) {
@@ -182,19 +197,7 @@ fn maps_of(st: &Store, ch: Option<u32>) -> Vec<MapInfo> {
         .map(|(id, points)| MapInfo {
             id,
             seconds: seconds.get(&id).copied().unwrap_or(0).max(0) as u64,
-            // The client's own map name, then the zone seen while on the map.
-            name: st
-                .map_index
-                .get(&id)
-                .map(|(name, _)| name.clone())
-                .or_else(|| {
-                    crate::openmap::maps()
-                        .iter()
-                        .find(|m| m.id == id)
-                        .map(|m| m.name.clone())
-                })
-                .or_else(|| st.zones.get(&id).cloned())
-                .unwrap_or_else(|| format!("Map {id}")),
+            name: map_name(st, id),
             points,
         })
         .collect();
