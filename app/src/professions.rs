@@ -1131,7 +1131,7 @@ impl Model<'_> {
             let mut used: BTreeMap<i64, i64> = BTreeMap::new();
             let costed = self
                 .made_in(tab)
-                .filter(|m| m.item == item && m.cost.is_some());
+                .filter(|m| m.item == item && m.profit().is_some());
             for m in costed {
                 let Some(recipe) = m.recipe.and_then(|id| self.recipes.get(&id)) else {
                     continue;
