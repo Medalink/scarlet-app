@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-join-characters"
+description = "Enables the join_characters command without any pre-configured scope."
+commands.allow = ["join_characters"]
+
+[[permission]]
+identifier = "deny-join-characters"
+description = "Denies the join_characters command without any pre-configured scope."
+commands.deny = ["join_characters"]

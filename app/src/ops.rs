@@ -227,6 +227,44 @@ pub fn set_group_by_account(app: AppHandle, on: bool) -> Result<bool, String> {
     Ok(on)
 }
 
+fn settled_join(app: &AppHandle, wrote: Result<(), String>) -> Result<(), String> {
+    wrote?;
+    let cur = state(app)
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    scarlet::export::refresh_digest(&cur.folders(), &cur.data);
+    reload(app);
+    Ok(())
+}
+
+/// Show `former` as `current` on every page, and in the digest the addon reads.
+#[tauri::command(async)]
+pub fn join_characters(app: AppHandle, former: String, current: String) -> Result<(), String> {
+    let out = state(&app)
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .data
+        .clone();
+    let wrote = scarlet::renames::join_names(&out, &former, &current).map(|_| ());
+    settled_join(&app, wrote)
+}
+
+/// Show `former` as its own character again.
+#[tauri::command(async)]
+pub fn separate_character(app: AppHandle, former: String) -> Result<(), String> {
+    let out = state(&app)
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .data
+        .clone();
+    let wrote = scarlet::renames::separate_name(&out, &former);
+    settled_join(&app, wrote)
+}
+
 #[derive(Serialize)]
 pub struct SessionPrefs {
     pub mode: SessionMode,

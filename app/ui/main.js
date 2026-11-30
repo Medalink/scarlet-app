@@ -213,7 +213,8 @@ function setView() {
 
 async function refreshCharSelector() {
   const sel = $("#char");
-  const prev = state.ch;
+  const prev = state.store?.shown_as?.[state.ch] ?? state.ch;
+  state.ch = prev;
   sel.innerHTML = `<option value="">All characters</option>`;
   for (const c of state.store?.chars ?? []) {
     sel.insertAdjacentHTML("beforeend", `<option value="${esc(c)}">${esc(displayName(c))}</option>`);

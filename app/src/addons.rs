@@ -49,13 +49,15 @@ pub async fn addons(app: AppHandle, ch: Option<String>) -> AddonsView {
         let mut keys: BTreeMap<String, KeyOut> = BTreeMap::new();
         let mut lines: Vec<LineOut> = Vec::new();
         let mut total = 0u64;
+        let book = scarlet::renames::Book::load(&dir);
+        let wanted = ch.as_deref().map(|c| book.resolve_joined(c));
         let mut names: Vec<String> = std::fs::read_dir(&dir)
             .into_iter()
             .flatten()
             .filter_map(|e| e.ok())
             .filter(|e| e.path().join("addons").join("payloads").is_dir())
             .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|n| ch.as_ref().is_none_or(|c| c == n))
+            .filter(|n| wanted.as_ref().is_none_or(|c| *c == book.resolve_joined(n)))
             .collect();
         names.sort();
         for name in names {
@@ -74,7 +76,7 @@ pub async fn addons(app: AppHandle, ch: Option<String>) -> AddonsView {
                 k.last_ms = k.last_ms.max(ms);
                 lines.push(LineOut {
                     ms,
-                    character: name.clone(),
+                    character: book.resolve_joined(&name),
                     label: addons::label(&ev.key).to_string(),
                     text: addons::details(&ev.key, &ev.code, &ev.fields),
                     key: ev.key,

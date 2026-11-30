@@ -67,7 +67,7 @@ pub fn extras_of(
         chars
             .iter()
             .map(|&ch| mates_of(st, ch, &group.spans_of(ch))),
-        &st.chars,
+        &st.own_names(),
     );
     CardExtras {
         from,

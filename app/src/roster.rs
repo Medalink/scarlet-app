@@ -51,6 +51,8 @@ pub struct Reach {
 #[derive(Serialize)]
 pub struct RosterChar {
     name: String,
+    /// The names folded into this character.
+    former: Vec<String>,
     class: String,
     race: String,
     level: i64,
@@ -132,17 +134,23 @@ fn plain(s: &str) -> String {
 }
 
 impl Lookup {
-    fn new(names: &[String]) -> Self {
+    fn new(names: &[String], former: &[Vec<String>]) -> Self {
         let mut full = HashMap::new();
         let mut first: HashMap<String, Option<usize>> = HashMap::new();
-        for (i, n) in names.iter().enumerate() {
-            let p = plain(n);
-            let head = p.split(' ').next().unwrap_or("").to_string();
-            full.insert(p, i);
-            first
-                .entry(head)
-                .and_modify(|v| *v = None)
-                .or_insert(Some(i));
+        for (i, shown) in names.iter().enumerate() {
+            for n in std::iter::once(shown).chain(&former[i]) {
+                let p = plain(n);
+                let head = p.split(' ').next().unwrap_or("").to_string();
+                full.insert(p, i);
+                first
+                    .entry(head)
+                    .and_modify(|v| {
+                        if *v != Some(i) {
+                            *v = None;
+                        }
+                    })
+                    .or_insert(Some(i));
+            }
         }
         Lookup { full, first }
     }
@@ -364,7 +372,8 @@ pub async fn roster(app: AppHandle) -> Roster {
 }
 
 fn build(st: &Store, accounts: Vec<(String, Vec<String>)>, group_by_account: bool) -> Roster {
-    let look = Lookup::new(&st.chars);
+    let look = Lookup::new(&st.chars, &st.former);
+    let own = st.own_names();
     let n = st.chars.len();
     let mut events: Vec<Vec<overview::Ev>> = (0..n).map(|_| Vec::new()).collect();
     let mut skill_rows: Vec<HashMap<u32, (i64, i64)>> = (0..n).map(|_| HashMap::new()).collect();
@@ -450,7 +459,7 @@ fn build(st: &Store, accounts: Vec<(String, Vec<String>)>, group_by_account: boo
     let overviews: Vec<Overview> = events
         .into_iter()
         .zip(&st.chars)
-        .map(|(evs, name)| overview::build_among(name, evs, &st.chars))
+        .map(|(evs, name)| overview::build_among(name, evs, &own))
         .collect();
 
     let moved = own_transfers(moves, &st.chars);
@@ -511,9 +520,9 @@ fn build(st: &Store, accounts: Vec<(String, Vec<String>)>, group_by_account: boo
     for (account, names) in accounts {
         let here: Vec<String> = names
             .into_iter()
-            .filter(|name| {
-                st.char_index(name)
-                    .is_some_and(|i| !std::mem::replace(&mut placed[i as usize], true))
+            .filter_map(|name| {
+                let i = st.char_index(&name)? as usize;
+                (!std::mem::replace(&mut placed[i], true)).then(|| st.chars[i].clone())
             })
             .collect();
         if !here.is_empty() {
@@ -569,6 +578,7 @@ fn build(st: &Store, accounts: Vec<(String, Vec<String>)>, group_by_account: boo
             let goals = crate::recap::goals(st, i as u32);
             RosterChar {
                 name: name.clone(),
+                former: st.former[i].clone(),
                 class: ov.class,
                 race: ov.race,
                 level: ov.level,

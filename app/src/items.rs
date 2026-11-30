@@ -167,17 +167,21 @@ pub async fn items(
             .map(|a| (a.name, a.characters))
             .collect();
         let (data_dir, chars, lives, known) = with_store(&app, |st| {
+            let want: Option<String> = ch.as_ref().map(|n| {
+                st.char_index(n)
+                    .map_or_else(|| n.clone(), |i| st.chars[i as usize].clone())
+            });
             let chars: Vec<String> = st
                 .chars
                 .iter()
-                .filter(|name| ch.as_ref().is_none_or(|want| want == *name))
+                .filter(|name| want.as_ref().is_none_or(|want| want == *name))
                 .cloned()
                 .collect();
             let lives: Vec<(String, Lifetime)> = st
                 .chars
                 .iter()
                 .zip(st.lifetimes.iter())
-                .filter(|(name, _)| ch.as_ref().is_none_or(|want| want == *name))
+                .filter(|(name, _)| want.as_ref().is_none_or(|want| want == *name))
                 .map(|(name, life)| (name.clone(), life.clone()))
                 .collect();
             let named = |kind: char| -> HashMap<i64, String> {

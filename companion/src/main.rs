@@ -4,7 +4,7 @@
 
 use lexopt::prelude::*;
 use scarlet::upload::cli;
-use scarlet::{DEFAULT_WOW, err, export};
+use scarlet::{DEFAULT_WOW, err, export, out};
 use std::error::Error;
 use std::path::PathBuf;
 
@@ -52,6 +52,23 @@ fn run() -> Result<(), Box<dyn Error>> {
             .or_else(|| std::env::var("SCARLET_SETTINGS").ok().map(PathBuf::from))
             .unwrap_or_else(default_settings);
         return Ok(cli::run(up)?);
+    }
+    if cmd == "join" || cmd == "separate" {
+        let rest = &words[1..];
+        return match (cmd.as_str(), rest) {
+            ("join", [former, current]) => {
+                let shown = scarlet::renames::join_names(&out, former, current)?;
+                out!("{former} is shown as {shown}");
+                Ok(())
+            }
+            ("separate", [former]) => {
+                scarlet::renames::separate_name(&out, former)?;
+                out!("{former} is shown as its own character");
+                Ok(())
+            }
+            ("join", _) => Err("usage: scarlet join <former> <current> [--out <dir>]".into()),
+            _ => Err("usage: scarlet separate <former> [--out <dir>]".into()),
+        };
     }
     if cmd == "sales" {
         if words.len() > 1 {

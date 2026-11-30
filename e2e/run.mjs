@@ -12,7 +12,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { launch } from "./cdp.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeTrades, writeWow, FOLDER_MAP, SHEETS, sheetSpan, writeSheets, DELVE, DEADMINES, writeDungeons } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, SHEETS, sheetSpan, writeSheets, DELVE, DEADMINES, writeDungeons } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const debugDir = (crate) => path.join(path.resolve(process.env.CARGO_TARGET_DIR || path.join(REPO, crate, "target")), "debug");
@@ -1353,6 +1353,151 @@ const CHECKS = [
       } finally {
         await cli.run("forget-identity");
         uploads.server.close();
+      }
+    },
+  },
+  {
+    lane: "cli",
+    name: "a character whose new name exported before the rename was seen is shown as one character, and the GUID settles under the new name",
+    async run(ctx) {
+      const s = ctx.site.splitSeen;
+      writeSplit(s.wow, "before", ctx.now, { guid: true });
+      expectEqual("exit code of the first export", exportSite(ctx, s).code, 0);
+      writeSplit(s.wow, "after", ctx.now);
+      const marks = readState(s);
+      const { key } = storeMarks(s, SPLIT.account);
+      delete marks[`${key}#qt`];
+      fs.writeFileSync(stateFile(s), JSON.stringify(marks, null, 2) + "\n");
+      expectEqual("exit code of the export that sees the new name before the rename", exportSite(ctx, s).code, 0);
+      expectEqual("the folders after the new name exported", characterFolders(s), [SPLIT.before, SPLIT.after]);
+
+      writeSplit(s.wow, "after", ctx.now, { guid: true, was: true });
+      const seen = exportSite(ctx, s);
+      expectEqual("exit code of the export that sees the rename", seen.code, 0);
+      expectMatch("the export that sees the rename", seen.out, new RegExp(`${SPLIT.after}: joined ${SPLIT.before}`));
+      const book = JSON.parse(read(path.join(s.out, "characters.json")));
+      expectEqual("the names joined", book.joined, { [SPLIT.before]: SPLIT.after });
+      expectEqual("the name that holds the GUID", book.guids[SPLIT.guid].name, SPLIT.after);
+      expectEqual("the folders, each kept for its own uploads", characterFolders(s), [SPLIT.before, SPLIT.after]);
+      const again = exportSite(ctx, s);
+      expectEqual("exit code of the next export", again.code, 0);
+      expectNoMatch("the next export", again.out, /joined|renamed from/);
+    },
+  },
+  {
+    lane: "cli",
+    name: "join and separate write and remove the joined name, and refuse a cycle, a self-join and an unknown name",
+    run(ctx) {
+      const s = ctx.site.joinCmd;
+      const joined = () => JSON.parse(read(path.join(s.out, "characters.json"))).joined ?? {};
+      const addon = path.join(s.wow, "_forever_", "Interface", "AddOns", "ScarletData");
+      fs.mkdirSync(path.dirname(addon), { recursive: true });
+      writeSplit(s.wow, "before", ctx.now);
+      expectEqual("exit code of the export before the rename", exportSite(ctx, s).code, 0);
+      writeSplit(s.wow, "after", ctx.now, { guid: true });
+      expectEqual("exit code of the export after the rename", exportSite(ctx, s).code, 0);
+      expectEqual("the folders after the rename", characterFolders(s), [SPLIT.before, SPLIT.after]);
+      expectEqual("the joined names before joining", joined(), {});
+
+      const join = scarlet(ctx, "join", SPLIT.before, SPLIT.after, "--out", s.out);
+      expectEqual(`exit code of join (${join.err})`, join.code, 0);
+      expectMatch("the join message", join.out, new RegExp(`${SPLIT.before} is shown as ${SPLIT.after}`));
+      expectEqual("the joined names after joining", joined(), { [SPLIT.before]: SPLIT.after });
+      expectMatch("Digest.lua before the next export names the old name", read(path.join(addon, "Digest.lua")), new RegExp(`\\["${SPLIT.before}"\\]=\\{`));
+      expectEqual("exit code of the export after joining", exportSite(ctx, s).code, 0);
+      const digest = read(path.join(addon, "Digest.lua"));
+      expectMatch("Digest.lua says which name is shown as which", digest, new RegExp(`joined = \\{\\s*\\["${SPLIT.before}"\\]="${SPLIT.after}",?\\s*\\}`));
+      expectNoMatch("Digest.lua lists the old name as a character", digest, new RegExp(`\\["${SPLIT.before}"\\]=\\{`));
+      expectMatch("Digest.lua lists the shown name as a character", digest, new RegExp(`\\["${SPLIT.after}"\\]=\\{`));
+
+      const cycle = scarlet(ctx, "join", SPLIT.after, SPLIT.before, "--out", s.out);
+      if (cycle.code === 0) throw mismatch("exit code of a join that closes a cycle", "not 0", "0");
+      const self = scarlet(ctx, "join", SPLIT.after, SPLIT.after, "--out", s.out);
+      if (self.code === 0) throw mismatch("exit code of a join into itself", "not 0", "0");
+      const unknown = scarlet(ctx, "join", "Nobody-Here", SPLIT.after, "--out", s.out);
+      if (unknown.code === 0) throw mismatch("exit code of a join of a name with no folder", "not 0", "0");
+      expectEqual("the joined names after the refused joins", joined(), { [SPLIT.before]: SPLIT.after });
+
+      const separate = scarlet(ctx, "separate", SPLIT.before, "--out", s.out);
+      expectEqual(`exit code of separate (${separate.err})`, separate.code, 0);
+      expectEqual("the joined names after separating", joined(), {});
+      expectEqual("the folders after separating", characterFolders(s), [SPLIT.before, SPLIT.after]);
+
+      const back = scarlet(ctx, "join", SPLIT.after, SPLIT.before, "--out", s.out);
+      expectEqual(`exit code of a join of the name that holds the GUID into the old name (${back.err})`, back.code, 0);
+      expectEqual("exit code of the export after that join", exportSite(ctx, s).code, 0);
+      expectEqual("the joined names after an export sees the GUID under the joined name", joined(), { [SPLIT.after]: SPLIT.before });
+      expectEqual("exit code of separating it", scarlet(ctx, "separate", SPLIT.after, "--out", s.out).code, 0);
+    },
+  },
+  {
+    lane: "app",
+    name: "a character renamed before the addon recorded GUIDs counts its gold once after it is combined, and twice again after it is separated",
+    async run(ctx) {
+      const s = ctx.site.split;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeSplit(s.wow, "before", ctx.now);
+      expectEqual("exit code of the export before the rename", exportSite(ctx, s).code, 0);
+      writeSplit(s.wow, "after", ctx.now, { guid: true });
+      expectEqual("exit code of the export after the rename", exportSite(ctx, s).code, 0);
+      expectEqual("the folders after the rename", characterFolders(s), [SPLIT.before, SPLIT.after]);
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "characters", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      const roster = async () => JSON.parse(await app.evaluate(`(async () => { const r = await (await import("/bridge.js")).invoke("roster"); return JSON.stringify({ chars: r.chars.map((c) => ({ name: c.name, money: c.money, sessions: c.sessions.length, former: c.former ?? [] })), warband: r.warband }); })()`));
+      const call = (cmd, args) => app.evaluate(`(async () => { try { await (await import("/bridge.js")).invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)}); return "ok"; } catch (e) { return String(e); } })()`);
+      try {
+        await booted(app);
+        const split = await roster();
+        expectEqual("the characters before combining", split.chars.map((c) => c.name).sort(), [SPLIT.before, SPLIT.after]);
+        const balance = split.chars.find((c) => c.name === SPLIT.after).money;
+        expectEqual("the old name's balance, counted a second time", split.chars.find((c) => c.name === SPLIT.before).money, balance);
+
+        expectEqual("combining the old name into the new one", await call("join_characters", { former: SPLIT.before, current: SPLIT.after }), "ok");
+        const one = await roster();
+        expectEqual("the characters after combining", one.chars.map((c) => [c.name, c.former]), [[SPLIT.after, [SPLIT.before]]]);
+        expectEqual("the gold of every character after combining", one.chars.reduce((a, c) => a + (c.money ?? 0), 0), balance);
+        expectEqual("the sessions of the combined character", one.chars[0].sessions, 3);
+        expectEqual("the book of joined names", JSON.parse(read(path.join(s.out, "characters.json"))).joined, { [SPLIT.before]: SPLIT.after });
+        expectEqual("the folders after combining", characterFolders(s), [SPLIT.before, SPLIT.after]);
+        await open(app, "characters", new RegExp(SPLIT.after.split("-")[0]));
+        await app.until(`document.querySelectorAll("#body .ch-card").length === 1 && document.querySelector("#body .ch-card .ch-name").textContent === ${JSON.stringify(SPLIT.after.replace("-", " "))}`, "one card, under the new name");
+
+        expectEqual("a second export after combining", exportSite(ctx, s).code, 0);
+        expectEqual("the book after a second export", JSON.parse(read(path.join(s.out, "characters.json"))).joined, { [SPLIT.before]: SPLIT.after });
+
+        expectEqual("separating the old name again", await call("separate_character", { former: SPLIT.before }), "ok");
+        const two = await roster();
+        expectEqual("the characters after separating", two.chars.map((c) => c.name).sort(), [SPLIT.before, SPLIT.after]);
+        expectEqual("the book after separating", JSON.parse(read(path.join(s.out, "characters.json"))).joined ?? {}, {});
+
+        const cards = `[...document.querySelectorAll("#body .ch-card")].map((c) => c.querySelector(".ch-name").textContent)`;
+        const cardOf = (name) => `[...document.querySelectorAll("#body .ch-card")].find((c) => c.querySelector(".ch-name").textContent === ${JSON.stringify(name)})`;
+        const selector = `[...document.querySelectorAll("#char option")].map((o) => o.value)`;
+        const shownAs = (name) => name.replace("-", " ");
+        await open(app, "characters", new RegExp(shownAs(SPLIT.before)));
+        await app.until(`${cards}.length === 2`, "two cards on the Characters page");
+        expectEqual("the selector before combining", await app.evaluate(selector), ["", SPLIT.before, SPLIT.after].sort());
+        await app.evaluate(`${cardOf(shownAs(SPLIT.before))}.querySelector("[data-combine]").click()`);
+        await app.until(`document.querySelector("#body .ch-join [data-join-to]") !== null`, "the Combine picker opens");
+        expectEqual("the page after opening the picker", await app.evaluate(`location.hash`), "#characters");
+        expectEqual("the characters offered", await app.evaluate(`[...document.querySelectorAll("#body .ch-join option")].map((o) => o.value)`), [SPLIT.after]);
+        await app.evaluate(`document.querySelector("#body .ch-join [data-join-to]").value = ${JSON.stringify(SPLIT.after)}; document.querySelector("#body [data-join-go]").click()`);
+        await app.until(`${cards}.length === 1`, "one card after Combine");
+        expectEqual("the card after Combine", await app.evaluate(cards), [shownAs(SPLIT.after)]);
+        expectEqual("the names listed on the combined card", await app.evaluate(`[...${cardOf(shownAs(SPLIT.after))}.querySelectorAll(".ch-former li span")].map((n) => n.textContent)`), [shownAs(SPLIT.before)]);
+        await app.until(`${selector}.length === 2`, "the selector lists the combined character once");
+        expectEqual("the selector while combined", await app.evaluate(selector), ["", SPLIT.after]);
+        expectEqual("the page after Combine", await app.evaluate(`location.hash`), "#characters");
+        expectEqual("the book after Combine in the page", JSON.parse(read(path.join(s.out, "characters.json"))).joined, { [SPLIT.before]: SPLIT.after });
+
+        await app.evaluate(`${cardOf(shownAs(SPLIT.after))}.querySelector("[data-separate]").click()`);
+        await app.until(`${cards}.length === 2`, "two cards after Separate");
+        await app.until(`${selector}.length === 3`, "the selector lists both characters again");
+        expectEqual("the page after Separate", await app.evaluate(`location.hash`), "#characters");
+        expectEqual("the book after Separate in the page", JSON.parse(read(path.join(s.out, "characters.json"))).joined ?? {}, {});
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
       }
     },
   },
@@ -3207,7 +3352,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

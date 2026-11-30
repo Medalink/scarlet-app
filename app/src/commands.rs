@@ -70,6 +70,8 @@ pub fn reload(app: &AppHandle) {
 #[derive(Serialize)]
 pub struct StoreState {
     chars: Vec<String>,
+    /// Each name folded into a character, with the name it is shown as.
+    shown_as: BTreeMap<String, String>,
     events: u64,
     lines: u64,
     sessions: u64,
@@ -96,6 +98,12 @@ pub async fn app_state(app: AppHandle) -> StoreState {
         let watch = crate::watch::WATCH_ON.load(Ordering::Relaxed);
         with_store(&app, |st| StoreState {
             chars: st.chars.clone(),
+            shown_as: st
+                .chars
+                .iter()
+                .zip(&st.former)
+                .flat_map(|(shown, former)| former.iter().map(|f| (f.clone(), shown.clone())))
+                .collect(),
             events: st.events.len() as u64,
             lines: st.line_count as u64,
             sessions: st.sessions.len() as u64,
@@ -501,17 +509,24 @@ fn overview_sync(app: AppHandle, ch: Option<String>) -> Option<CharOverview> {
                 .or_else(|| (!st.chars.is_empty()).then_some(0))?,
         };
         let name = st.chars.get(c as usize)?.clone();
+        let own = st.own_names();
         let mut ov = scarlet::overview::build_among(
             &name,
             st.events
                 .iter()
                 .filter(|r| r.ch == c)
                 .map(|r| (r.ms, r.code.as_str(), r.fields.as_slice())),
-            &st.chars,
+            &own,
         );
         // Another recorded character is the player's own (a dual box), not a groupmate.
-        ov.mates.retain(|m| !st.chars.contains(&m.name));
-        ov.imported = scarlet::import::read_view(&st.data_dir.join(&name));
+        ov.mates.retain(|m| !own.contains(&m.name));
+        ov.imported = st
+            .dirs
+            .get(c as usize)
+            .into_iter()
+            .flatten()
+            .find_map(|d| scarlet::import::read_view(d))
+            .or(ov.imported);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);

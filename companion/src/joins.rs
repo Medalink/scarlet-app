@@ -40,6 +40,11 @@ impl Joins {
         changed || self.0.len() != before
     }
 
+    /// Takes in the rows another folder of the same character holds.
+    pub fn extend(&mut self, other: Joins) {
+        self.0.extend(other.0);
+    }
+
     pub fn text(&self) -> String {
         serde_json::to_string(&self.0).unwrap_or_else(|_| "{}".into())
     }

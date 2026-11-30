@@ -11,7 +11,8 @@ use scarlet::lifetime::{self, Lifetime};
 use scarlet::part::sales::Sales;
 use scarlet::professions::Decoded;
 use scarlet::recap::Tally;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use scarlet::renames::Book;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -55,7 +56,12 @@ pub struct MapLine {
 
 pub struct Store {
     pub data_dir: PathBuf,
+    /// The characters shown: a character renamed and joined to its new name appears once, under the new name.
     pub chars: Vec<String>,
+    /// The folders each character reads from, the shown name's own first.
+    pub dirs: Vec<Vec<PathBuf>>,
+    /// The names folded into each character.
+    pub former: Vec<Vec<String>>,
     pub events: Vec<Row>,
     /// The `P` positions (map, x, y) of every character in time order, kept apart from `events` for the recap's route.
     pub paths: Vec<Row>,
@@ -134,26 +140,41 @@ impl Store {
             .collect();
         char_dirs.sort();
 
-        for cd in char_dirs {
-            let name = cd
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            let Ok(payloads) = archive::char_payloads(&cd) else {
-                continue;
+        let book = Book::load(dir);
+        let held: BTreeSet<String> = char_dirs
+            .iter()
+            .filter(|cd| archive::char_payloads(cd).is_ok_and(|p| !p.is_empty()))
+            .filter_map(|cd| cd.file_name().map(|n| n.to_string_lossy().to_string()))
+            .collect();
+        let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for name in &held {
+            let shown = book.resolve_joined(name);
+            let shown = if held.contains(&shown) {
+                shown
+            } else {
+                name.clone()
             };
-            if payloads.is_empty() {
-                continue;
-            }
+            groups.entry(shown).or_default().push(name.clone());
+        }
+        let mut dirs: Vec<Vec<PathBuf>> = Vec::new();
+        let mut former: Vec<Vec<String>> = Vec::new();
+
+        for (name, mut folded) in groups {
+            folded.retain(|f| *f != name);
+            let mut own_dirs = vec![dir.join(&name)];
+            own_dirs.extend(folded.iter().map(|f| dir.join(f)));
             let ch = chars.len() as u32;
             chars.push(name);
+            former.push(folded);
 
             // Pass 1: names and zones, so pass 2 renders with them.
             let mut parsed: Vec<Event> = Vec::new();
             let mut fishing: HashSet<String> = HashSet::new();
-            let read = payloads
+            let read = own_dirs
                 .iter()
-                .filter_map(|p| archive::read_payload(p).ok())
+                .filter_map(|cd| archive::char_payloads(cd).ok())
+                .flatten()
+                .filter_map(|p| archive::read_payload(&p).ok())
                 .map(|pl| pl.events);
             for e in archive::merge(read) {
                 if e.code == "SN"
@@ -288,9 +309,12 @@ impl Store {
                     fields: std::mem::take(&mut e.fields),
                 });
             }
-            for ev in addons::read_payloads(&cd) {
-                feed.addon(&mut layer_data, &ev.key, &ev.code, &ev.fields);
+            for cd in &own_dirs {
+                for ev in addons::read_payloads(cd) {
+                    feed.addon(&mut layer_data, &ev.key, &ev.code, &ev.fields);
+                }
             }
+            dirs.push(own_dirs);
         }
 
         rows.sort_by_key(|r| r.ms);
@@ -334,6 +358,8 @@ impl Store {
             map_index: load_map_index(dir),
             data_dir: dir.to_path_buf(),
             chars,
+            dirs,
+            former,
             events: rows,
             paths,
             tallies: Mutex::default(),
@@ -387,6 +413,8 @@ impl Store {
             map_index: load_map_index(dir),
             data_dir: dir.to_path_buf(),
             chars: vec![],
+            dirs: vec![],
+            former: vec![],
             events: vec![],
             paths: vec![],
             tallies: Mutex::default(),
@@ -427,11 +455,13 @@ impl Store {
         {
             return done.clone();
         }
-        let imports = self
-            .chars
+        let imports: Vec<Event> = self
+            .dirs
             .get(ch as usize)
-            .map(|name| scarlet::sales::import_events(&self.data_dir.join(name)))
-            .unwrap_or_default();
+            .into_iter()
+            .flatten()
+            .flat_map(|d| scarlet::sales::import_events(d))
+            .collect();
         let own = self
             .events
             .iter()
@@ -496,7 +526,21 @@ impl Store {
         self.worth.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Every name the player's own characters go by: the shown names and the names folded into them.
+    pub fn own_names(&self) -> Vec<String> {
+        self.chars
+            .iter()
+            .chain(self.former.iter().flatten())
+            .cloned()
+            .collect()
+    }
+
+    /// The character shown for `name`, which may be a name folded into another character.
     pub fn char_index(&self, name: &str) -> Option<u32> {
-        self.chars.iter().position(|c| c == name).map(|i| i as u32)
+        self.chars
+            .iter()
+            .position(|c| c == name)
+            .or_else(|| self.former.iter().position(|f| f.iter().any(|n| n == name)))
+            .map(|i| i as u32)
     }
 }

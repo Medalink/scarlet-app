@@ -26,7 +26,7 @@ use crate::tables;
 use flate2::read::{DeflateDecoder, ZlibDecoder};
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -216,26 +216,30 @@ impl<'a> Archived<'a> {
         }
     }
 
-    fn observe(&mut self, db: &Lua) -> Vec<renames::Rename> {
+    fn observe(&mut self, db: &Lua) -> renames::Observed {
         let at = std::time::SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let before = self.book.clone();
-        let moved = self
-            .book
-            .observe(self.out, &renames::seen(db), &renames::live(db), at);
+        let done = self.book.observe(
+            self.out,
+            &renames::seen(db),
+            &renames::live(db),
+            &renames::guided(db),
+            at,
+        );
         if self.book != before
             && let Err(e) = self.book.save(self.out)
         {
             err!("scarlet: {}: {e}", renames::FILE);
         }
-        for r in &moved {
+        for r in &done.moved {
             for held in [&mut self.main, &mut self.addon] {
                 held.remove(&r.from);
                 held.remove(&r.to);
             }
         }
-        moved
+        done
     }
 
     fn holds_chunk(&mut self, ch: &Chunk) -> bool {
@@ -352,9 +356,13 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
         };
         let main = lua::parse_main(&text);
         if let Ok(db) = &main {
-            for r in archived.observe(db) {
+            let done = archived.observe(db);
+            for r in done.moved {
                 out!("{}: renamed from {}", r.to, r.from);
                 moved.push(r);
+            }
+            for r in done.joined {
+                out!("{}: joined {}", r.to, r.from);
             }
         }
         let book = archived.book.clone();
@@ -557,6 +565,20 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
         write_digest(wow, out, &accounts);
     }
     Ok(wrote)
+}
+
+/// Writes the digest again at once, after the names shown as one character changed.
+pub fn refresh_digest(wows: &[PathBuf], out: &Path) {
+    let _one = EXPORT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    refresh_digest_held(wows, out);
+}
+
+/// `refresh_digest` for a caller that already holds the export lock.
+pub fn refresh_digest_held(wows: &[PathBuf], out: &Path) {
+    let accounts = save_accounts(wows, out);
+    for wow in wows {
+        write_digest(wow, out, &accounts);
+    }
 }
 
 /// Sets whether the digest lists characters by game account and writes it again at once, so the
@@ -1457,6 +1479,15 @@ fn write_digest(wow: &Path, out: &Path, accounts: &BTreeMap<String, Vec<String>>
             None => err!("scarlet: {name}: overview.json unreadable"),
         }
     }
+    let book = Book::load(out);
+    let shown: BTreeSet<String> = chars.iter().map(|(n, _)| n.clone()).collect();
+    let joined: BTreeMap<String, String> = book
+        .joined
+        .keys()
+        .map(|from| (from.clone(), book.resolve_joined(from)))
+        .filter(|(_, to)| shown.contains(to))
+        .collect();
+    chars.retain(|(n, _)| !joined.contains_key(n));
     if chars.is_empty() {
         out!("digest: no characters with sessions; Digest.lua not written");
         return;
@@ -1492,7 +1523,7 @@ fn write_digest(wow: &Path, out: &Path, accounts: &BTreeMap<String, Vec<String>>
     write_recap_file(&data, &recaps, made);
     write_feats_file(&data, wow, &chars, saved, made);
     refresh_web_sync(out);
-    let text = overview::digest_lua_with(&chars, made, &accounts);
+    let text = overview::digest_lua_with(&chars, made, &accounts, &joined);
     let dest = data.join("Digest.lua");
     match write_atomic(&dest, &text) {
         Ok(()) => out!(

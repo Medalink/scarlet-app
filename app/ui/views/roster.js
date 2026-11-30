@@ -17,6 +17,8 @@ let data = null;
 let account = null;
 let transfersAll = false;
 let entering = false;
+let combining = null;
+let joinError = "";
 
 const tone = (i) => `var(--alt-${(i % TONES) + 1})`;
 const hue = (i) => CLASS_COLOR[data.chars[i].class] || tone(i);
@@ -60,14 +62,43 @@ function capGoals(c) {
   return out;
 }
 
+const lastStart = (c) => Math.max(0, ...c.sessions.map((s) => s[0]));
+const firstStart = (c) => Math.min(...c.sessions.map((s) => s[0]));
+
+function candidates(c) {
+  const end = lastStart(c);
+  const rank = (o) => (o.class === c.class && o.race === c.race ? 2 : 0) + (o.sessions.length && firstStart(o) > end ? 1 : 0);
+  return data.chars.filter((o) => o.name !== c.name).sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name));
+}
+
+function joinPicker(c) {
+  const options = candidates(c)
+    .map((o) => `<option value="${esc(o.name)}">${esc(displayName(o.name))} · ${esc(raceName(o.race))} ${esc(className(o.class))}</option>`)
+    .join("");
+  const failed = joinError ? `<p class="ch-err">${esc(joinError)}</p>` : "";
+  return `<div class="ch-join"><label>Show ${esc(displayName(c.name))} as<select data-join-to>${options}</select></label>
+    <div class="ch-join-act"><button class="btn primary" type="button" data-join-go="${esc(c.name)}">Combine</button><button class="linkbtn muted" type="button" data-join-cancel>Cancel</button></div>${failed}</div>`;
+}
+
+function formerList(c) {
+  if (!c.former.length) return "";
+  const rows = c.former
+    .map((f) => `<li><span>${esc(displayName(f))}</span><button class="linkbtn muted" type="button" data-separate="${esc(f)}">Separate</button></li>`)
+    .join("");
+  const failed = joinError && !combining ? `<p class="ch-err">${esc(joinError)}</p>` : "";
+  return `<ul class="ch-former" aria-label="Combined names">${rows}</ul>${failed}`;
+}
+
 function charCard(c, withAccount) {
   const time = c.played || c.recorded;
   const played = time ? `${longDur(time)}${c.played ? "" : " recorded"}` : "–";
   const last = c.through ? `<b>${stampHtml(c.through * 1000, "", { tip: true })}</b>` : "<b>–</b>";
   const acct = withAccount && c.account ? `<span class="ch-acct">${esc(c.account)}</span>` : "";
+  const combine = data.chars.length > 1 && combining !== c.name ? `<button class="linkbtn muted" type="button" data-combine="${esc(c.name)}">Combine</button>` : "";
   return `<div class="ch-card" role="link" tabindex="0" data-pick="${esc(c.name)}" style="--cls:${CLASS_COLOR[c.class] || "var(--accent)"}">
-    <div class="ch-top"><span class="ch-name">${esc(displayName(c.name))}</span></div>
+    <div class="ch-top"><span class="ch-name">${esc(displayName(c.name))}</span>${combine}</div>
     <p class="ch-id">${esc(raceName(c.race))} ${esc(className(c.class))}${c.zone ? ` · ${esc(c.zone)}` : ""}${acct}</p>
+    ${formerList(c)}${combining === c.name ? joinPicker(c) : ""}
     <div class="ch-caps" data-caps="${esc(c.name)}"></div>
     <dl class="ch-facts">
       <div><dt>Played</dt><dd>${played}</dd></div>
@@ -392,13 +423,46 @@ function draw(body) {
   wireLevels(body);
   body.querySelectorAll("[data-pick]").forEach((row) => {
     const go = () => pick(row.dataset.pick);
-    row.onclick = go;
+    row.onclick = (e) => {
+      if (!e.target.closest("button, select, label")) go();
+    };
     row.onkeydown = (e) => {
-      if (e.key === "Enter" || e.key === " ") {
+      if (e.target === row && (e.key === "Enter" || e.key === " ")) {
         e.preventDefault();
         go();
       }
     };
+  });
+  const change = async (cmd, args) => {
+    try {
+      await invoke(cmd, args);
+      joinError = "";
+      combining = null;
+    } catch (e) {
+      joinError = String(e);
+    }
+    await load();
+    draw(body);
+  };
+  body.querySelectorAll("[data-combine]").forEach((b) => {
+    b.onclick = () => {
+      combining = b.dataset.combine;
+      joinError = "";
+      draw(body);
+    };
+  });
+  body.querySelectorAll("[data-join-cancel]").forEach((b) => {
+    b.onclick = () => {
+      combining = null;
+      joinError = "";
+      draw(body);
+    };
+  });
+  body.querySelectorAll("[data-join-go]").forEach((b) => {
+    b.onclick = () => change("join_characters", { former: b.dataset.joinGo, current: b.closest(".ch-join").querySelector("[data-join-to]").value });
+  });
+  body.querySelectorAll("[data-separate]").forEach((b) => {
+    b.onclick = () => change("separate_character", { former: b.dataset.separate });
   });
   const more = body.querySelector("#r-moves");
   if (more) {
@@ -414,9 +478,15 @@ function draw(body) {
   }
 }
 
+async function load() {
+  [data, account] = await Promise.all([invoke("roster"), invoke("account_goals").catch(() => null)]);
+}
+
 export async function render(body) {
   wireTips();
-  [data, account] = await Promise.all([invoke("roster"), invoke("account_goals").catch(() => null)]);
+  combining = null;
+  joinError = "";
+  await load();
   entering = true;
   draw(body);
 }

@@ -159,9 +159,11 @@ pub fn tallies(st: &Store, ch: u32) -> Arc<[Tally]> {
         return done.clone();
     }
     let mut tallies = with_facts(st, ch, false, scarlet::recap::tallies);
-    if let Some(name) = st.chars.get(ch as usize) {
-        Joins::read(&st.data_dir.join(name)).apply(&mut tallies);
+    let mut joins = Joins::default();
+    for dir in st.dirs.get(ch as usize).into_iter().flatten() {
+        joins.extend(Joins::read(dir));
     }
+    joins.apply(&mut tallies);
     let made: Arc<[Tally]> = Arc::from(tallies);
     st.tallies().insert(ch, made.clone());
     made

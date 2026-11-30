@@ -1457,6 +1457,33 @@ export function writeRenamed(wow, stage, now = Date.now(), { guid = true, was = 
   return all.map((s) => s.start);
 }
 
+export const SPLIT = { before: "Birch-Fixture", after: "Rowan-Fixture", account: "E2ESPLIT", guid: "Player-4242-0B0C0D0E" };
+
+/**
+ * The haul of `sales(now)` as an addon that recorded no GUIDs leaves it around a forced rename. "before": the first two
+ * sessions under the old name, whose table holds a GUID only with `guid`. "after": the character came back under the
+ * new name, so the addon made a second table for it beside the old one; with `guid` the addon recorded GUIDs by then,
+ * and the new table holds one and no `was`. The old chunks keep the old name, and the third session is the new name's.
+ * With `guid` and `was`, "after" is instead what an addon that recorded GUIDs leaves: the table moved to the new name,
+ * holds the GUID and lists the old name in `was`, and every chunk names the new name.
+ */
+export function writeSplit(wow, stage, now = Date.now(), { guid = false, was = false } = {}) {
+  const all = sales(now).sessions;
+  const name = (i) => (stage === "before" || (i < 2 && !was) ? SPLIT.before : SPLIT.after);
+  const sessions = stage === "before" ? all.slice(0, 2) : all;
+  const chunks = sessions.map((s, i) => chunk(i + 1, name(i), s.start, text(s.lines), i % 2 ? "txt" : "d64"));
+  const chars = stage === "before"
+    ? { [SPLIT.before]: { v: 1, ...(guid ? { guid: SPLIT.guid } : {}) } }
+    : was
+      ? { [SPLIT.after]: { v: 1, guid: SPLIT.guid, was: [SPLIT.before] } }
+      : { [SPLIT.before]: { v: 1 }, [SPLIT.after]: { v: 1, ...(guid ? { guid: SPLIT.guid } : {}) } };
+  const file = savedVariablesPath(wow, { account: SPLIT.account });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, ["", `ScarletDB = ${lua({ v: 1, seq: chunks.length, chunks, buf: [], chars })}`, ""].join("\n"));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return all.map((s) => s.start);
+}
+
 /** A SavedVariables store whose chunks carry character names that may not name a folder: one that climbs out of the
  * data folder with `..`, and one the game could never write. A good chunk beside them still exports. */
 export const ESCAPE = { name: "Good-Fixture", account: "E2EBAD" };

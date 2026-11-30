@@ -31,6 +31,10 @@ pub struct Book {
     /// Old name to the name it was renamed to, for every rename followed here.
     #[serde(default)]
     pub renamed: BTreeMap<String, String>,
+    /// Former name to the name it is shown as. Both folders stay and keep their own uploads; only what is shown and
+    /// totalled folds. Separate from `renamed`, which routes exports.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub joined: BTreeMap<String, String>,
     /// New name to the old name whose folder could not be moved yet: until it moves, the character keeps being
     /// recorded under the old name. Not saved; every export tries the move again.
     #[serde(skip)]
@@ -52,6 +56,13 @@ pub struct Seen {
     pub played: i64,
     /// The names the addon says this character held before, oldest first.
     pub was: Vec<String>,
+}
+
+/// What `Book::observe` did.
+#[derive(Default)]
+pub struct Observed {
+    pub moved: Vec<Rename>,
+    pub joined: Vec<Rename>,
 }
 
 enum Followed {
@@ -79,6 +90,17 @@ pub fn live(db: &Lua) -> BTreeSet<String> {
         .and_then(Lua::items)
         .unwrap_or_default()
         .iter()
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+/// Every key of `ScarletDB.chars` whose table holds a GUID.
+pub fn guided(db: &Lua) -> BTreeSet<String> {
+    db.get("chars")
+        .and_then(Lua::items)
+        .unwrap_or_default()
+        .iter()
+        .filter(|(_, ch)| ch.get("guid").and_then(Lua::as_str).is_some_and(is_guid))
         .map(|(name, _)| name.clone())
         .collect()
 }
@@ -187,37 +209,107 @@ impl Book {
             .map(|(g, _)| g.as_str())
     }
 
+    /// The name a character is shown as: `name` followed through every join.
+    pub fn resolve_joined(&self, name: &str) -> String {
+        let mut now = name;
+        for _ in 0..=self.joined.len() {
+            match self.joined.get(now) {
+                Some(next) => now = next,
+                None => break,
+            }
+        }
+        now.to_string()
+    }
+
+    /// Shows `former` as `current`. `current` may itself be joined: the join lands on the name it is shown as. A
+    /// name joined into `former` follows it. Returns the name `former` is shown as.
+    pub fn join(&mut self, out: &Path, former: &str, current: &str) -> Result<String, String> {
+        for name in [former, current] {
+            if !folder_name(name) || !out.join(name).join("payloads").is_dir() {
+                return Err(format!("{name} has no folder here"));
+            }
+        }
+        let shown = self.resolve_joined(current);
+        if shown == former {
+            return Err(if current == former {
+                format!("{former} cannot be joined to itself")
+            } else {
+                format!("{current} is already shown as {former}")
+            });
+        }
+        for to in self.joined.values_mut().filter(|t| **t == former) {
+            *to = shown.clone();
+        }
+        self.joined.insert(former.to_string(), shown.clone());
+        Ok(shown)
+    }
+
+    /// Shows `former` as its own character again.
+    pub fn separate(&mut self, former: &str) -> Result<(), String> {
+        self.joined
+            .remove(former)
+            .map(|_| ())
+            .ok_or_else(|| format!("{former} is not joined"))
+    }
+
     /// Takes in the GUIDs and former names a SavedVariables file holds. A GUID that was under another name, or a name
     /// in `was` that this PC kept data for, is a rename: what this PC keeps for the old name moves to the new one
     /// (see `follow`). A name that is a live key of `chars` is another character and stays. The GUID is recorded
     /// under the new name only once everything moved, so a move that failed is tried again by the next export; until
-    /// then the character keeps being recorded under the old name. `at` is when the name took the GUID; the caller
+    /// then the character keeps being recorded under the old name. When the new name already holds data of its own,
+    /// or the old name is still a key of `chars` that holds no GUID, the old name is joined to the new one instead
+    /// and the GUID settles. `at` is when the name took the GUID; the caller
     /// saves the book when it changed.
     pub fn observe(
         &mut self,
         out: &Path,
         seen: &[Seen],
         live: &BTreeSet<String>,
+        guided: &BTreeSet<String>,
         now: u64,
-    ) -> Vec<Rename> {
-        let mut moved = Vec::new();
+    ) -> Observed {
+        let mut done = Observed::default();
         for s in seen {
             self.renamed.remove(&s.name);
             self.pending.remove(&s.name);
-            let mut former: Vec<String> = Vec::new();
+            if self
+                .joined
+                .get(&s.name)
+                .and_then(|to| self.guid_of(&self.resolve_joined(to)))
+                .is_some_and(|g| g != s.guid)
+            {
+                self.joined.remove(&s.name);
+            }
+            let mut former: Vec<(String, bool)> = Vec::new();
             if let Some(h) = self.guids.get(&s.guid)
                 && h.name != s.name
             {
-                former.push(h.name.clone());
+                former.push((h.name.clone(), true));
             }
             for was in s.was.iter().rev() {
-                if !former.contains(was) {
-                    former.push(was.clone());
+                if !former.iter().any(|(f, _)| f == was) {
+                    former.push((was.clone(), false));
                 }
             }
             let mut settled = true;
-            for from in former {
-                if from == s.name || live.contains(&from) || self.resolve(&from) == s.name {
+            for (from, by_guid) in former {
+                if from == s.name
+                    || self.resolve(&from) == s.name
+                    || self.resolve_joined(&from) == s.name
+                {
+                    continue;
+                }
+                if live.contains(&from) {
+                    if by_guid
+                        && !guided.contains(&from)
+                        && out.join(&from).join("payloads").is_dir()
+                    {
+                        self.joined.insert(from.clone(), s.name.clone());
+                        done.joined.push(Rename {
+                            from,
+                            to: s.name.clone(),
+                        });
+                    }
                     continue;
                 }
                 let followed = follow(out, &from, &s.name);
@@ -226,15 +318,25 @@ impl Book {
                         for to in self.renamed.values_mut().filter(|t| **t == from) {
                             *to = s.name.clone();
                         }
+                        for to in self.joined.values_mut().filter(|t| **t == from) {
+                            *to = s.name.clone();
+                        }
+                        self.joined.remove(&from);
                         self.renamed.insert(from.clone(), s.name.clone());
                         if matches!(followed, Followed::Moved) {
-                            moved.push(Rename {
+                            done.moved.push(Rename {
                                 from,
                                 to: s.name.clone(),
                             });
                         }
                     }
-                    Followed::Conflict => settled = false,
+                    Followed::Conflict => {
+                        self.joined.insert(from.clone(), s.name.clone());
+                        done.joined.push(Rename {
+                            from,
+                            to: s.name.clone(),
+                        });
+                    }
                     Followed::Failed => {
                         settled = false;
                         self.pending.insert(s.name.clone(), from);
@@ -251,8 +353,26 @@ impl Book {
                 );
             }
         }
-        moved
+        self.joined.retain(|from, to| from != to);
+        done
     }
+}
+
+/// Shows `former` as `current` and saves the book, with exports held off. Returns the name `former` is shown as.
+pub fn join_names(out: &Path, former: &str, current: &str) -> Result<String, String> {
+    let _exclusive = crate::export::hold_exports();
+    let mut book = Book::load(out);
+    let shown = book.join(out, former, current)?;
+    book.save(out).map_err(|e| format!("{FILE}: {e}"))?;
+    Ok(shown)
+}
+
+/// Shows `former` as its own character again and saves the book, with exports held off.
+pub fn separate_name(out: &Path, former: &str) -> Result<(), String> {
+    let _exclusive = crate::export::hold_exports();
+    let mut book = Book::load(out);
+    book.separate(former)?;
+    book.save(out).map_err(|e| format!("{FILE}: {e}"))
 }
 
 fn follow(out: &Path, from: &str, to: &str) -> Followed {

@@ -1916,6 +1916,7 @@ fn render_digest(
     made: i64,
     sessions: Option<usize>,
     accounts: &BTreeMap<String, Vec<String>>,
+    joined: &BTreeMap<String, String>,
 ) -> String {
     let shown = web().filter(|w| w.upload);
     let mut root = serde_json::Map::new();
@@ -1991,6 +1992,13 @@ fn render_digest(
         lua_write(&a, 1, &mut out);
         out.push_str(",\n");
     }
+    if !joined.is_empty()
+        && let Ok(j) = serde_json::to_value(joined)
+    {
+        out.push_str("  joined = ");
+        lua_write(&j, 1, &mut out);
+        out.push_str(",\n");
+    }
     out.push_str("  chars = ");
     lua_write(&Value::Object(root), 1, &mut out);
     out.push_str(",\n}\n");
@@ -2002,13 +2010,15 @@ fn render_digest(
 /// and `first` for the level estimates, which are never trimmed), each character's `alts` and
 /// `days` and the top-level `accounts` (game account folder to its characters). Under 200 KB:
 /// when it would not be, each character keeps fewer sessions. A character of yours is no
-/// groupmate: it leaves `mates`.
+/// groupmate: it leaves `mates`. `joined` (former name to the name it is shown as) is written as the top-level
+/// `joined`.
 pub fn digest_lua_with(
     chars: &[(String, Overview)],
     made: i64,
     accounts: &BTreeMap<String, Vec<String>>,
+    joined: &BTreeMap<String, String>,
 ) -> String {
-    let mut text = render_digest(chars, made, None, accounts);
+    let mut text = render_digest(chars, made, None, accounts, joined);
     let mut keep = chars
         .iter()
         .map(|(_, o)| o.sessions.len())
@@ -2022,7 +2032,7 @@ pub fn digest_lua_with(
         } else {
             keep * 2 / 3
         };
-        text = render_digest(chars, made, Some(keep), accounts);
+        text = render_digest(chars, made, Some(keep), accounts, joined);
     }
     if trimmed && keep < DIGEST_SESSIONS {
         err!(

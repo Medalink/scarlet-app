@@ -6,6 +6,8 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "overview",
             "goals",
             "roster",
+            "join_characters",
+            "separate_character",
             "account_goals",
             "stats",
             "run_summary",

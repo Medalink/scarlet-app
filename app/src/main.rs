@@ -164,6 +164,8 @@ fn main() {
             ops::save_view,
             ops::set_open_with_wow,
             ops::set_group_by_account,
+            ops::join_characters,
+            ops::separate_character,
             ops::set_session_mode,
             ops::session_start,
             ops::session_stop,
