@@ -75,8 +75,17 @@ impl Local {
             }
         }
         let mut vendor = HashMap::new();
-        for row in st.events.iter().filter(|r| r.code == "I") {
-            if let [id, _, _, _, price, ..] = row.fields.as_slice()
+        for row in &st.events {
+            let sold = match (row.code.as_str(), row.fields.as_slice()) {
+                ("II", [id, _, _, _, _, _, price, ..]) => Some((id, price)),
+                ("I", [id, delta, place, _, price, ..])
+                    if place == "v" && delta.starts_with('-') =>
+                {
+                    Some((id, price))
+                }
+                _ => None,
+            };
+            if let Some((id, price)) = sold
                 && let (Ok(id), Ok(price)) = (id.parse::<i64>(), price.parse::<i64>())
                 && price > 0
             {

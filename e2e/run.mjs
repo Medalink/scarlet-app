@@ -134,24 +134,60 @@ const listenWebsite = () =>
     server.listen(0, "127.0.0.1", () => resolve({ server, seen, icons, url: `http://127.0.0.1:${server.address().port}` }));
   });
 
-const listenUploads = () =>
+const SPKI_ED25519 = Buffer.from("302a300506032b6570032100", "hex");
+
+const listenUploads = ({ market = null, scannedAt = null } = {}) =>
   new Promise((resolve) => {
     const parts = [];
+    const priceCalls = [];
+    const keys = new Map();
     const bodyOf = (request) =>
       new Promise((done) => {
         const pieces = [];
         request.on("data", (piece) => pieces.push(piece));
         request.on("end", () => done(Buffer.concat(pieces)));
       });
+    const signedOk = (request, body, url) => {
+      const key = keys.get(request.headers["scarlet-install"]);
+      if (!key || request.headers["scarlet-site"] !== request.headers.host.toLowerCase()) return false;
+      const message = [request.method, url.pathname, request.headers["scarlet-time"], crypto.createHash("sha256").update(body).digest("hex"), request.headers["scarlet-site"]].join("\n");
+      try {
+        return crypto.verify(null, Buffer.from(message), crypto.createPublicKey({ key: Buffer.concat([SPKI_ED25519, key]), format: "der", type: "spki" }), Buffer.from(request.headers["scarlet-signature"] ?? "", "base64"));
+      } catch {
+        return false;
+      }
+    };
     const server = http.createServer(async (request, answer) => {
       const body = await bodyOf(request);
-      const reply = (json) => {
+      const reply = (json, status = 200) => {
+        answer.statusCode = status;
         answer.setHeader("content-type", "application/json");
         answer.end(JSON.stringify(json));
       };
-      const route = request.url.replace("/api/v1", "");
-      if (route === "/installs") return reply({ install: { id: "e2e-install" } });
+      const url = new URL(request.url, "http://stand-in");
+      const route = url.pathname.replace("/api/v1", "");
+      if (route === "/installs") {
+        keys.set("e2e-install", Buffer.from(JSON.parse(body.toString()).public_key ?? "", "base64"));
+        return reply({ install: { id: "e2e-install" } });
+      }
       if (route === "/installs/me") return reply({ linked: true, characters: 1 });
+      if (market && route.startsWith("/installs/me/item-values")) {
+        const signed = signedOk(request, body, url);
+        priceCalls.push({ route, query: url.search, signed });
+        if (!signed) return reply({ error: { code: "bad_signature", message: "The signature does not match." } }, 401);
+        if (route === "/installs/me/item-values") {
+          const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean).map(Number);
+          if (ids.length > 500) return reply({ error: { code: "too_many_ids", message: "At most 500 ids." } }, 422);
+          return reply({ scanned_at: scannedAt, credit: { name: "AHledger", url: "https://ahledger.example" }, values: ids.filter((id) => market.has(id)).map((id) => ({ item_id: id, ...market.get(id) })) });
+        }
+        const days = /^\/installs\/me\/item-values\/(\d+)\/days$/.exec(route);
+        if (days) {
+          const item = Number(days[1]);
+          const now = market.get(item)?.copper;
+          const day = (n) => new Date(Date.now() - (29 - n) * 86_400_000).toISOString().slice(0, 10);
+          return reply({ item_id: item, days: now == null ? [] : Array.from({ length: 30 }, (_, n) => ({ day: day(n), copper: Math.round(now * (0.8 + 0.4 * Math.abs(Math.sin(n / 4)))) })) });
+        }
+      }
       if (route === "/upload/sync") return reply({ match: false });
       if (route === "/upload/manifest") return reply({ need: JSON.parse(zlib.zstdDecompressSync(body).toString()).parts.map((part) => part.id) });
       if (route === "/upload/parts") {
@@ -164,7 +200,7 @@ const listenUploads = () =>
       answer.statusCode = 404;
       return answer.end("{}");
     });
-    server.listen(0, "127.0.0.1", () => resolve({ server, parts, url: `http://127.0.0.1:${server.address().port}` }));
+    server.listen(0, "127.0.0.1", () => resolve({ server, parts, priceCalls, url: `http://127.0.0.1:${server.address().port}` }));
   });
 
 const listenRenames = () =>
@@ -2416,6 +2452,69 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the Professions view reads market values from the website over a request signed on the path alone, credits them and draws an item's 30 day price",
+    async run(ctx) {
+      const s = ctx.site.prices;
+      const credential = `Scarlet e2e prices ${process.pid}`;
+      const settingsFile = path.join(s.home, "settings.json");
+      fs.mkdirSync(s.home, { recursive: true });
+      writeGatherer(s.wow, ctx.now);
+      expectEqual("exporting the gatherer fixture", exportSite(ctx, s).code, 0);
+      const market = new Map([
+        [2447, { copper: 120, from: "market" }],
+        [2450, { copper: 300, from: "market" }],
+        [2771, { copper: 500, from: "market" }],
+        [6358, { copper: 70, from: "vendor" }],
+        [2589, { copper: 150, from: "market" }],
+        [2996, { copper: 600, from: "market" }],
+      ]);
+      const uploads = await listenUploads({ market, scannedAt: new Date(ctx.now - 2 * 3_600_000).toISOString() });
+      fs.writeFileSync(settingsFile, JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: true, server: uploads.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true, env: { SCARLET_UPLOAD_CRED: credential } }).catch((error) => {
+        uploads.server.close();
+        throw error;
+      });
+      const invoke = (command, args = {}) => app.evaluate(`(async () => JSON.stringify(await (await import("/bridge.js")).invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})))()`).then(JSON.parse);
+      try {
+        await booted(app);
+        await selectCharacter(app, gatherer(ctx.now).name);
+        await app.evaluate(`(async () => (await import("/bridge.js")).invoke("upload_now"))()`);
+        await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${JSON.stringify(gatherer(ctx.now).name)} && c.last_sync > 0))()`, "the gatherer is uploaded and the install registered", 30000);
+        await open(app, "professions", /All professions/, null, "professions");
+        await allTime(app);
+        await app.evaluate(`[...document.querySelectorAll("#body .pf-prices button")].find((b) => b.textContent === "Refresh")?.click()`);
+        await app.until(`/Prices from AHledger/.test(document.querySelector("#body .pf-prices")?.innerText ?? "")`, "the credit line", 15000);
+        const line = await app.evaluate(`document.querySelector("#body .pf-prices").innerText.replace(/\\s+/g, " ")`);
+        expectMatch("the credit line", line, /^Prices from AHledger .*· Scanned 2 hours ago/);
+        expectEqual("every item-values request was signed over the path alone", uploads.priceCalls.filter((c) => !c.signed), []);
+        const first = uploads.priceCalls.find((c) => c.route === "/installs/me/item-values");
+        if (!first || !/^\?ids=\d+(,\d+)*$/.test(first.query)) throw mismatch("the id list of the first price request", "?ids=...", JSON.stringify(first));
+        expectEqual("ids in each price request", uploads.priceCalls.filter((c) => c.route === "/installs/me/item-values").every((c) => c.query.slice(5).split(",").length <= 500), true);
+        const values = await invoke("item_values_get", { ids: [2450, 6358, 2770] });
+        expectEqual("market, website vendor and own vendor values", [values[2450], values[6358], values[2770]].map((v) => [v.copper, v.source]), [[300, "market"], [70, "site_vendor"], [150, "own_vendor"]]);
+        const all = await professionsView(app, ctx, "all");
+        expectEqual("figures at website prices differ from the offline ones", [all.figs.worth, all.figs.cost, all.figs.profit, all.figs.total], [19530, 1800, 1800, 21330]);
+        await app.viewport(1280, 840);
+        await app.screenshot(path.join(ctx.dir, "professions-website-prices-1280.png"), { clip: { x: 0, y: 0, width: 1280, height: 840 } });
+        await openProfessions(app, "herb");
+        await app.evaluate(`document.querySelectorAll("#body .pf-table tbody tr")[0].click()`);
+        await app.until(`/Market price, last 30 days/.test(document.querySelector("#body .pf-detail")?.innerText ?? "") && document.querySelector("#body .pf-detail svg")`, "the item's 30 day price chart", 15000);
+        expectEqual("the 30 day chart has a line per day drawn", await app.evaluate(`document.querySelector("#body .pf-detail svg") !== null`), true);
+        await app.evaluate(`document.querySelector("#body .pf-detail").scrollIntoView({ block: "start" })`);
+        await app.screenshot(path.join(ctx.dir, "professions-item-website-1280.png"), { clip: { x: 0, y: 0, width: 1280, height: 840 } });
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+        await new Promise((done) => {
+          const child = spawn(ctx.cli, ["upload", "forget-identity", "--out", s.out, "--settings", settingsFile], { env: { ...process.env, SCARLET_UPLOAD_CRED: credential }, timeout: 60_000, windowsHide: true });
+          child.on("close", done);
+        });
+        uploads.server.close();
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "the Professions view opens a zone in the Map view with its best places numbered by gold an hour",
     async run(ctx) {
       const accent = `(() => {
@@ -2560,7 +2659,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), prices: site(path.join(dir, "prices")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

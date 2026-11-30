@@ -209,6 +209,7 @@ impl Client {
     ) -> Result<Reply> {
         let full = format!("{API}{path}");
         let url = format!("{}{full}", self.site);
+        let signed_path = full.split('?').next().unwrap_or(&full).to_string();
         let bytes: &[u8] = body.map_or(&[][..], |b| b.1);
         let body_hash = hex(&Sha256::digest(bytes));
         let (mut net_tries, mut rate_tries, mut replays) = (0, 0, 0);
@@ -223,11 +224,14 @@ impl Client {
                     .install
                     .clone()
                     .ok_or_else(|| Error::local("this install is not registered"))?;
-                let id = format!("{method}\n{full}\n{body_hash}");
+                let id = format!("{method}\n{signed_path}\n{body_hash}");
                 let last = self.signed_at.get(&id).copied();
                 let time = last.map_or(now(), |l| (l + 1).max(now()));
                 self.signed_at.insert(id, time);
-                let message = format!("{method}\n{full}\n{time}\n{body_hash}\n{}", self.site_host);
+                let message = format!(
+                    "{method}\n{signed_path}\n{time}\n{body_hash}\n{}",
+                    self.site_host
+                );
                 let sig = STANDARD.encode(key.sign(message.as_bytes()).to_bytes());
                 headers.push(("Scarlet-Install", install));
                 headers.push(("Scarlet-Time", time.to_string()));

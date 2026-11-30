@@ -1143,6 +1143,7 @@ export function writeSales(wow, now = Date.now()) {
 const FISH_SPELL = 7620;
 const GATHER_SPELLS = { herb: 2366, ore: 2575 };
 const GOODS = { herb: 2447, bloom: 2450, ore: 2770, tin: 2771, fish: 6358, linen: 2589, bolt: 2996, mantle: 3000 };
+const GATHER_SELLS = { [GOODS.herb]: 100, [GOODS.bloom]: 250, [GOODS.ore]: 150, [GOODS.tin]: 400, [GOODS.fish]: 60, [GOODS.linen]: 130, [GOODS.bolt]: 520, [GOODS.mantle]: 900 };
 const GATHER_NAMES = [
   [GOODS.herb, "Fixture Herb"],
   [GOODS.bloom, "Fixture Bloom"],
@@ -1154,7 +1155,7 @@ const GATHER_NAMES = [
   [GOODS.mantle, "Fixture Mantle"],
 ];
 
-const gatherAt = (from, { map, x, y, kind, count, every, item, qty, price, node, up = null }) =>
+const gatherAt = (from, { map, x, y, kind, count, every, item, qty, node, up = null }) =>
   Array.from({ length: count }, (_, n) => {
     const at = from + 2 + n * every;
     const loot = at + (kind === "fish" ? 9 : 1);
@@ -1162,7 +1163,7 @@ const gatherAt = (from, { map, x, y, kind, count, every, item, qty, price, node,
       [at - 1, "P", map, x, y, 0],
       ...(kind === "fish" ? [[at, "C", FISH_SPELL, ""], [at + 8, "CH", FISH_SPELL, 8]] : [[at, "C", GATHER_SPELLS[kind], 1.5]]),
       [loot, "LO", "g", node, 1, `${item}x${qty}`, 0],
-      [loot, "I", item, qty, "l", node, price],
+      [loot, "I", item, qty, "l"],
       ...(up && up.at === n ? [[loot + 1, "SL", up.line, up.rank, 300, 0, "c"]] : []),
     ];
   }).flat();
@@ -1172,13 +1173,14 @@ const gathererSession = (start, lines) =>
     [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
     [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
     ...GATHER_NAMES.map(([id, name]) => [1, "IN", id, name]),
+    ...GATHER_NAMES.map(([id]) => [1, "II", id, 7, 0, "", 1, 0, GATHER_SELLS[id], 0, 20]),
     ...lines.sort((a, b) => a[0] - b[0]),
   ]);
 
-const craftAt = (from, { recipe, item, count, price, every = 10 }) =>
+const craftAt = (from, { recipe, item, count, every = 10 }) =>
   Array.from({ length: count }, (_, n) => {
     const at = from + n * every;
-    return [[at, "CB"], [at + 3, "CR", item, 1, 0, 0, recipe, 0], [at + 3, "I", item, 1, "c", "", price]];
+    return [[at, "CB"], [at + 3, "CR", item, 1, 0, 0, recipe, 0], [at + 3, "I", item, 1, "c"]];
   }).flat();
 
 /**
@@ -1196,23 +1198,23 @@ export const gatherer = (now = Date.now()) => ({
       [1, "SL", 182, 1, 300, 0, "s"],
       [1, "SL", 186, 1, 300, 0, "s"],
       [1, "SL", 356, 1, 300, 0, "s"],
-      ...gatherAt(10, { map: ELWYNN, x: 3410, y: 6270, kind: "herb", count: 16, every: 25, item: GOODS.herb, qty: 2, price: 100, node: 1617, up: { at: 4, line: 182, rank: 2 } }),
-      ...gatherAt(400, { map: WESTFALL, x: 5230, y: 4410, kind: "herb", count: 16, every: 25, item: GOODS.bloom, qty: 1, price: 250, node: 1618 }),
-      ...gatherAt(800, { map: WESTFALL, x: 3070, y: 7120, kind: "ore", count: 12, every: 40, item: GOODS.tin, qty: 1, price: 400, node: 1731, up: { at: 6, line: 186, rank: 2 } }),
-      ...gatherAt(1260, { map: ELWYNN, x: 4620, y: 3150, kind: "ore", count: 7, every: 40, item: GOODS.ore, qty: 1, price: 150, node: 1732 }),
-      ...gatherAt(1520, { map: WESTFALL, x: 6100, y: 5300, kind: "fish", count: 12, every: 30, item: GOODS.fish, qty: 1, price: 60, node: 180 }),
+      ...gatherAt(10, { map: ELWYNN, x: 3410, y: 6270, kind: "herb", count: 16, every: 25, item: GOODS.herb, qty: 2, node: 1617, up: { at: 4, line: 182, rank: 2 } }),
+      ...gatherAt(400, { map: WESTFALL, x: 5230, y: 4410, kind: "herb", count: 16, every: 25, item: GOODS.bloom, qty: 1, node: 1618 }),
+      ...gatherAt(800, { map: WESTFALL, x: 3070, y: 7120, kind: "ore", count: 12, every: 40, item: GOODS.tin, qty: 1, node: 1731, up: { at: 6, line: 186, rank: 2 } }),
+      ...gatherAt(1260, { map: ELWYNN, x: 4620, y: 3150, kind: "ore", count: 7, every: 40, item: GOODS.ore, qty: 1, node: 1732 }),
+      ...gatherAt(1520, { map: WESTFALL, x: 6100, y: 5300, kind: "fish", count: 12, every: 30, item: GOODS.fish, qty: 1, node: 180 }),
       [1900, "ES"],
     ]),
     gathererSession(noonDaysAgo(now, 1), [
       [1, "SL", 182, 2, 300, 0, "s"],
       [1, "SL", 197, 1, 300, 0, "s"],
       [2, "RQ", 2963, GOODS.bolt, 1, 1, `${GOODS.linen}:2`, 0, 1],
-      [3, "I", GOODS.linen, 12, "l", 113, 130],
-      ...gatherAt(10, { map: WESTFALL, x: 5230, y: 4410, kind: "herb", count: 10, every: 25, item: GOODS.bloom, qty: 1, price: 250, node: 1618 }),
+      [3, "I", GOODS.linen, 12, "l"],
+      ...gatherAt(10, { map: WESTFALL, x: 5230, y: 4410, kind: "herb", count: 10, every: 25, item: GOODS.bloom, qty: 1, node: 1618 }),
       [300, "TS", 1, 197],
-      ...craftAt(310, { recipe: 2963, item: GOODS.bolt, count: 6, price: 520 }),
+      ...craftAt(310, { recipe: 2963, item: GOODS.bolt, count: 6 }),
       [364, "SL", 197, 2, 300, 0, "c"],
-      ...craftAt(380, { recipe: 3001, item: GOODS.mantle, count: 2, price: 900 }),
+      ...craftAt(380, { recipe: 3001, item: GOODS.mantle, count: 2 }),
       [420, "I", GOODS.herb, -6, "v", 54, 100],
       [421, "I", GOODS.ore, -4, "v", 54, 150],
       [500, "ES"],
