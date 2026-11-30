@@ -500,10 +500,8 @@ export function routeBand(map, { art = null, size = [270, 120] } = {}) {
   const boxH = boxW / aspect;
   let k = 1;
   if (map.points.length === 0) {
-    const wide = size[0] / size[1];
-    const vw = Math.min(boxW, boxH * wide);
-    const vh = vw / wide;
-    root.setAttribute("viewBox", `${((boxW - vw) / 2).toFixed(1)} ${((boxH - vh) / 2).toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
+    root.setAttribute("preserveAspectRatio", "xMidYMid slice");
+    root.setAttribute("viewBox", `0 0 ${boxW.toFixed(1)} ${boxH.toFixed(1)}`);
   } else if (map.points.length < 4) {
     return root;
   } else {

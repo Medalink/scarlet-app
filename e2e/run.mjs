@@ -532,6 +532,11 @@ const bandCards = (app) =>
       lines: c.querySelectorAll(".sb-route .rt-line polyline").length,
       marks: c.querySelectorAll(".sb-route circle, .sb-route rect").length,
       image: c.querySelector(".sb-route image[data-map]")?.dataset.map ?? null,
+      covered: (() => {
+        const picture = c.querySelector(".sb-route image[data-map]")?.getBoundingClientRect();
+        const band = c.querySelector(".sb-map").getBoundingClientRect();
+        return !!picture && picture.left <= band.left + 1 && picture.top <= band.top + 1 && picture.right >= band.right - 1 && picture.bottom >= band.bottom - 1;
+      })(),
       when: words(c.querySelector(".sb-when")),
       title: words(c.querySelector(".sb-title")),
       chars: [...c.querySelectorAll(".sb-chars > span")].map(words),
@@ -1919,7 +1924,9 @@ const CHECKS = [
       expectEqual("the routed card's survey picture", routed.image, String(ELWYNN));
       if (routed.lines < 1) throw mismatch("the route lines of the routed card", "one or more", String(routed.lines));
       expectMatch("the zone label", routed.zone, /^Elwynn Forest$/);
-      expectEqual("a card with no route shows its zone's survey sheet with no route marks and the zone label", [cards[2].lines, cards[2].marks, cards[2].image, cards[2].zone], [0, 0, String(ELWYNN), "Elwynn Forest"]);
+      expectEqual("a card with no route shows its zone's survey sheet over the whole band with no route marks and the zone label", [cards[2].lines, cards[2].marks, cards[2].image, cards[2].covered, cards[2].zone], [0, 0, String(ELWYNN), true, "Elwynn Forest"]);
+      expectEqual("a card with no route that spent most of its time on a map with no sheet shows the sheet of the zone that has one", [cards[1].lines, cards[1].marks, cards[1].image, cards[1].covered], [0, 0, String(ELWYNN), true]);
+      expectMatch("and its label still names the zone it spent the most time in", cards[1].zone, /^Folder Land/);
       if (routed.marks < 2) throw mismatch("the start ring and end diamond of the routed card", "two or more", String(routed.marks));
       expectEqual("the five players shown", routed.mates.length, 5);
       expectEqual("the players shown in order", routed.mates, ["Arlo Testwick", "Nima Samplet", "Ila Sampler", "Kesh Dummer", "Pell Example"]);

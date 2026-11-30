@@ -275,7 +275,7 @@ export const BAND_MATES = [
   ["Cap-Lane", "WARRIOR", 20, 0, 0],
 ];
 
-const bandSession = (day, { offset = 0, run = GRIND_RUN, level = 20, kills = 0, route = false, coin = [], mates = [] }) => {
+const bandSession = (day, { offset = 0, run = GRIND_RUN, level = 20, kills = 0, route = false, coin = [], mates = [], elwynnFrom = 1 }) => {
   const rows = Array.from({ length: kills }, (_, k) => [100 * (k + 1), [["K", 6, 1], ["X", BAND_XP_PER_KILL, 360, 1400, "k", 6]]]).flatMap(([at, row]) => row.map((r) => [at, ...r]));
   const lines = [
     ...(route ? walk(2, ELWYNN, longWalk) : []),
@@ -290,10 +290,11 @@ const bandSession = (day, { offset = 0, run = GRIND_RUN, level = 20, kills = 0, 
   ].sort((a, b) => a[0] - b[0]);
   return session(BAND_START + offset + day * GRIND_DAY, [
     [0, "S", "1.15.8", "WARRIOR", "Human", level, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 100000, 60],
-    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    ...(elwynnFrom > 1 ? [[1, "Z", FOLDER_MAP, 0, "none", 0, "Folder Land", "Folder Land"]] : []),
+    [elwynnFrom, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
     ...lines,
     [run, "ES"],
-  ]);
+  ].sort((a, b) => a[0] - b[0]));
 };
 
 /**
@@ -308,14 +309,14 @@ export const BAND = {
 
 /**
  * A character at the level cap with three sessions that earn money: 20 minutes on the day it shares with `BAND`, a
- * gain with no route, and a loss.
+ * gain with no route that spends its first 1000 seconds on a map with no dark sheet, and a loss.
  */
 export const CAP = {
   name: "Cap-Lane",
   account: "E2ECAP",
   sessions: [
     bandSession(1, { offset: ALT_OFFSET, run: ALT_RUN, level: 60, coin: [[300, 24000]] }),
-    bandSession(2, { level: 60, coin: [[300, 40000], [700, 13700], [900, -12350]] }),
+    bandSession(2, { level: 60, coin: [[300, 40000], [700, 13700], [900, -12350]], elwynnFrom: 1000 }),
     bandSession(3, { level: 60, route: true, coin: [[300, 5000], [900, -45000]] }),
   ],
 };
