@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-professions-places"
+description = "Enables the professions_places command without any pre-configured scope."
+commands.allow = ["professions_places"]
+
+[[permission]]
+identifier = "deny-professions-places"
+description = "Denies the professions_places command without any pre-configured scope."
+commands.deny = ["professions_places"]

@@ -1479,6 +1479,27 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the Map view keeps its layers and draws nothing of the best places until that layer is switched on",
+    async run(ctx) {
+      const layerButtons = `[...document.querySelectorAll("#body .map-layers button")].map((b) => [b.textContent.trim(), b.getAttribute("aria-pressed")])`;
+      const plain = running(ctx);
+      await selectCharacter(plain, TESTA);
+      await open(plain, "map", /Elwynn Forest 2m 9s Westfall 2m 4s/);
+      expectEqual(
+        "the layer buttons of the plain Map view, the best places layer off",
+        await plain.evaluate(layerButtons),
+        [["Paths", "true"], ["Flights and teleports", "true"], ["Deaths", "true"], ["Creatures met", "false"], ["Gathering and fishing", "true"], ["NPCs", "false"], ["Quests", "false"], ["Discovered", "true"], ["Camps", "true"], ["Names", "true"], ["Best places", "false"]],
+      );
+      expectEqual("the best places note on the plain Map view", await plain.evaluate(`document.querySelector("#body .map-best").hidden`), true);
+      await plain.evaluate(`[...document.querySelectorAll("#body .map-layers button")].find((b) => b.textContent.trim() === "Best places").click()`);
+      await plain.until(`!document.querySelector("#body .map-best").hidden`, "the note under the best places layer");
+      expectEqual("the note for a character with no gathering", await plain.evaluate(`document.querySelector("#body .map-best").textContent`), "No places recorded for All professions, 30 days");
+      await plain.evaluate(`[...document.querySelectorAll("#body .map-layers button")].find((b) => b.textContent.trim() === "Best places").click()`);
+      expectEqual("exceptions, console errors and failed requests of the plain Map view", plain.problems, []);
+    },
+  },
+  {
+    lane: "app",
     name: "the Character page leads with progress to the level cap and a Records row, and a session page shows its pace",
     async run(ctx) {
       const app = running(ctx);
@@ -2390,6 +2411,51 @@ const CHECKS = [
         await scrollTo("#body .pf-detail");
         await shoot("item", width, height);
       }
+      expectEqual("exceptions, console errors and failed requests", app.problems, []);
+    },
+  },
+  {
+    lane: "app",
+    name: "the Professions view opens a zone in the Map view with its best places numbered by gold an hour",
+    async run(ctx) {
+      const accent = `(() => {
+        const canvas = document.querySelector("#map-canvas");
+        const px = canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height).data;
+        let n = 0;
+        for (let i = 0; i < px.length; i += 4) if (px[i] > 240 && px[i + 1] < 70 && px[i + 2] > 70 && px[i + 2] < 100 && px[i + 3] > 250) n++;
+        return n;
+      })()`;
+      const layerButtons = `[...document.querySelectorAll("#body .map-layers button")].map((b) => [b.textContent.trim(), b.getAttribute("aria-pressed")])`;
+      const app = await gathererApp(ctx);
+      const herb = await professionsView(app, ctx, "herb");
+      await openProfessions(app, "herb");
+      await app.until(`document.querySelectorAll("#body .pf-map .pf-pin").length > 0 && document.querySelector("#body .pf-open")`, "the zone's sheet with its link to the Map");
+      await app.evaluate(`document.querySelector("#body .pf-open").click()`);
+      await app.until(`document.querySelector("#nav .item.active")?.dataset.key === "map" && document.querySelector("#body[data-ready='1'] .map-best:not([hidden])")`, "the Map view opened on the zone");
+      expectEqual("the route", await app.evaluate(`location.hash`), `#map/${herb.places[0].map}`);
+      expectEqual("the open zone, marked in the list of maps", await text(app, "#body .map-item.active"), [herb.places[0].zone]);
+      expectEqual("the best places layer", (await app.evaluate(layerButtons)).find(([name]) => name === "Best places")[1], "true");
+      expectEqual("the note", await app.evaluate(`document.querySelector("#body .map-best").textContent`), "Best places for Herbalism, All time. 1 of 2 are on this map");
+      await app.until(`document.querySelector("#map-canvas").width > 0`, "the canvas sized");
+      for (const [width, height] of [[1280, 840], [960, 620]]) {
+        await app.viewport(width, height);
+        await app.until(`document.querySelector("#map-canvas").clientWidth > 300`, "the canvas follows the window");
+        const withPin = await app.evaluate(accent);
+        await app.screenshot(path.join(ctx.dir, `map-best-${width}.png`), { clip: { x: 0, y: 0, width, height } });
+        await app.evaluate(`[...document.querySelectorAll("#body .map-layers button")].find((b) => b.textContent.trim() === "Best places").click()`);
+        await app.until(`document.querySelector("#body .map-best").hidden`, "the layer switched off");
+        const without = await app.evaluate(accent);
+        if (withPin - without < 100) throw mismatch("scarlet pixels the best place's pin adds", "at least 100", `${withPin} with, ${without} without`);
+        await app.evaluate(`[...document.querySelectorAll("#body .map-layers button")].find((b) => b.textContent.trim() === "Best places").click()`);
+        await app.until(`!document.querySelector("#body .map-best").hidden`, "the layer switched back on");
+      }
+      await app.evaluate(`location.hash = "map/1438"`);
+      await app.until(`document.querySelector("#body")?.dataset.route === "map/1438" && document.querySelector("#body[data-ready='1'] .map-best:not([hidden])")`, "a zone with no walked path and none of the places");
+      expectEqual("the zone with none of the places, listed and open", (await text(app, "#body .map-item.active")).length, 1);
+      expectEqual("the note for a zone with none of the places", await app.evaluate(`document.querySelector("#body .map-best").textContent`), "Best places for Herbalism, All time. 0 of 2 are on this map");
+      await app.evaluate(`location.hash = "map"`);
+      await app.until(`document.querySelector("#body")?.dataset.route === "map" && document.querySelector("#body[data-ready='1']")`, "the plain Map route");
+      expectEqual("the plain route does not turn the best places on", await app.evaluate(`document.querySelector("#body .map-best:not([hidden])") === null`), true);
       expectEqual("exceptions, console errors and failed requests", app.problems, []);
     },
   },

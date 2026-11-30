@@ -95,7 +95,6 @@ fn item_name(st: &Store, item: i64) -> String {
         .unwrap_or_else(|| format!("Item {item}"))
 }
 
-/// The value of one unit of a reagent. Today it is the value of any item, so a vendor buy price can be added here.
 fn reagent_value(item: i64, site: &Site, local: &Local) -> Option<i64> {
     prices::value_of(item, site, local).map(|v| v.copper)
 }
@@ -398,7 +397,6 @@ impl Model<'_> {
         }
     }
 
-    /// The places of a tab, best gold per hour first. Places with under five minutes of time sort last, by worth.
     fn places(&self, tab: &Tab) -> Vec<PlaceOut> {
         let mut out: Vec<PlaceOut> = self
             .place_aggs(tab)
@@ -1163,6 +1161,73 @@ pub async fn profession_item(
             let (since, _) = since_of(&period, chrono::Utc::now().timestamp_millis());
             let scope = scope_of(st, ch.as_deref());
             Model::build(st, &scope, since).detail(&Tab::parse(&tab), item, crafted)
+        })
+    })
+    .await
+}
+
+#[derive(Serialize)]
+pub struct Pin {
+    rank: usize,
+    kind: String,
+    profession: String,
+    x: f64,
+    y: f64,
+    attempts: i64,
+    secs: i64,
+    worth: i64,
+    rate: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub struct Pins {
+    zone: String,
+    tab: String,
+    total: usize,
+    pins: Vec<Pin>,
+}
+
+/// The places of a tab on one map, each numbered by its rank among all the places of that tab.
+#[tauri::command]
+pub async fn professions_places(
+    app: AppHandle,
+    ch: Option<String>,
+    period: String,
+    tab: String,
+    map: u32,
+) -> Pins {
+    blocking(move || {
+        with_store(&app, |st| {
+            let (since, _) = since_of(&period, chrono::Utc::now().timestamp_millis());
+            let scope = scope_of(st, ch.as_deref());
+            let tab = Tab::parse(&tab);
+            let places = Model::build(st, &scope, since).places(&tab);
+            let name = match &tab {
+                Tab::All => "All professions",
+                Tab::Gather(kind) => gather_name(kind),
+                Tab::Craft(_) => "",
+            };
+            Pins {
+                zone: map_name(st, map),
+                tab: name.to_string(),
+                total: places.len(),
+                pins: places
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.map == map)
+                    .map(|(i, p)| Pin {
+                        rank: i + 1,
+                        kind: p.kind,
+                        profession: p.profession,
+                        x: p.x,
+                        y: p.y,
+                        attempts: p.attempts,
+                        secs: p.secs,
+                        worth: p.worth,
+                        rate: p.rate,
+                    })
+                    .collect(),
+            }
         })
     })
     .await

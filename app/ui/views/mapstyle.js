@@ -652,14 +652,33 @@ export function drawMark(ctx, kind, x, y) {
   else if (kind === "teleport") ring(() => { ctx.beginPath(); ctx.arc(0, 0, 3.6, 0, 6.3); }, "rgba(255,107,142,0.95)", 1.4);
   else if (kind === "paths") ring(() => { ctx.beginPath(); ctx.moveTo(-5, 3.5); ctx.quadraticCurveTo(-1, -6, 1, 0); ctx.quadraticCurveTo(3, 4, 5, -3.5); }, "rgb(255,45,85)", 1.5);
   else if (kind === "met") { const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 5.5); g.addColorStop(0, `rgba(${FG},0.9)`); g.addColorStop(1, `rgba(${FG},0)`); ctx.fillStyle = g; ctx.fillRect(-6, -6, 12, 12); }
+  else if (kind === "best") ring(() => { ctx.beginPath(); ctx.arc(0, 0, 4.6, 0, 6.3); }, "rgb(255,45,85)", 1.6);
   else if (kind === "names") ring(() => { ctx.beginPath(); ctx.moveTo(-4.5, -2.5); ctx.lineTo(4.5, -2.5); ctx.moveTo(-4.5, 2.5); ctx.lineTo(2, 2.5); }, `rgba(${FG},0.85)`, 1.4);
   ctx.restore();
 }
 
 export const LAYERS = [
   ["paths", "Paths"], ["travel", "Flights and teleports"], ["deaths", "Deaths"], ["met", "Creatures met"], ["gather", "Gathering and fishing"],
-  ["people", "NPCs"], ["quests", "Quests"], ["found", "Discovered"], ["camps", "Camps"], ["names", "Names"],
+  ["people", "NPCs"], ["quests", "Quests"], ["found", "Discovered"], ["camps", "Camps"], ["names", "Names"], ["best", "Best places"],
 ];
+
+function drawPin(ctx, x, y, rank) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.beginPath();
+  ctx.arc(0, 0, 11, 0, 6.3);
+  ctx.fillStyle = rank === 1 ? "rgb(255,45,85)" : "rgba(20,20,22,0.88)";
+  ctx.fill();
+  ctx.strokeStyle = rank === 1 ? "rgb(255,45,85)" : `rgb(${FG})`;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = rank === 1 ? DARK : `rgb(${FG})`;
+  ctx.font = '700 11px "Sofia Sans", "Bahnschrift", sans-serif';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(String(rank), 0, 0.5);
+  ctx.restore();
+}
 
 // The walked lines, always, in scarlet: thin lines that add up where routes are shared. Under
 // them the faint heat of where creatures were met; over them whichever layers `on` switches.
@@ -727,5 +746,6 @@ export function drawLayers(ctx, data, X, Y, on = {}, labels = [], o = {}) {
   if (on.found) for (const f of data.found || []) drawMark(ctx, "found", X(f.x), Y(f.y));
   if (on.camps) marks(data.camps, "camp");
   if (on.deaths) marks(data.deaths, "death");
+  if (on.best) for (const p of [...(data.best || [])].reverse()) drawPin(ctx, X(p.x), Y(p.y), p.rank);
   ctx.restore();
 }

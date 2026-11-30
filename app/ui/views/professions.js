@@ -40,6 +40,24 @@ const savePeriod = (key) => {
   } catch {}
 };
 
+const TAB_KEY = "scarlet.professionsTab";
+
+/** The period and tab the Professions view last showed, which the Map view's best places layer ranks by. */
+export function placesScope() {
+  let tab = "all";
+  try {
+    tab = localStorage.getItem(TAB_KEY) || "all";
+  } catch {}
+  const period = readPeriod();
+  return { period, tab, periodLabel: PERIODS.find(([key]) => key === period)[1] };
+}
+
+const saveTab = (key) => {
+  try {
+    localStorage.setItem(TAB_KEY, key.startsWith("c") ? "all" : key);
+  } catch {}
+};
+
 let ui = { key: "", pSort: "rate", pPage: 0, pSel: null, iKey: null, iDir: -1, iQ: "", iPage: 0, sel: null };
 
 function resetUi(key) {
@@ -296,7 +314,9 @@ async function mapBox(sorted, selected, pick, openmap, token) {
   const box = el("div", "pf-map");
   const here = sorted.map((p, i) => ({ p, rank: i + 1 })).filter((x) => x.p.map === selected.map);
   const head = el("div", "pf-map-h");
-  head.append(elText("b", "", selected.zone), elText("span", "dim", `${num(here.length)} of ${plural(sorted.length, "place", "places")}`));
+  const open = elText("a", "pf-open", "Open in Map");
+  open.href = `#map/${selected.map}`;
+  head.append(elText("b", "", selected.zone), elText("span", "dim", `${num(here.length)} of ${plural(sorted.length, "place", "places")}`), open);
   const frame = el("div", "pf-mapbox");
   box.append(head, frame);
   const art = await artFor(selected.map, openmap);
@@ -605,6 +625,7 @@ export async function render(body, sub) {
   alive = token;
   const tabKey = sub && sub !== "all" ? decodeURIComponent(sub) : "all";
   let period = readPeriod();
+  saveTab(tabKey);
   const status = await invoke("map_art_status").catch(() => ({ art: "dark", installed: false }));
   const openmap = status.art === "openmap" && status.installed;
   const page = el("div", "pf");

@@ -195,6 +195,7 @@ fn main() {
             prices::prices_refresh,
             professions::professions_view,
             professions::profession_item,
+            professions::professions_places,
             feats::feats_get,
             feats::feats_seen,
         ])

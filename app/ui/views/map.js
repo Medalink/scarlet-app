@@ -8,6 +8,7 @@
 import { invoke, el, dur, esc, PALETTE, state, openmapMissing } from "../lib.js";
 import { mergeLabels, drawLabels, drawLayers, drawMark, LAYERS } from "./mapstyle.js";
 import { surveyArt, restyle } from "./mapart.js";
+import { placesScope } from "./professions.js";
 
 const CREDIT = "Map art © Blizzard Entertainment, read from your OpenMap install";
 
@@ -20,13 +21,13 @@ const LOOK_KEY = "scarlet.mapLook";
 
 // Which layers the survey look draws, by LAYERS key.
 const LAYERS_KEY = "scarlet.mapLayers";
-const layersOn = { paths: true, names: true, travel: true, deaths: true, met: false, gather: true, people: false, quests: false, found: true, camps: true };
+const layersOn = { paths: true, names: true, travel: true, deaths: true, met: false, gather: true, people: false, quests: false, found: true, camps: true, best: false };
 try {
   const saved = JSON.parse(localStorage.getItem(LAYERS_KEY) || "{}");
-  for (const [k] of LAYERS) if (typeof saved[k] === "boolean") layersOn[k] = saved[k];
+  for (const [k] of LAYERS) if (k !== "best" && typeof saved[k] === "boolean") layersOn[k] = saved[k];
 } catch {}
 // The mark drawn on a layer's button; the others have none.
-const SWATCH = { paths: "paths", met: "met", names: "names", travel: "teleport", deaths: "death", gather: "gather", people: "npc", quests: "quest", found: "found", camps: "camp" };
+const SWATCH = { paths: "paths", met: "met", names: "names", travel: "teleport", deaths: "death", gather: "gather", people: "npc", quests: "quest", found: "found", camps: "camp", best: "best" };
 
 let dispose = null;
 export function cleanup() {
@@ -34,14 +35,24 @@ export function cleanup() {
   dispose = null;
 }
 
-export async function render(body) {
+async function bestPlaces(map) {
+  const scope = placesScope();
+  const got = await invoke("professions_places", { ch: state.ch, period: scope.period, tab: scope.tab, map }).catch(() => null);
+  return got && { ...got, periodLabel: scope.periodLabel };
+}
+
+export async function render(body, sub) {
   cleanup();
+  const asked = /^\d+$/.test(sub ?? "") ? Number(sub) : null;
+  layersOn.best = asked !== null;
   // Ask first and clear after, so the page this one replaces is not emptied for a render that is
   // then stacked under another.
-  const [status, maps] = await Promise.all([
+  const [status, walked, zone] = await Promise.all([
     invoke("map_art_status").catch(() => ({ art: "dark", installed: false })),
     invoke("map_list", { ch: state.ch }).catch(() => state.store?.maps ?? []),
+    asked === null ? null : bestPlaces(asked),
   ]);
+  const maps = asked === null || walked.some((m) => m.id === asked) ? walked : [{ id: asked, name: zone?.zone ?? `Map ${asked}`, seconds: 0 }, ...walked];
   body.innerHTML = "";
   if (!maps.length) {
     body.appendChild(el("div", "empty", "No paths recorded yet"));
@@ -50,7 +61,7 @@ export async function render(body) {
   const openmap = status.art === "openmap" && status.installed;
   // Survey unless OpenMap is the art and installed, and then what the player last picked.
   let look = "survey";
-  try { if (openmap && localStorage.getItem(LOOK_KEY) === "game") look = "game"; } catch {}
+  try { if (openmap && asked === null && localStorage.getItem(LOOK_KEY) === "game") look = "game"; } catch {}
 
   const wrap = el("div", "map-wrap");
   const side = el("div", "map-side");
@@ -92,10 +103,17 @@ export async function render(body) {
       drawMark(c, SWATCH[key], 8, 8);
       b.prepend(sw);
     }
-    b.onclick = () => {
+    b.onclick = async () => {
       layersOn[key] = !layersOn[key];
       b.setAttribute("aria-pressed", String(layersOn[key]));
       try { localStorage.setItem(LAYERS_KEY, JSON.stringify(layersOn)); } catch {}
+      if (key === "best") {
+        const mine = current;
+        const got = layersOn.best ? await bestPlaces(mine) : null;
+        if (mine !== current) return;
+        best = got;
+        setBestNote();
+      }
       draw();
     };
     toggles.appendChild(b);
@@ -103,6 +121,8 @@ export async function render(body) {
   // One line over the art: where it comes from, or that OpenMap was chosen and is missing.
   const note = el("div", "map-credit");
   note.hidden = true;
+  const bestNote = el("div", "map-best");
+  bestNote.hidden = true;
   const readout = el("div", "map-readout");
   readout.hidden = true;
   const zoomCtl = el("div", "map-zoom");
@@ -122,7 +142,7 @@ export async function render(body) {
   zFit.setAttribute("aria-label", "Reset zoom");
   zoomCtl.append(zIn, zOut, zFit);
 
-  stage.append(canvas, note, readout, zoomCtl);
+  stage.append(canvas, note, bestNote, readout, zoomCtl);
   if (openmap) stage.appendChild(seg);
   const main = el("div", "map-main");
   main.append(toggles, stage);
@@ -130,7 +150,8 @@ export async function render(body) {
   body.appendChild(wrap);
 
   const listed = maps;
-  let current = listed[0].id;
+  let current = asked ?? listed[0].id;
+  let best = null;
   let view = null; // {x, y, w, h} in map-percent space
 
   for (const m of listed) {
@@ -229,6 +250,15 @@ export async function render(body) {
     else note.hidden = true;
   }
 
+  function setBestNote() {
+    bestNote.hidden = !(layersOn.best && best && look === "survey");
+    if (bestNote.hidden) return;
+    const what = [best.tab, best.periodLabel].filter(Boolean).join(", ");
+    bestNote.textContent = best.total
+      ? `Best places for ${what}. ${best.pins.length} of ${best.total} are on this map`
+      : `No places recorded for ${what}`;
+  }
+
   function resize() {
     canvas.width = canvas.clientWidth * devicePixelRatio;
     canvas.height = canvas.clientHeight * devicePixelRatio;
@@ -240,16 +270,19 @@ export async function render(body) {
   let token = 0, viewMap = null;
   async function load() {
     const mine = ++token;
-    const [got, found, extra, table] = await Promise.all([
+    const [got, found, extra, table, pins] = await Promise.all([
       invoke("map_data", { map: current, ch: state.ch }),
       loadArt(current, look),
       invoke("map_layers", { map: current, ch: state.ch }).catch(() => null),
       invoke("map_labels", { map: current }).catch(() => []),
+      layersOn.best ? bestPlaces(current) : null,
     ]);
     if (mine !== token) return; // a newer map or look was picked meanwhile
     const before = art ? art.asp : 1;
     art = found;
+    best = pins;
     setNote();
+    setBestNote();
     const asp = art ? art.asp : 1;
     polys = got.map((p) => ({ ...p, pts: p.pts.map(([x, y]) => [x, y * asp]) }));
     walks = polys.filter((p) => !p.dash && p.pts.length > 1).map((p) => p.pts.map(([x, y]) => [x * 100, (y / asp) * 100]));
@@ -274,8 +307,14 @@ export async function render(body) {
         x0 = Math.min(x0, x); y0 = Math.min(y0, y);
         x1 = Math.max(x1, x); y1 = Math.max(y1, y);
       }
+    if (layersOn.best)
+      for (const p of best?.pins ?? []) {
+        const y = p.y * (art ? art.asp : 1);
+        x0 = Math.min(x0, p.x); y0 = Math.min(y0, y);
+        x1 = Math.max(x1, p.x); y1 = Math.max(y1, y);
+      }
     if (!isFinite(x0)) { view = { x: 0, y: 0, w: 100, h: 100 * (art ? art.asp : 1) }; return; }
-    const pad = Math.max((x1 - x0), (y1 - y0)) * 0.06 + 0.5;
+    const pad = Math.max((x1 - x0), (y1 - y0)) * 0.06 + 0.5 + (layersOn.best ? 4 : 0);
     x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
     // Square aspect: y axis of WoW maps is south -> down.
     const w = Math.max(x1 - x0, (y1 - y0) * (canvas.clientWidth / canvas.clientHeight || 1));
@@ -314,7 +353,8 @@ export async function render(body) {
       const rx = (v) => X(v / 100) / k, ry = (v) => Y(((v / 100) * art.asp)) / k;
       ctx.save();
       ctx.scale(k, k);
-      drawLayers(ctx, { ...layers, walks: layersOn.paths ? walks : [] }, rx, ry, moving ? { ...layersOn, met: false } : layersOn, names);
+      const pins = layersOn.best && best ? best.pins.map((p) => ({ rank: p.rank, x: p.x * 100, y: p.y * 100 })) : [];
+      drawLayers(ctx, { ...layers, walks: layersOn.paths ? walks : [], best: pins }, rx, ry, moving ? { ...layersOn, met: false } : layersOn, names);
       if (layersOn.names) drawLabels(ctx, names, rx, ry, [0, 0, cw, ch]);
       ctx.restore();
       return;

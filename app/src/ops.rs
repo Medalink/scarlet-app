@@ -287,6 +287,7 @@ fn view_to_store(view: &str) -> String {
     let digits = |v: &str| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit());
     match sub.split_once('-') {
         Some((from, to)) if key == "sessions" && digits(from) && digits(to) => key.to_string(),
+        None if key == "map" => key.to_string(),
         _ => view.to_string(),
     }
 }

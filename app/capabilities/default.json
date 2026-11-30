@@ -93,6 +93,7 @@
     "allow-item-value-days",
     "allow-professions-view",
     "allow-profession-item",
+    "allow-professions-places",
     "allow-class-icon"
   ]
 }

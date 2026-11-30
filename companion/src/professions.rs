@@ -6,7 +6,6 @@ use scarlet_part::professions::{Here, Present, Professions};
 use scarlet_part::rows::Rows;
 use serde::Deserialize;
 
-/// The line codes the decoder reads. Any other line is skipped before it is looked at.
 const READ: [&str; 13] = [
     "P", "F", "G", "SL", "C", "CH", "LO", "O", "TS", "CB", "CS", "RD", "CR",
 ];
