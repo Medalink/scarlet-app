@@ -9,10 +9,8 @@ use crate::overview::{Ev, RunSplit};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 
-/// Kill places closer than this (world yards times 10) to one already kept count toward it.
-const PLACE_CELL: i64 = 20;
-/// A dungeon keeps at most this many kill places.
-const MAX_PLACES: usize = 4000;
+const PLACE_MERGE_RADIUS_TENTH_YARDS: i64 = 20;
+const MAX_KILL_PLACES_PER_DUNGEON: usize = 4000;
 
 #[derive(Serialize, Default, Clone, Debug)]
 pub struct DungeonBook {
@@ -379,12 +377,12 @@ impl Reader<'_> {
         let npc = text(f, 0).to_string();
         let key = (
             npc.clone(),
-            x.div_euclid(PLACE_CELL),
-            y.div_euclid(PLACE_CELL),
+            x.div_euclid(PLACE_MERGE_RADIUS_TENTH_YARDS),
+            y.div_euclid(PLACE_MERGE_RADIUS_TENTH_YARDS),
         );
         if let Some(&at) = a.cells.get(&key) {
             a.places[at].n += 1;
-        } else if a.places.len() < MAX_PLACES {
+        } else if a.places.len() < MAX_KILL_PLACES_PER_DUNGEON {
             a.cells.insert(key, a.places.len());
             a.places.push(KillPlace {
                 npc,
@@ -620,6 +618,101 @@ pub fn build<'a>(
         r.event(ms, code, f);
     }
     r.finish()
+}
+
+fn merge_drops(into: &mut Vec<DropRow>, from: Vec<DropRow>) {
+    for row in from {
+        match into
+            .iter_mut()
+            .find(|r| r.npc == row.npc && r.item == row.item)
+        {
+            Some(r) => {
+                r.kills += row.kills;
+                r.looted += row.looted;
+                r.drops += row.drops;
+                r.quantity += row.quantity;
+                if r.quality.is_none() {
+                    r.quality = row.quality;
+                }
+            }
+            None => into.push(row),
+        }
+    }
+    for r in into.iter_mut() {
+        r.rate = (r.looted > 0).then(|| r.drops as f64 / r.looted as f64);
+    }
+    into.sort_by(|x, y| y.drops.cmp(&x.drops).then(x.item.cmp(&y.item)));
+}
+
+impl Dungeon {
+    fn absorb(&mut self, other: Dungeon) {
+        if !other.name.is_empty() {
+            self.name = other.name;
+        }
+        self.runs.extend(other.runs);
+        self.runs.sort_by_key(|r| r.start);
+        for b in other.bosses {
+            match self.bosses.iter_mut().find(|x| x.encounter == b.encounter) {
+                Some(x) => {
+                    x.kills += b.kills;
+                    x.wipes += b.wipes;
+                    x.best_secs = match (x.best_secs, b.best_secs) {
+                        (Some(a), Some(c)) => Some(a.min(c)),
+                        (a, c) => a.or(c),
+                    };
+                    merge_drops(&mut x.loot, b.loot);
+                }
+                None => self.bosses.push(b),
+            }
+        }
+        for c in other.creatures {
+            match self.creatures.iter_mut().find(|x| x.npc == c.npc) {
+                Some(x) => x.kills += c.kills,
+                None => self.creatures.push(c),
+            }
+        }
+        self.creatures
+            .sort_by(|x, y| y.kills.cmp(&x.kills).then(x.npc.cmp(&y.npc)));
+        merge_drops(&mut self.loot, other.loot);
+        self.deaths += other.deaths;
+        for p in other.kill_places {
+            let near = self.kill_places.iter().position(|x| {
+                x.npc == p.npc
+                    && (x.x - p.x).abs() < PLACE_MERGE_RADIUS_TENTH_YARDS
+                    && (x.y - p.y).abs() < PLACE_MERGE_RADIUS_TENTH_YARDS
+            });
+            match near {
+                Some(i) => self.kill_places[i].n += p.n,
+                None if self.kill_places.len() < MAX_KILL_PLACES_PER_DUNGEON => {
+                    self.kill_places.push(p)
+                }
+                None => {}
+            }
+        }
+    }
+}
+
+impl DungeonBook {
+    /// One book from several characters' books: runs side by side, counts added.
+    pub fn merge(books: Vec<DungeonBook>) -> DungeonBook {
+        let mut out: BTreeMap<i64, Dungeon> = BTreeMap::new();
+        for book in books {
+            for d in book.dungeons {
+                match out.get_mut(&d.instance) {
+                    Some(have) => have.absorb(d),
+                    None => {
+                        out.insert(d.instance, d);
+                    }
+                }
+            }
+        }
+        let mut dungeons: Vec<Dungeon> = out.into_values().collect();
+        dungeons.sort_by(|a, b| {
+            let last = |d: &Dungeon| d.runs.last().map_or(0, |r| r.start);
+            last(b).cmp(&last(a)).then(a.instance.cmp(&b.instance))
+        });
+        DungeonBook { dungeons }
+    }
 }
 
 pub const RUNS_HEADER: &str =

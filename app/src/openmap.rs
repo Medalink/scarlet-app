@@ -169,6 +169,10 @@ impl Install {
         })
     }
 
+    pub(crate) fn addon_file(&self, inside: &str) -> PathBuf {
+        self.dir.join(inside)
+    }
+
     fn zone_art(&self) -> Result<ZoneArt, String> {
         let text = fs::read_to_string(self.dir.join("Data/Forever/ZoneArt.lua"))
             .map_err(|e| format!("ZoneArt.lua: {e}"))?;
@@ -260,9 +264,9 @@ impl ZoneArt {
 
 /// A decoded picture: RGBA, 8 bits a channel.
 pub struct Image {
-    w: usize,
-    h: usize,
-    px: Vec<u8>,
+    pub(crate) w: usize,
+    pub(crate) h: usize,
+    pub(crate) px: Vec<u8>,
 }
 
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
@@ -692,7 +696,7 @@ fn box_blur(p: &mut [f32], w: usize, h: usize, radius: usize) {
     }
 }
 
-fn encode(rgb: &[u8], w: u32, h: u32) -> Vec<u8> {
+pub(crate) fn encode(rgb: &[u8], w: u32, h: u32) -> Vec<u8> {
     webp::Encoder::from_rgb(rgb, w, h)
         .encode(WEBP_QUALITY)
         .to_vec()
@@ -733,7 +737,7 @@ pub fn image(inst: &Install, data: &Path, id: u32, land: bool) -> Option<Vec<u8>
 }
 
 /// A cached picture, when the file is a whole WebP: a half-written file or junk is a miss.
-fn cached(file: &Path) -> Option<Vec<u8>> {
+pub(crate) fn cached(file: &Path) -> Option<Vec<u8>> {
     let bytes = fs::read(file).ok()?;
     let whole = bytes.len() > 12
         && &bytes[..4] == b"RIFF"
@@ -769,7 +773,7 @@ fn write_whole(file: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 /// Caches a picture, and removes the pictures of older versions.
-fn store(dir: &Path, file: &Path, bytes: &[u8]) {
+pub(crate) fn store(dir: &Path, file: &Path, bytes: &[u8]) {
     if fs::create_dir_all(dir).is_err() {
         return;
     }

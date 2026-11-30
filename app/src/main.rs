@@ -9,6 +9,8 @@ mod browse;
 mod classpage;
 mod commands;
 mod discover;
+mod dungeon_maps;
+mod dungeons;
 mod farm;
 mod feats;
 mod feats_catalog;
@@ -137,6 +139,8 @@ fn main() {
             commands::charts,
             commands::trends,
             loot::loot,
+            dungeons::dungeons,
+            dungeons::dungeon_floor_image,
             talents::talents,
             legacy::legacy,
             items::items,

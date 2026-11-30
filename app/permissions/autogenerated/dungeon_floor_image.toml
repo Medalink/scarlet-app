@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dungeon-floor-image"
+description = "Enables the dungeon_floor_image command without any pre-configured scope."
+commands.allow = ["dungeon_floor_image"]
+
+[[permission]]
+identifier = "deny-dungeon-floor-image"
+description = "Denies the dungeon_floor_image command without any pre-configured scope."
+commands.deny = ["dungeon_floor_image"]

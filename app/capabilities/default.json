@@ -38,6 +38,8 @@
     "allow-charts",
     "allow-trends",
     "allow-loot",
+    "allow-dungeons",
+    "allow-dungeon-floor-image",
     "allow-talents",
     "allow-legacy",
     "allow-items",

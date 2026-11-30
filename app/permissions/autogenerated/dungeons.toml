@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dungeons"
+description = "Enables the dungeons command without any pre-configured scope."
+commands.allow = ["dungeons"]
+
+[[permission]]
+identifier = "deny-dungeons"
+description = "Denies the dungeons command without any pre-configured scope."
+commands.deny = ["dungeons"]
