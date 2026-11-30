@@ -1965,6 +1965,9 @@ const CHECKS = [
         expectEqual(`the card ${i} rate kind`, rate.kind, "gold");
         expectEqual(`the card ${i} rate is the session page's gold pace`, rate.perHour, Math.round(pace.rate));
       }
+      const [from, to] = listed[0];
+      const grown = await app.evaluate(`(async () => (await (await import("/bridge.js")).invoke("session_extras", { ch: null, spans: [[${from}, ${to - 60000}], [${from + 1}, ${to}]] })).map((x) => [x.from, x.to, x.cast.length]))()`);
+      expectEqual("a card listed before its session grew still gets its extras, and a start no session has gets none", grown, [[from, to - 60000, 1]]);
     },
   },
   {

@@ -874,8 +874,8 @@ pub async fn session_cards(
 }
 
 /// What the cards `session_cards` listed draw beyond their recaps, for the spans (`from`, `to`, ms, as the cards gave
-/// them) asked for and in that order. A span no listed session matches is left out; a session still open matches on
-/// its start alone, as its end moves.
+/// them) asked for and in that order. A span no listed session matches is left out; a session that has grown since
+/// its card was listed matches on its start, as an import moves the end of the one still being played.
 #[tauri::command]
 pub async fn session_extras(
     app: AppHandle,
@@ -892,7 +892,7 @@ pub async fn session_extras(
                 .filter_map(|&(from, to)| {
                     let group = groups
                         .iter()
-                        .find(|g| g.from == from && (g.live || g.to == to))?;
+                        .find(|g| g.from == from && (g.live || g.to >= to))?;
                     Some(crate::card_extras::extras_of(st, group, from, to))
                 })
                 .collect()
