@@ -63,12 +63,10 @@ fn keep(days: Days) {
     *HELD.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(days));
 }
 
-fn label(day: NaiveDate) -> String {
+pub(super) fn label(day: NaiveDate) -> String {
     day.format("%Y-%m-%d").to_string()
 }
 
-/// The ids to ask for, by the day to ask from. An item held from `earliest` or before is asked from its newest day
-/// held; any other from `earliest`.
 fn asks(held: &Days, ids: &[i64], earliest: &str) -> BTreeMap<String, Vec<i64>> {
     let mut by_from: BTreeMap<String, Vec<i64>> = BTreeMap::new();
     for &id in ids {
@@ -81,7 +79,6 @@ fn asks(held: &Days, ids: &[i64], earliest: &str) -> BTreeMap<String, Vec<i64>> 
     by_from
 }
 
-/// Puts one answer into `into`: for every id asked, the days it came back with, and the range now held.
 fn take(json: &serde_json::Value, ids: &[i64], from: &str, into: &mut Days) -> Option<()> {
     let to = json["to"].as_str()?;
     for &id in ids {

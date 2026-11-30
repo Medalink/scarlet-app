@@ -17,6 +17,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::AppHandle;
 
+pub mod basis;
+pub mod book;
 mod days;
 
 const BATCH: usize = 500;
@@ -125,17 +127,29 @@ pub struct Cost {
     pub vendor: bool,
 }
 
-/// A reagent's cost: its value, or the lowest vendor asking price when that is lower or the reagent has no value. The
-/// asking price is the lowest of the website's and the player's own `VS` lines. A tie takes the value.
-pub fn reagent_cost(item: i64, site: &Site, local: &Local) -> Option<Cost> {
-    let value = value_of(item, site, local).map(|v| v.copper);
-    let ask = site
-        .asks
+fn ask_of(item: i64, site: &Site, local: &Local) -> Option<i64> {
+    site.asks
         .get(&item)
         .into_iter()
         .chain(local.asks.get(&item))
         .copied()
-        .min();
+        .min()
+}
+
+fn vendor_value(item: i64, site: &Site, local: &Local) -> Option<Value> {
+    match site.values.get(&item) {
+        Some(e) if e.from == Source::SiteVendor => Some(Value {
+            copper: e.copper,
+            source: Source::SiteVendor,
+        }),
+        _ => local.vendor.get(&item).map(|copper| Value {
+            copper: *copper,
+            source: Source::OwnVendor,
+        }),
+    }
+}
+
+fn cheapest(value: Option<i64>, ask: Option<i64>) -> Option<Cost> {
     match (value, ask) {
         (Some(value), Some(ask)) if ask < value => Some(Cost {
             copper: ask,

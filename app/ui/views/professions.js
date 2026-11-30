@@ -194,39 +194,39 @@ function tabsNav(view) {
     if (figure != null) a.insertAdjacentHTML("beforeend", ` <span class="pf-tab-fig">${moneyHtml(figure)}</span>`);
     nav.append(a);
   };
-  add("all", "All professions", view.all_total);
-  for (const t of view.tabs) add(t.key, t.name, t.figure);
+  add("all", "All professions", view.all_total.chosen);
+  for (const t of view.tabs) add(t.key, t.name, t.figure.chosen);
   return nav;
 }
 
 function rateTile(f) {
-  const note = f.rate == null && f.secs < MIN_RATE_SECS ? "Under 5 minutes of time" : `${dur(f.secs)} spent`;
-  return tile("Gold an hour", f.rate == null ? dash : moneyHtml(f.rate), note, { size: "md" });
+  const note = f.rate.chosen == null && f.secs < MIN_RATE_SECS ? "Under 5 minutes of time" : `${dur(f.secs)} spent`;
+  return tile("Gold an hour", f.rate.chosen == null ? dash : moneyHtml(f.rate.chosen), note, { size: "md" });
 }
 
 function figTiles(view) {
   const f = view.figs;
   const craft = view.tab.startsWith("c");
   if (view.tab === "all") {
-    const gathered = view.professions.filter((p) => !p.craft).reduce((a, p) => a + p.figure, 0);
+    const gathered = view.professions.filter((p) => !p.craft).reduce((a, p) => a + p.figure.chosen, 0);
     return tiles([
-      tile("Total", moneyHtml(f.total), "", { size: "md" }),
+      tile("Total", moneyHtml(f.total.chosen), "", { size: "md" }),
       tile("Gathered", moneyHtml(gathered), `${plural(f.attempts, "attempt", "attempts")}`, { size: "md" }),
-      tile("Crafting profit", moneyHtml(f.profit), `${plural(f.crafts, "craft", "crafts")}`, { size: "md" }),
+      tile("Crafting profit", moneyHtml(f.profit.chosen), `${plural(f.crafts, "craft", "crafts")}`, { size: "md" }),
       rateTile(f),
     ], 4);
   }
   if (craft) {
     return tiles([
-      tile("Worth crafted", moneyHtml(f.worth), `${num(f.qty)} items`, { size: "md" }),
-      tile("Reagent cost", moneyHtml(f.cost), "Of crafts with a recipe on record", { size: "md" }),
-      tile("Profit", moneyHtml(f.profit), "", { size: "md" }),
+      tile("Worth crafted", moneyHtml(f.worth.chosen), `${num(f.qty)} items`, { size: "md" }),
+      tile("Reagent cost", moneyHtml(f.cost.chosen), "Of crafts with a recipe on record", { size: "md" }),
+      tile("Profit", moneyHtml(f.profit.chosen), "", { size: "md" }),
       tile("Items crafted", num(f.qty), `${plural(f.crafts, "craft", "crafts")}, ${plural(f.recipes, "recipe", "recipes")}`, { size: "md" }),
       tile("Skill gained", num(f.skill_ups), "", { size: "md" }),
     ], 5);
   }
   return tiles([
-    tile("Worth", moneyHtml(f.worth), "", { size: "md" }),
+    tile("Worth", moneyHtml(f.worth.chosen), "", { size: "md" }),
     rateTile(f),
     tile("Items gathered", num(f.qty), `${plural(f.attempts, "attempt", "attempts")}`, { size: "md" }),
     tile("Skill gained", num(f.skill_ups), "", { size: "md" }),
@@ -259,15 +259,15 @@ function callouts(view, open) {
   };
   if (c.place) {
     const p = c.place;
-    const line = el("span", "sc-sub", `${p.rate == null ? moneyHtml(p.worth) : `${moneyHtml(p.rate)} an hour`} at ${coords(p)}`);
+    const line = el("span", "sc-sub", `${p.rate.chosen == null ? moneyHtml(p.worth.chosen) : `${moneyHtml(p.rate.chosen)} an hour`} at ${coords(p)}`);
     card("Best place", p.zone, line, () => open.place(p));
   }
-  if (c.item) card("Best item", c.item.name, el("span", "sc-sub", `${moneyHtml(c.item.figure)} ${c.item.crafted ? "profit" : "worth"}`), () => open.item(c.item));
+  if (c.item) card("Best item", c.item.name, el("span", "sc-sub", `${moneyHtml(c.item.figure.chosen)} ${c.item.crafted ? "profit" : "worth"}`), () => open.item(c.item));
   if (c.profession) {
     const p = c.profession;
-    card("Best profession", p.name, el("span", "sc-sub", `${moneyHtml(p.figure)} ${p.craft ? "profit" : "worth"}`), () => (location.hash = `professions/${p.key}`));
+    card("Best profession", p.name, el("span", "sc-sub", `${moneyHtml(p.figure.chosen)} ${p.craft ? "profit" : "worth"}`), () => (location.hash = `professions/${p.key}`));
   }
-  if (c.character) card("Best character", displayName(c.character.name), el("span", "sc-sub", moneyHtml(c.character.figure)), null);
+  if (c.character) card("Best character", displayName(c.character.name), el("span", "sc-sub", moneyHtml(c.character.figure.chosen)), null);
   const grid = el("div", "pf-calls");
   grid.append(...cards);
   return grid;
@@ -277,7 +277,7 @@ function rankedRows(rows, max, label, value) {
   const list = el("div", "pf-ranked");
   for (const r of rows) {
     const row = el("div", "pf-rank");
-    const w = max > 0 ? Math.max(0, (r.figure / max) * 100) : 0;
+    const w = max > 0 ? Math.max(0, (r.figure.chosen / max) * 100) : 0;
     row.innerHTML = `<span class="pf-rank-name">${label(r)}</span><span class="pf-rank-v">${value(r)}</span><span class="pf-track"><i style="width:${w.toFixed(1)}%"></i></span>`;
     list.append(row);
   }
@@ -288,19 +288,19 @@ function allTab(view) {
   const wrap = el("div", "two-col pf-all");
   const prof = el("div", "panel");
   prof.append(elText("h3", "", "Professions"));
-  const max = Math.max(1, ...view.professions.map((p) => p.figure));
+  const max = Math.max(1, ...view.professions.map((p) => p.figure.chosen));
   prof.append(
     rankedRows(
       view.professions,
       max,
       (p) => `<a href="#professions/${esc(p.key)}">${esc(p.name)}</a> <small class="dim">${p.craft ? "profit" : "gathered"}</small>`,
-      (p) => moneyHtml(p.figure),
+      (p) => moneyHtml(p.figure.chosen),
     ),
   );
   const people = el("div", "panel");
   people.append(elText("h3", "", "Characters"));
-  const top = Math.max(1, ...view.characters.map((c) => c.figure));
-  people.append(rankedRows(view.characters.map((c) => ({ ...c, figure: c.figure })), top, (c) => esc(displayName(c.name)), (c) => moneyHtml(c.figure)));
+  const top = Math.max(1, ...view.characters.map((c) => c.figure.chosen));
+  people.append(rankedRows(view.characters, top, (c) => esc(displayName(c.name)), (c) => moneyHtml(c.figure.chosen)));
   wrap.append(prof, people);
   return wrap;
 }
@@ -316,7 +316,7 @@ function daysPanel(view) {
     return p;
   }
   const holder = el("div");
-  holder.innerHTML = lineChart(list.map((d) => [keyMs(d.day), d.value]), "#ff2d55", 130, (v) => money(v));
+  holder.innerHTML = lineChart(list.map((d) => [keyMs(d.day), d.value.chosen]), "#ff2d55", 130, (v) => money(v));
   wireLineCharts(holder);
   p.append(holder);
   return p;
@@ -324,7 +324,7 @@ function daysPanel(view) {
 
 function sortedPlaces(list, key) {
   if (key === "rate") return list;
-  return [...list].sort((a, b) => b[key] - a[key] || (a.id < b.id ? -1 : 1));
+  return [...list].sort((a, b) => (key === "secs" ? b[key] - a[key] : b[key].chosen - a[key].chosen) || (a.id < b.id ? -1 : 1));
 }
 
 async function mapBox(sorted, selected, pick, openmap, token) {
@@ -366,8 +366,8 @@ function placeRow(p, rank, on, withProfession, pick) {
   row.type = "button";
   row.innerHTML = `<span class="pf-no">${rank}</span>
     <span class="pf-pl"><b>${esc(p.zone)}</b><small>${coords(p)}${withProfession ? ` · ${esc(p.profession)}` : ""}</small></span>
-    <span class="pf-v">${rateHtml(p.rate)}</span>
-    <span class="pf-w">${moneyHtml(p.worth)}<small>${dur(p.secs)}</small></span>`;
+    <span class="pf-v">${rateHtml(p.rate.chosen)}</span>
+    <span class="pf-w">${moneyHtml(p.worth.chosen)}<small>${dur(p.secs)}</small></span>`;
   row.onclick = () => pick(p);
   return row;
 }
@@ -417,7 +417,7 @@ const COLUMNS = {
 };
 
 function sortRows(rows, key, dir) {
-  const val = (r) => (key === "name" ? r.name.toLowerCase() : r[key]);
+  const val = (r) => (key === "name" ? r.name.toLowerCase() : (r[key]?.chosen ?? r[key]));
   return [...rows].sort((a, b) => {
     const x = val(a);
     const y = val(b);
@@ -496,11 +496,11 @@ function itemsPanel(view, redraw, showDetail) {
       const cells = [
         `<td>${esc(r.name)}${tag}</td>`,
         `<td class="num">${num(r.qty)}</td>`,
-        `<td class="num">${moneyOr(r.each)}</td>`,
-        `<td class="num">${moneyOr(r.worth)}</td>`,
+        `<td class="num">${moneyOr(r.each.chosen)}</td>`,
+        `<td class="num">${moneyOr(r.worth.chosen)}</td>`,
       ];
       if (cols.length > 4) {
-        cells.push(`<td class="num">${moneyOr(r.cost)}</td>`, `<td class="num">${moneyOr(r.profit)}</td>`);
+        cells.push(`<td class="num">${moneyOr(r.cost.chosen)}</td>`, `<td class="num">${moneyOr(r.profit.chosen)}</td>`);
       }
       tr.innerHTML = cells.join("");
       const open = () => {
@@ -539,11 +539,11 @@ function itemsPanel(view, redraw, showDetail) {
 }
 
 function pairTiles(row, detail) {
-  const list = [tile("Quantity", num(row?.qty ?? 0), "", { size: "md" }), tile("Worth", moneyHtml(row?.worth ?? 0), "", { size: "md" })];
+  const list = [tile("Quantity", num(row?.qty ?? 0), "", { size: "md" }), tile("Worth", moneyHtml(row?.worth.chosen ?? 0), "", { size: "md" })];
   if (detail.crafted) {
-    list.push(tile("Cost", moneyOr(row?.cost), "", { size: "md" }), tile("Profit", moneyOr(row?.profit), "", { size: "md" }));
+    list.push(tile("Cost", moneyOr(row?.cost.chosen), "", { size: "md" }), tile("Profit", moneyOr(row?.profit.chosen), "", { size: "md" }));
   } else {
-    list.push(tile("Each", moneyOr(row?.each), "", { size: "md" }), tile("Best rate", detail.best_rate == null ? dash : itemRateHtml(detail.best_rate, detail.each), "", { size: "md" }));
+    list.push(tile("Each", moneyOr(row?.each.chosen), "", { size: "md" }), tile("Best rate", detail.best_rate == null ? dash : itemRateHtml(detail.best_rate, detail.each.chosen), "", { size: "md" }));
   }
   return tiles(list, 2);
 }
@@ -557,7 +557,7 @@ function whereList(detail) {
   detail.places.slice(0, 5).forEach((w, i) => {
     const row = el("div", "pf-rank");
     const width = top > 0 && w.per_hour != null ? (w.per_hour / top) * 100 : 0;
-    const rate = itemRateHtml(w.per_hour, detail.each);
+    const rate = itemRateHtml(w.per_hour, detail.each.chosen);
     row.innerHTML = `<span class="pf-rank-name"><span class="pf-no">${i + 1}</span>${esc(w.zone)} <small class="dim">${coords(w)}</small></span><span class="pf-rank-v">${rate}</span><span class="pf-track"><i style="width:${width.toFixed(1)}%"></i></span>`;
     list.append(row);
   });
@@ -571,7 +571,7 @@ function reagentsTable(detail) {
   box.append(elText("h4", "pf-h4", "Reagents used"));
   const table = el("table");
   table.innerHTML = `<thead><tr><th>Reagent</th><th class="num">Count</th><th class="num">Each</th><th class="num">Cost</th></tr></thead><tbody>${detail.reagents
-    .map((r) => `<tr><td>${esc(r.name)}${r.vendor ? ' <small class="dim">vendor</small>' : ""}</td><td class="num">${num(r.count)}</td><td class="num">${moneyOr(r.each)}</td><td class="num">${moneyOr(r.cost)}</td></tr>`)
+    .map((r) => `<tr><td>${esc(r.name)}${r.vendor ? ' <small class="dim">vendor</small>' : ""}</td><td class="num">${num(r.count)}</td><td class="num">${moneyOr(r.each.chosen)}</td><td class="num">${moneyOr(r.cost.chosen)}</td></tr>`)
     .join("")}</tbody>`;
   box.append(table);
   return box;
@@ -587,19 +587,19 @@ function soldBlock(detail) {
   if (!rows.length) return null;
   const box = el("div", "pf-sec");
   box.append(elText("h4", "pf-h4", "Sold and held"));
-  box.append(stack(rows.map(([label, f, k]) => [label, f.units, FLOW_COLORS[k], `${num(f.units)} · ${money(f.copper)}`])));
+  box.append(stack(rows.map(([label, f, k]) => [label, f.units, FLOW_COLORS[k], `${num(f.units)} · ${money(f.copper.chosen ?? f.copper)}`])));
   return box;
 }
 
 function byCharBlock(detail) {
   if (detail.chars.length < 2) return null;
-  const top = Math.max(1, ...detail.chars.map((c) => c.worth));
+  const top = Math.max(1, ...detail.chars.map((c) => c.worth.chosen));
   const box = el("div", "pf-sec");
   box.append(elText("h4", "pf-h4", "By character"));
   const list = el("div", "pf-ranked");
-  for (const c of [...detail.chars].sort((a, b) => b.worth - a.worth)) {
+  for (const c of [...detail.chars].sort((a, b) => b.worth.chosen - a.worth.chosen)) {
     const row = el("div", "pf-rank");
-    row.innerHTML = `<span class="pf-rank-name">${esc(displayName(c.name))}</span><span class="pf-rank-v">${num(c.qty)} · ${moneyHtml(c.worth)}</span><span class="pf-track"><i style="width:${((c.worth / top) * 100).toFixed(1)}%"></i></span>`;
+    row.innerHTML = `<span class="pf-rank-name">${esc(displayName(c.name))}</span><span class="pf-rank-v">${num(c.qty)} · ${moneyHtml(c.worth.chosen)}</span><span class="pf-track"><i style="width:${((c.worth.chosen / top) * 100).toFixed(1)}%"></i></span>`;
     list.append(row);
   }
   box.append(list);
@@ -628,7 +628,7 @@ function detailPane(view) {
   return async (into, row) => {
     const mine = ++seq;
     const token = alive;
-    const detail = await invoke("profession_item", { ch: state.ch, period: readPeriod(), tab: view.tab, item: row.item, crafted: row.crafted });
+    const detail = await invoke("profession_item", { ch: state.ch, period: readPeriod(), tab: view.tab, item: row.item, crafted: row.crafted, basis: "now" });
     if (mine !== seq || token !== alive) return;
     const box = el("div");
     box.append(elText("h3", "pf-detail-name", detail.name));
@@ -660,7 +660,7 @@ export async function render(body, sub) {
   let current = null;
   const load = async () => {
     const mine = ++loads;
-    const view = await invoke("professions_view", { ch: state.ch, period, tab: tabKey });
+    const view = await invoke("professions_view", { ch: state.ch, period, tab: tabKey, basis: "now" });
     if (token !== alive || mine !== loads) return;
     current = view;
     resetUi(`${state.ch ?? ""}|${view.tab}`);

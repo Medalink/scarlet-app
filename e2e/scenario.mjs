@@ -1313,6 +1313,48 @@ export function writeHoarder(wow, now = Date.now()) {
   return wow;
 }
 
+const pricerRun = (start, lines) =>
+  session(start, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    ...[GOODS.herb, GOODS.bloom].flatMap((id) => [[1, "IN", id, id === GOODS.herb ? "Fixture Herb" : "Fixture Bloom"], [1, "II", id, 7, 0, "", 1, 0, GATHER_SELLS[id], 0, 20]]),
+    ...lines.sort((a, b) => a[0] - b[0]),
+    [900, "ES"],
+  ]);
+
+const herbsAt = (count) => gatherAt(10, { map: ELWYNN, x: 3410, y: 6270, kind: "herb", count, every: 25, item: GOODS.herb, qty: 1, node: 1617 });
+const bloomsAt = (count) => gatherAt(400, { map: WESTFALL, x: 5230, y: 4410, kind: "herb", count, every: 25, item: GOODS.bloom, qty: 1, node: 1618 });
+
+const startToday = (now) => {
+  const seconds = Math.floor(now / 1000);
+  return Math.max(seconds - 1200,Math.floor(Date.parse(new Date(now).toISOString().slice(0, 10)) / 1000) + 1);
+};
+
+/**
+ * A herbalist who gathers at two places, counted back from `now`: 8 herbs at noon six days ago, 6 herbs and 6 blooms
+ * at noon two days ago, 3 of the herbs sold to a vendor for 100 each after the blooms, and 4 herbs and 4 blooms in a
+ * session that starts twenty minutes ago, on today's UTC day.
+ */
+export const pricer = (now = Date.now()) => ({
+  name: "Pricer-Fixture",
+  account: "E2EPRICER",
+  sessions: [
+    pricerRun(noonDaysAgo(now, 6), herbsAt(8)),
+    pricerRun(noonDaysAgo(now, 2), [...herbsAt(6), ...bloomsAt(6), [700, "I", GOODS.herb, -3, "v", 54, 100]]),
+    pricerRun(startToday(now), [...herbsAt(4), ...bloomsAt(4)]),
+  ],
+});
+
+/** Writes a World of Warcraft folder that holds `pricer(now)` alone. */
+export function writePricer(wow, now = Date.now()) {
+  const character = pricer(now);
+  const file = savedVariablesPath(wow, character);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(character, null));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
 export const RENAME = { before: "Ember-Fixture", after: "Cinder-Fixture", account: "E2ERENAME", guid: "Player-4242-0A1B2C3D", alt: "Player-4242-0E0F1A2B" };
 
 /**

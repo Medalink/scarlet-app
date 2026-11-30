@@ -1,18 +1,21 @@
 //! The Professions view: what each gathering and crafting profession made, the places that paid best per hour, and
-//! each item's worth at today's prices. Everything is computed here from the player's own lines through the same
-//! decoder the website runs, so the page only draws. A farming run is the attempts of one profession by one character
-//! in one session that each start within ten minutes of the one before. The time of an attempt is its own seconds plus
-//! the gap since the previous attempt of its run ended, so a run's total is its span on the clock.
+//! each item's worth, at today's prices or at the prices of the UTC day it was gathered or crafted. Everything is
+//! computed here from the player's own lines through the same decoder the website runs, so the page only draws. A
+//! farming run is the attempts of one profession by one character in one session that each start within ten minutes
+//! of the one before. The time of an attempt is its own seconds plus the gap since the previous attempt of its run
+//! ended, so a run's total is its span on the clock. Every figure that follows prices is worked out at both bases in
+//! one pass and leaves as a `Pair` of the chosen basis and the other one.
 
 use crate::commands::{blocking, map_name, with_store};
-use crate::prices::{self, Local, PriceInfo, Site, Source};
+use crate::prices::basis::{Basis, Both, Pair};
+use crate::prices::book::{Book, Found, Priced};
+use crate::prices::{self, PriceInfo, Source};
 use crate::store::Store;
-use chrono::{Datelike, TimeZone};
+use chrono::{Datelike, NaiveDate, TimeZone};
 use scarlet::lifetime::{Reagent, Recipe};
 use scarlet::professions::{Decoded, skill_line};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
 use tauri::AppHandle;
 
 const GATHERING: [(&str, &str); 4] = [
@@ -104,38 +107,78 @@ struct Attempt {
     skill_up: bool,
 }
 
+fn worth_of(found: Priced, qty: i64) -> Both<Option<i64>> {
+    found.map(|f| f.map(|f| f.value.copper * qty))
+}
+
+fn is_vendor(found: Option<Found>) -> bool {
+    found.is_some_and(|f| matches!(f.value.source, Source::SiteVendor | Source::OwnVendor))
+}
+
+fn average(total: i64, units: i64) -> Option<i64> {
+    (units > 0).then(|| (total as f64 / units as f64).round() as i64)
+}
+
+fn utc_day_of(ms: i64) -> NaiveDate {
+    prices::utc_day(ms).unwrap_or_else(prices::utc_today)
+}
+
 struct Haul {
     ch: u32,
     kind: String,
     at: i64,
+    day: NaiveDate,
     item: i64,
     qty: i64,
-    worth: Option<i64>,
+    found: Priced,
     cell: Option<Cell>,
+}
+
+impl Haul {
+    fn worth(&self) -> Both<Option<i64>> {
+        worth_of(self.found, self.qty)
+    }
+
+    fn first_record(&self) -> bool {
+        self.found.then.is_some_and(|f| f.first_record)
+    }
 }
 
 struct Made {
     ch: u32,
     line: i64,
     at: i64,
+    day: NaiveDate,
     item: i64,
     qty: i64,
     recipe: Option<i64>,
     known: bool,
-    worth: Option<i64>,
-    cost: Option<i64>,
+    found: Priced,
+    cost: Both<Option<i64>>,
     skill_up: bool,
 }
 
 impl Made {
-    fn profit(&self) -> Option<i64> {
-        Some(self.worth? - self.cost?)
+    fn worth(&self) -> Both<Option<i64>> {
+        worth_of(self.found, self.qty)
+    }
+
+    fn profit(&self) -> Both<Option<i64>> {
+        self.worth().zip(self.cost, |w, c| Some(w? - c?))
+    }
+
+    fn costing(&self) -> Both<Option<(i64, i64)>> {
+        self.cost.zip(self.profit(), |c, p| Some((c?, p?)))
+    }
+
+    fn first_record(&self) -> bool {
+        self.found.then.is_some_and(|f| f.first_record)
     }
 }
 
 struct Model<'a> {
     st: &'a Store,
-    site: Arc<Site>,
+    book: Book<'a>,
     attempts: Vec<Attempt>,
     hauls: Vec<Haul>,
     made: Vec<Made>,
@@ -196,10 +239,9 @@ fn attempts_of(ch: u32, dec: &Decoded) -> Vec<Attempt> {
 
 impl<'a> Model<'a> {
     fn build(st: &'a Store, scope: &[u32], since: i64) -> Model<'a> {
-        let site = prices::site();
-        let local = st.local_prices();
+        let book = Book::new(st.local_prices());
         let recipes = recipes_of(st);
-        let mut cost_of: HashMap<i64, Option<i64>> = HashMap::new();
+        let mut cost_of: HashMap<(i64, NaiveDate), Both<Option<i64>>> = HashMap::new();
         let (mut attempts, mut hauls, mut made) = (vec![], vec![], vec![]);
         let mut any = false;
         for &ch in scope {
@@ -222,19 +264,20 @@ impl<'a> Model<'a> {
                     let (at, cell) = list.get(n.checked_sub(1)?)?;
                     (it.at - at <= RUN_GAP_MS).then_some((*at, *cell))
                 });
-                if producer.map_or(it.at, |(at, _)| at) < since {
+                let origin = producer.map_or(it.at, |(at, _)| at);
+                if origin < since {
                     continue;
                 }
                 let cell = producer.and_then(|(_, cell)| cell);
-                let worth =
-                    prices::value_of(it.item_id, &site, local).map(|v| v.copper * it.quantity);
+                let day = utc_day_of(origin);
                 hauls.push(Haul {
                     ch,
                     kind: it.kind.clone(),
                     at: it.at,
+                    day,
                     item: it.item_id,
                     qty: it.quantity,
-                    worth,
+                    found: book.each(it.item_id, day),
                     cell,
                 });
             }
@@ -247,23 +290,25 @@ impl<'a> Model<'a> {
                     continue;
                 }
                 let qty = c.quantity.unwrap_or(1).max(1);
+                let day = utc_day_of(c.at);
                 let recipe = c.recipe_id.filter(|id| recipes.contains_key(id));
-                let cost = recipe.and_then(|id| {
-                    *cost_of.entry(id).or_insert_with(|| {
+                let cost = recipe.map_or(Both::default(), |id| {
+                    *cost_of.entry((id, day)).or_insert_with(|| {
                         recipes
                             .get(&id)
-                            .and_then(|r| recipe_cost(&r.reagents, &site, local))
+                            .map_or(Both::default(), |r| recipe_cost(&r.reagents, &book, day))
                     })
                 });
                 made.push(Made {
                     ch,
                     line,
                     at: c.at,
+                    day,
                     item,
                     qty,
                     recipe: c.recipe_id,
                     known: recipe.is_some(),
-                    worth: prices::value_of(item, &site, local).map(|v| v.copper * qty),
+                    found: book.each(item, day),
                     cost,
                     skill_up: c.skill_up,
                 });
@@ -271,17 +316,13 @@ impl<'a> Model<'a> {
         }
         Model {
             st,
-            site,
+            book,
             attempts,
             hauls,
             made,
             recipes,
             any,
         }
-    }
-
-    fn each(&self, item: i64) -> Option<prices::Value> {
-        prices::value_of(item, &self.site, self.st.local_prices())
     }
 
     fn attempts_in<'m>(&'m self, tab: &'m Tab) -> impl Iterator<Item = &'m Attempt> {
@@ -301,9 +342,15 @@ impl<'a> Model<'a> {
     }
 }
 
-fn recipe_cost(reagents: &[Reagent], site: &Site, local: &Local) -> Option<i64> {
-    reagents.iter().try_fold(0_i64, |sum, r| {
-        Some(sum + r.count * prices::reagent_cost(r.item, site, local)?.copper)
+fn recipe_cost(reagents: &[Reagent], book: &Book, day: NaiveDate) -> Both<Option<i64>> {
+    let nothing = Both {
+        now: Some(0),
+        then: Some(0),
+    };
+    reagents.iter().fold(nothing, |sum, r| {
+        sum.zip(book.cost(r.item, day), |sum, cost| {
+            Some(sum? + r.count * cost?.copper)
+        })
     })
 }
 
@@ -327,20 +374,44 @@ pub struct PlaceOut {
     y: f64,
     attempts: i64,
     secs: i64,
-    worth: i64,
-    rate: Option<i64>,
+    worth: Pair<i64>,
+    rate: Pair<Option<i64>>,
+    /// The place's 1-based rank among the places of the tab at the other basis.
+    rank_other: usize,
     top: Vec<TopItem>,
+}
+
+#[derive(Default)]
+struct LotAgg {
+    qty: i64,
+    worth: Both<i64>,
 }
 
 #[derive(Default)]
 struct PlaceAgg {
     secs: f64,
     attempts: i64,
-    worth: i64,
-    items: HashMap<i64, i64>,
+    worth: Both<i64>,
+    items: HashMap<i64, LotAgg>,
 }
 
 type PlaceKey = (String, Cell);
+
+fn place_order(a: &PlaceOut, b: &PlaceOut, chosen: bool) -> std::cmp::Ordering {
+    let standing = |p: &PlaceOut| {
+        if chosen {
+            (p.rate.chosen, p.worth.chosen)
+        } else {
+            (p.rate.other, p.worth.other)
+        }
+    };
+    let ((ar, aw), (br, bw)) = (standing(a), standing(b));
+    br.is_some()
+        .cmp(&ar.is_some())
+        .then(br.cmp(&ar))
+        .then(bw.cmp(&aw))
+        .then(a.id.cmp(&b.id))
+}
 
 impl Model<'_> {
     fn place_aggs(&self, tab: &Tab) -> HashMap<PlaceKey, PlaceAgg> {
@@ -354,24 +425,28 @@ impl Model<'_> {
         }
         for h in self.hauls_in(tab) {
             if let Some(cell) = h.cell {
+                let worth = h.worth().or(0);
                 let p = agg.entry((h.kind.clone(), cell)).or_default();
-                p.worth += h.worth.unwrap_or(0);
-                *p.items.entry(h.item).or_default() += h.qty;
+                p.worth += worth;
+                let lot = p.items.entry(h.item).or_default();
+                lot.qty += h.qty;
+                lot.worth += worth;
             }
         }
         agg
     }
 
-    fn place_out(&self, key: &PlaceKey, p: &PlaceAgg) -> PlaceOut {
+    fn place_out(&self, key: &PlaceKey, p: &PlaceAgg, basis: Basis) -> PlaceOut {
         let (kind, (map, cx, cy)) = key;
-        let mut top: Vec<(i64, i64)> = p.items.iter().map(|(i, q)| (*i, *q)).collect();
-        top.sort_by_key(|(item, qty)| {
-            (
-                std::cmp::Reverse(self.each(*item).map_or(0, |v| v.copper) * qty),
-                std::cmp::Reverse(*qty),
-                *item,
-            )
+        let mut top: Vec<(i64, i64, i64)> = p
+            .items
+            .iter()
+            .map(|(i, lot)| (*i, lot.qty, lot.worth.get(basis)))
+            .collect();
+        top.sort_by_key(|(item, qty, worth)| {
+            (std::cmp::Reverse(*worth), std::cmp::Reverse(*qty), *item)
         });
+        let enough = p.secs >= MIN_RATE_SECS;
         PlaceOut {
             id: format!("{kind}:{map}:{cx}:{cy}"),
             kind: kind.clone(),
@@ -384,13 +459,16 @@ impl Model<'_> {
             y: *cy as f64 + 0.5,
             attempts: p.attempts,
             secs: p.secs.round() as i64,
-            worth: p.worth,
-            rate: (p.secs >= MIN_RATE_SECS)
-                .then(|| (p.worth as f64 * 3600.0 / p.secs).round() as i64),
+            worth: p.worth.pair(basis),
+            rate: p
+                .worth
+                .map(|w| enough.then(|| (w as f64 * 3600.0 / p.secs).round() as i64))
+                .pair(basis),
+            rank_other: 0,
             top: top
                 .into_iter()
                 .take(3)
-                .map(|(item, qty)| TopItem {
+                .map(|(item, qty, _)| TopItem {
                     item,
                     name: item_name(self.st, item),
                     qty,
@@ -399,20 +477,18 @@ impl Model<'_> {
         }
     }
 
-    fn places(&self, tab: &Tab) -> Vec<PlaceOut> {
+    fn places(&self, tab: &Tab, basis: Basis) -> Vec<PlaceOut> {
         let mut out: Vec<PlaceOut> = self
             .place_aggs(tab)
             .iter()
-            .map(|(k, p)| self.place_out(k, p))
+            .map(|(k, p)| self.place_out(k, p, basis))
             .collect();
-        out.sort_by(|a, b| {
-            b.rate
-                .is_some()
-                .cmp(&a.rate.is_some())
-                .then(b.rate.cmp(&a.rate))
-                .then(b.worth.cmp(&a.worth))
-                .then(a.id.cmp(&b.id))
-        });
+        out.sort_by(|a, b| place_order(a, b, true));
+        let mut by_other: Vec<usize> = (0..out.len()).collect();
+        by_other.sort_by(|&a, &b| place_order(&out[a], &out[b], false));
+        for (rank, i) in by_other.into_iter().enumerate() {
+            out[i].rank_other = rank + 1;
+        }
         out
     }
 }
@@ -424,91 +500,108 @@ pub struct ItemRow {
     crafted: bool,
     qty: i64,
     crafts: i64,
-    each: Option<i64>,
-    worth: i64,
-    cost: Option<i64>,
-    profit: Option<i64>,
-    figure: i64,
+    /// The value of one: today's, and the average over the units at the value of the day each was gathered or crafted.
+    each: Pair<Option<i64>>,
+    worth: Pair<i64>,
+    cost: Pair<Option<i64>>,
+    profit: Pair<Option<i64>>,
+    figure: Pair<i64>,
     vendor: bool,
 }
 
 #[derive(Default)]
 struct GatheredAcc {
     qty: i64,
-    worth: i64,
+    worth: Both<i64>,
+    priced: Both<i64>,
+    vendor: Both<bool>,
 }
 
 #[derive(Default)]
 struct CraftedAcc {
     qty: i64,
     crafts: i64,
-    worth: i64,
-    cost: i64,
-    profit: i64,
-    costed: i64,
+    worth: Both<i64>,
+    priced: Both<i64>,
+    cost: Both<i64>,
+    profit: Both<i64>,
+    costed: Both<i64>,
+    vendor: Both<bool>,
+}
+
+fn priced_units(worth: Both<Option<i64>>, qty: i64) -> Both<i64> {
+    worth.map(|w| if w.is_some() { qty } else { 0 })
 }
 
 impl Model<'_> {
-    fn item_rows(&self, tab: &Tab) -> Vec<ItemRow> {
+    fn item_rows(&self, tab: &Tab, basis: Basis) -> Vec<ItemRow> {
         let mut gathered: HashMap<i64, GatheredAcc> = HashMap::new();
         for h in self.hauls_in(tab) {
             let e = gathered.entry(h.item).or_default();
             e.qty += h.qty;
-            e.worth += h.worth.unwrap_or(0);
+            e.worth += h.worth().or(0);
+            e.priced += priced_units(h.worth(), h.qty);
+            e.vendor = h.found.map(is_vendor);
         }
         let mut crafted: HashMap<i64, CraftedAcc> = HashMap::new();
         for m in self.made_in(tab) {
             let e = crafted.entry(m.item).or_default();
             e.qty += m.qty;
             e.crafts += 1;
-            e.worth += m.worth.unwrap_or(0);
-            if let (Some(cost), Some(profit)) = (m.cost, m.profit()) {
-                e.cost += cost;
-                e.profit += profit;
-                e.costed += 1;
-            }
+            e.worth += m.worth().or(0);
+            e.priced += priced_units(m.worth(), m.qty);
+            e.vendor = m.found.map(is_vendor);
+            let costing = m.costing();
+            e.cost += costing.map(|c| c.map_or(0, |(cost, _)| cost));
+            e.profit += costing.map(|c| c.map_or(0, |(_, profit)| profit));
+            e.costed += costing.map(|c| i64::from(c.is_some()));
         }
+        let each = |worth: Both<i64>, priced: Both<i64>| worth.zip(priced, average).pair(basis);
         let mut rows: Vec<ItemRow> = Vec::new();
         for (item, a) in gathered {
-            let value = self.each(item);
             rows.push(ItemRow {
                 item,
                 name: item_name(self.st, item),
                 crafted: false,
                 qty: a.qty,
                 crafts: 0,
-                each: value.map(|v| v.copper),
-                worth: a.worth,
-                cost: None,
-                profit: None,
-                figure: a.worth,
-                vendor: value
-                    .is_some_and(|v| matches!(v.source, Source::SiteVendor | Source::OwnVendor)),
+                each: each(a.worth, a.priced),
+                worth: a.worth.pair(basis),
+                cost: Pair::default(),
+                profit: Pair::default(),
+                figure: a.worth.pair(basis),
+                vendor: a.vendor.get(basis),
             });
         }
         for (item, a) in crafted {
-            let value = self.each(item);
+            let costed = a.cost.zip(a.costed, |c, n| (n > 0).then_some(c));
+            let profit = a.profit.zip(a.costed, |p, n| (n > 0).then_some(p));
             rows.push(ItemRow {
                 item,
                 name: item_name(self.st, item),
                 crafted: true,
                 qty: a.qty,
                 crafts: a.crafts,
-                each: value.map(|v| v.copper),
-                worth: a.worth,
-                cost: (a.costed > 0).then_some(a.cost),
-                profit: (a.costed > 0).then_some(a.profit),
-                figure: a.profit,
-                vendor: value
-                    .is_some_and(|v| matches!(v.source, Source::SiteVendor | Source::OwnVendor)),
+                each: each(a.worth, a.priced),
+                worth: a.worth.pair(basis),
+                cost: costed.pair(basis),
+                profit: profit.pair(basis),
+                figure: a.profit.pair(basis),
+                vendor: a.vendor.get(basis),
             });
         }
         let by_profit = matches!(tab, Tab::Craft(_));
         rows.sort_by(|a, b| {
-            let key = |r: &ItemRow| if by_profit { r.profit } else { Some(r.figure) };
+            let key = |r: &ItemRow| {
+                if by_profit {
+                    r.profit.chosen
+                } else {
+                    Some(r.figure.chosen)
+                }
+            };
             key(b)
                 .cmp(&key(a))
-                .then(b.worth.cmp(&a.worth))
+                .then(b.worth.chosen.cmp(&a.worth.chosen))
                 .then(a.name.cmp(&b.name))
                 .then(a.item.cmp(&b.item))
         });
@@ -519,52 +612,62 @@ impl Model<'_> {
 #[derive(Serialize, Default)]
 pub struct Figs {
     /// Gathering: worth of the items. Crafting: worth of what was crafted. All: gathered worth.
-    worth: i64,
-    cost: i64,
-    profit: i64,
-    total: i64,
+    worth: Pair<i64>,
+    cost: Pair<i64>,
+    profit: Pair<i64>,
+    total: Pair<i64>,
     secs: i64,
     attempts: i64,
     qty: i64,
-    rate: Option<i64>,
+    rate: Pair<Option<i64>>,
     skill_ups: i64,
     crafts: i64,
     recipes: i64,
 }
 
 impl Model<'_> {
-    fn figs(&self, tab: &Tab) -> Figs {
+    fn figs(&self, tab: &Tab, basis: Basis) -> Figs {
         let mut f = Figs::default();
         let mut secs = 0.0;
+        let (mut worth, mut cost, mut profit) = (
+            Both::<i64>::default(),
+            Both::<i64>::default(),
+            Both::<i64>::default(),
+        );
         for a in self.attempts_in(tab) {
             f.attempts += 1;
             secs += a.secs;
             f.skill_ups += i64::from(a.skill_up);
         }
         for h in self.hauls_in(tab) {
-            f.worth += h.worth.unwrap_or(0);
+            worth += h.worth().or(0);
             f.qty += h.qty;
         }
-        let gathered = f.worth;
+        let gathered = worth;
         let mut recipes = HashSet::new();
         for m in self.made_in(tab) {
             f.crafts += 1;
             f.qty += m.qty;
             if *tab != Tab::All {
-                f.worth += m.worth.unwrap_or(0);
+                worth += m.worth().or(0);
             }
             f.skill_ups += i64::from(m.skill_up);
             recipes.extend(m.recipe);
-            if let (Some(cost), Some(profit)) = (m.cost, m.profit()) {
-                f.cost += cost;
-                f.profit += profit;
-            }
+            let costing = m.costing();
+            cost += costing.map(|c| c.map_or(0, |(cost, _)| cost));
+            profit += costing.map(|c| c.map_or(0, |(_, profit)| profit));
         }
         f.recipes = recipes.len() as i64;
         f.secs = secs.round() as i64;
-        f.rate = (secs >= MIN_RATE_SECS && gathered > 0)
-            .then(|| (gathered as f64 * 3600.0 / secs).round() as i64);
-        f.total = gathered + f.profit;
+        f.rate = gathered
+            .map(|g| {
+                (secs >= MIN_RATE_SECS && g > 0).then(|| (g as f64 * 3600.0 / secs).round() as i64)
+            })
+            .pair(basis);
+        f.worth = worth.pair(basis);
+        f.cost = cost.pair(basis);
+        f.profit = profit.pair(basis);
+        f.total = (gathered + profit).pair(basis);
         f
     }
 
@@ -572,36 +675,54 @@ impl Model<'_> {
         self.made_in(tab).filter(|m| !m.known).count() as i64
     }
 
-    fn unpriced_crafts(&self, tab: &Tab) -> i64 {
+    fn unpriced_crafts(&self, tab: &Tab, basis: Basis) -> i64 {
         self.made_in(tab)
-            .filter(|m| m.known && m.profit().is_none())
+            .filter(|m| m.known && m.profit().get(basis).is_none())
             .count() as i64
+    }
+
+    fn before_record(&self, tab: &Tab) -> Option<Record> {
+        let from = self.book.recorded_from()?;
+        let earlier = |day: &NaiveDate| day.format("%Y-%m-%d").to_string().as_str() < from;
+        let earlier = self.hauls_in(tab).filter(|h| earlier(&h.day)).count()
+            + self.made_in(tab).filter(|m| earlier(&m.day)).count();
+        Some(Record {
+            from: from.to_string(),
+            earlier: earlier as i64,
+        })
     }
 }
 
+/// The first day any market has a price for, and how many hauls and crafts of the tab are priced before it.
 #[derive(Serialize)]
+pub struct Record {
+    from: String,
+    earlier: i64,
+}
+
+#[derive(Serialize, Clone)]
 pub struct ProfRow {
     key: String,
     name: String,
     craft: bool,
-    figure: i64,
-    worth: i64,
-    cost: i64,
+    figure: Pair<i64>,
+    worth: Pair<i64>,
+    cost: Pair<i64>,
     secs: i64,
     qty: i64,
-    rate: Option<i64>,
+    rate: Pair<Option<i64>>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct CharRow {
     name: String,
-    figure: i64,
+    figure: Pair<i64>,
 }
 
 #[derive(Serialize)]
 pub struct DayOut {
     day: String,
-    value: i64,
+    value: Pair<i64>,
 }
 
 #[derive(Serialize)]
@@ -615,7 +736,7 @@ pub struct BestItem {
     item: i64,
     name: String,
     crafted: bool,
-    figure: i64,
+    figure: Pair<i64>,
 }
 
 #[derive(Serialize)]
@@ -631,18 +752,20 @@ pub struct TabOut {
     key: String,
     name: String,
     craft: bool,
-    figure: i64,
+    figure: Pair<i64>,
 }
 
 #[derive(Serialize)]
 pub struct ProfessionsView {
     prices: PriceInfo,
+    /// The first day on record and how many hauls and crafts are priced before it; none before the website has said.
+    record: Option<Record>,
     /// `ok`, `no_data` when no profession line was ever recorded, or `empty_period` when none fall in the period.
     state: &'static str,
     chars: Vec<String>,
     tabs: Vec<TabOut>,
     tab: String,
-    all_total: i64,
+    all_total: Pair<i64>,
     figs: Figs,
     callouts: Callouts,
     professions: Vec<ProfRow>,
@@ -671,32 +794,32 @@ fn day_label(n: i32) -> String {
 }
 
 impl Model<'_> {
-    fn days(&self, tab: &Tab, period: Option<i64>, now: i64) -> Days {
-        let mut entries: BTreeMap<i32, i64> = BTreeMap::new();
-        let mut add = |at: i64, value: i64| {
+    fn days(&self, tab: &Tab, period: Option<i64>, now: i64, basis: Basis) -> Days {
+        let mut entries: BTreeMap<i32, Both<i64>> = BTreeMap::new();
+        let mut add = |at: i64, value: Both<i64>| {
             if let Some(d) = local_day(at) {
                 *entries.entry(d).or_default() += value;
             }
         };
         for h in self.hauls_in(tab) {
-            add(h.at, h.worth.unwrap_or(0));
+            add(h.at, h.worth().or(0));
         }
         for m in self.made_in(tab) {
-            if let Some(profit) = m.profit() {
-                add(m.at, profit);
+            let profit = m.profit();
+            if profit.now.is_some() || profit.then.is_some() {
+                add(m.at, profit.or(0));
             }
         }
-        let value = |d: i32| entries.get(&d).copied().unwrap_or(0);
+        let value = |d: i32| entries.get(&d).copied().unwrap_or_default();
+        let out = |d: i32, v: Both<i64>| DayOut {
+            day: day_label(d),
+            value: v.pair(basis),
+        };
         if let (Some(n), Some(today)) = (period, local_day(now)) {
             let from = today - (n as i32 - 1);
             return Days {
                 weekly: false,
-                list: (from..=today)
-                    .map(|d| DayOut {
-                        day: day_label(d),
-                        value: value(d),
-                    })
-                    .collect(),
+                list: (from..=today).map(|d| out(d, value(d))).collect(),
             };
         }
         let (Some(first), Some(last)) = (
@@ -711,41 +834,36 @@ impl Model<'_> {
         if last - first < DAILY_SPAN {
             return Days {
                 weekly: false,
-                list: (first..=last)
-                    .map(|d| DayOut {
-                        day: day_label(d),
-                        value: value(d),
-                    })
-                    .collect(),
+                list: (first..=last).map(|d| out(d, value(d))).collect(),
             };
         }
         let weeks = (last - first) / 7;
         Days {
             weekly: true,
             list: (0..=weeks)
-                .map(|w| DayOut {
-                    day: day_label(first + w * 7),
-                    value: (0..7).map(|k| value(first + w * 7 + k)).sum(),
+                .map(|w| {
+                    let sum = (0..7).fold(Both::default(), |sum, k| sum + value(first + w * 7 + k));
+                    out(first + w * 7, sum)
                 })
                 .collect(),
         }
     }
 
-    fn professions(&self) -> Vec<ProfRow> {
+    fn professions(&self, basis: Basis) -> Vec<ProfRow> {
         let mut rows = Vec::new();
         for (kind, name) in GATHERING {
             let tab = Tab::Gather(kind.to_string());
             if self.attempts_in(&tab).next().is_none() && self.hauls_in(&tab).next().is_none() {
                 continue;
             }
-            let f = self.figs(&tab);
+            let f = self.figs(&tab, basis);
             rows.push(ProfRow {
                 key: tab.key(),
                 name: name.to_string(),
                 craft: false,
                 figure: f.worth,
                 worth: f.worth,
-                cost: 0,
+                cost: Pair::default(),
                 secs: f.secs,
                 qty: f.qty,
                 rate: f.rate,
@@ -756,7 +874,7 @@ impl Model<'_> {
             if self.made_in(&tab).next().is_none() {
                 continue;
             }
-            let f = self.figs(&tab);
+            let f = self.figs(&tab, basis);
             rows.push(ProfRow {
                 key: tab.key(),
                 name: name.to_string(),
@@ -766,23 +884,28 @@ impl Model<'_> {
                 cost: f.cost,
                 secs: 0,
                 qty: f.qty,
-                rate: None,
+                rate: Pair::default(),
             });
         }
-        rows.sort_by(|a, b| b.figure.cmp(&a.figure).then(a.name.cmp(&b.name)));
+        rows.sort_by(|a, b| {
+            b.figure
+                .chosen
+                .cmp(&a.figure.chosen)
+                .then(a.name.cmp(&b.name))
+        });
         rows
     }
 
-    fn characters(&self, tab: &Tab) -> Vec<CharRow> {
-        let mut by: BTreeMap<u32, (i64, bool)> = BTreeMap::new();
+    fn characters(&self, tab: &Tab, basis: Basis) -> Vec<CharRow> {
+        let mut by: BTreeMap<u32, (Both<i64>, bool)> = BTreeMap::new();
         for h in self.hauls_in(tab) {
             let e = by.entry(h.ch).or_default();
-            e.0 += h.worth.unwrap_or(0);
+            e.0 += h.worth().or(0);
             e.1 = true;
         }
         for m in self.made_in(tab) {
             let e = by.entry(m.ch).or_default();
-            e.0 += m.profit().unwrap_or(0);
+            e.0 += m.profit().or(0);
             e.1 = true;
         }
         for a in self.attempts_in(tab) {
@@ -794,11 +917,16 @@ impl Model<'_> {
             .filter_map(|(ch, (figure, _))| {
                 Some(CharRow {
                     name: self.st.chars.get(ch as usize)?.clone(),
-                    figure,
+                    figure: figure.pair(basis),
                 })
             })
             .collect();
-        rows.sort_by(|a, b| b.figure.cmp(&a.figure).then(a.name.cmp(&b.name)));
+        rows.sort_by(|a, b| {
+            b.figure
+                .chosen
+                .cmp(&a.figure.chosen)
+                .then(a.name.cmp(&b.name))
+        });
         rows
     }
 }
@@ -866,12 +994,12 @@ pub fn price_ids(st: &Store) -> PriceWants {
     PriceWants { ids, earliest }
 }
 
-fn view(st: &Store, ch: Option<&str>, period: &str, tab: &str) -> ProfessionsView {
+fn view(st: &Store, ch: Option<&str>, period: &str, tab: &str, basis: Basis) -> ProfessionsView {
     let now = chrono::Utc::now().timestamp_millis();
     let (since, days) = since_of(period, now);
     let scope = scope_of(st, ch);
     let model = Model::build(st, &scope, since);
-    let professions = model.professions();
+    let professions = model.professions(basis);
     let tabs: Vec<TabOut> = professions
         .iter()
         .map(|p| TabOut {
@@ -888,13 +1016,13 @@ fn view(st: &Store, ch: Option<&str>, period: &str, tab: &str) -> ProfessionsVie
         Tab::All
     };
     let all = Tab::All;
-    let characters = model.characters(&tab);
-    let places = model.places(&tab);
-    let items = model.item_rows(&tab);
+    let characters = model.characters(&tab, basis);
+    let places = model.places(&tab, basis);
+    let items = model.item_rows(&tab, basis);
     let best_item = items
         .iter()
-        .filter(|r| r.figure > 0)
-        .max_by_key(|r| r.figure)
+        .filter(|r| r.figure.chosen > 0)
+        .max_by_key(|r| r.figure.chosen)
         .map(|r| BestItem {
             item: r.item,
             name: r.name.clone(),
@@ -902,28 +1030,15 @@ fn view(st: &Store, ch: Option<&str>, period: &str, tab: &str) -> ProfessionsVie
             figure: r.figure,
         });
     let callouts = Callouts {
-        place: places.first().filter(|p| p.worth > 0).cloned(),
+        place: places.first().filter(|p| p.worth.chosen > 0).cloned(),
         item: best_item,
         profession: if tab == all {
-            professions.first().map(|p| ProfRow {
-                key: p.key.clone(),
-                name: p.name.clone(),
-                craft: p.craft,
-                figure: p.figure,
-                worth: p.worth,
-                cost: p.cost,
-                secs: p.secs,
-                qty: p.qty,
-                rate: p.rate,
-            })
+            professions.first().cloned()
         } else {
             None
         },
         character: if characters.len() > 1 {
-            characters.first().map(|c| CharRow {
-                name: c.name.clone(),
-                figure: c.figure,
-            })
+            characters.first().cloned()
         } else {
             None
         },
@@ -935,20 +1050,20 @@ fn view(st: &Store, ch: Option<&str>, period: &str, tab: &str) -> ProfessionsVie
     } else {
         "ok"
     };
-    let site = prices::site();
     ProfessionsView {
-        prices: prices::info(&site),
+        prices: prices::info(&model.book.site),
+        record: model.before_record(&tab),
         state,
         chars: characters.iter().map(|c| c.name.clone()).collect(),
         tabs,
         tab: tab.key(),
-        all_total: model.figs(&all).total,
-        figs: model.figs(&tab),
+        all_total: model.figs(&all, basis).total,
+        figs: model.figs(&tab, basis),
         callouts,
-        days: model.days(&tab, days, now),
+        days: model.days(&tab, days, now, basis),
         no_recipe: model.no_recipe(&tab),
-        unpriced_crafts: model.unpriced_crafts(&tab),
-        unpriced_items: items.iter().filter(|r| r.each.is_none()).count() as i64,
+        unpriced_crafts: model.unpriced_crafts(&tab, basis),
+        unpriced_items: items.iter().filter(|r| r.each.chosen.is_none()).count() as i64,
         unplaced: model.hauls_in(&tab).filter(|h| h.cell.is_none()).count() as i64,
         has_positions: model.attempts_in(&tab).any(|a| a.cell.is_some()),
         professions,
@@ -958,15 +1073,17 @@ fn view(st: &Store, ch: Option<&str>, period: &str, tab: &str) -> ProfessionsVie
     }
 }
 
-/// Everything the Professions view draws for a character (or the whole account), a period and a tab.
+/// Everything the Professions view draws for a character (or the whole account), a period and a tab, with every price
+/// figure at `basis` and at the other basis.
 #[tauri::command]
 pub async fn professions_view(
     app: AppHandle,
     ch: Option<String>,
     period: String,
     tab: String,
+    basis: Basis,
 ) -> ProfessionsView {
-    blocking(move || with_store(&app, |st| view(st, ch.as_deref(), &period, &tab))).await
+    blocking(move || with_store(&app, |st| view(st, ch.as_deref(), &period, &tab, basis))).await
 }
 
 #[derive(Serialize)]
@@ -983,7 +1100,7 @@ pub struct WhereOut {
     qty: i64,
     secs: i64,
     per_hour: Option<f64>,
-    worth: i64,
+    worth: Pair<i64>,
 }
 
 #[derive(Serialize, Default)]
@@ -993,17 +1110,23 @@ pub struct Flow {
 }
 
 #[derive(Serialize, Default)]
+pub struct Held {
+    copper: Pair<i64>,
+    units: i64,
+}
+
+#[derive(Serialize, Default)]
 pub struct Sold {
     auction: Flow,
     vendor: Flow,
-    held: Flow,
+    held: Held,
 }
 
 #[derive(Serialize)]
 pub struct ByChar {
     name: String,
     qty: i64,
-    worth: i64,
+    worth: Pair<i64>,
 }
 
 #[derive(Serialize)]
@@ -1011,9 +1134,23 @@ pub struct ReagentOut {
     item: i64,
     name: String,
     count: i64,
-    each: Option<i64>,
-    cost: Option<i64>,
+    each: Pair<Option<i64>>,
+    cost: Pair<Option<i64>>,
     vendor: bool,
+}
+
+#[derive(Serialize)]
+pub struct DayQty {
+    day: String,
+    qty: i64,
+}
+
+/// Units of an item priced before the first price on record, which take the first price on record, and the first day
+/// the item has a price.
+#[derive(Serialize)]
+pub struct Fallback {
+    units: i64,
+    before: String,
 }
 
 #[derive(Serialize)]
@@ -1022,7 +1159,12 @@ pub struct ItemDetail {
     name: String,
     crafted: bool,
     row: Option<ItemRow>,
-    each: Option<i64>,
+    each: Pair<Option<i64>>,
+    /// The average price over the units, each at the value of its own day.
+    average_then: Option<i64>,
+    /// The UTC days the item was gathered or crafted, and how many of it each day.
+    days: Vec<DayQty>,
+    fallback: Option<Fallback>,
     best_rate: Option<f64>,
     places: Vec<WhereOut>,
     sold: Sold,
@@ -1035,23 +1177,29 @@ fn near(ats: &[i64], ms: i64) -> bool {
     ats.get(i).is_some_and(|a| *a <= ms + 2_000)
 }
 
+struct ReagentAcc {
+    count: i64,
+    cost: Both<Option<i64>>,
+    vendor: Both<bool>,
+}
+
 impl Model<'_> {
-    fn detail(&self, tab: &Tab, item: i64, crafted: bool) -> ItemDetail {
+    fn detail(&self, tab: &Tab, item: i64, crafted: bool, basis: Basis) -> ItemDetail {
         let row = self
-            .item_rows(tab)
+            .item_rows(tab, basis)
             .into_iter()
             .find(|r| r.item == item && r.crafted == crafted);
-        let each = self.each(item).map(|v| v.copper);
         let mut places: Vec<WhereOut> = Vec::new();
         if !crafted {
             for (key, p) in self.place_aggs(tab) {
-                let Some(qty) = p.items.get(&item).copied() else {
+                let Some(lot) = p.items.get(&item) else {
                     continue;
                 };
-                let out = self.place_out(&key, &p);
+                let (qty, worth) = (lot.qty, lot.worth.pair(basis));
+                let out = self.place_out(&key, &p, basis);
                 places.push(WhereOut {
                     per_hour: (p.secs >= MIN_RATE_SECS).then(|| qty as f64 * 3600.0 / p.secs),
-                    worth: each.map_or(0, |e| e * qty),
+                    worth,
                     id: out.id,
                     kind: out.kind,
                     profession: out.profession,
@@ -1085,24 +1233,42 @@ impl Model<'_> {
                 Some(best.map_or(r, |b| b.max(r)))
             });
 
-        let mut by: BTreeMap<u32, (i64, i64)> = BTreeMap::new();
+        let mut by: BTreeMap<u32, (i64, Both<i64>)> = BTreeMap::new();
         let mut origins: HashMap<u32, Vec<i64>> = HashMap::new();
+        let mut days: BTreeMap<NaiveDate, i64> = BTreeMap::new();
+        let (mut total, mut priced) = (Both::<i64>::default(), Both::<i64>::default());
+        let mut fallback = 0;
+        let mut take = |ch: u32,
+                        at: i64,
+                        day: NaiveDate,
+                        qty: i64,
+                        worth: Both<Option<i64>>,
+                        first_record: bool| {
+            let e = by.entry(ch).or_default();
+            e.0 += qty;
+            e.1 += worth.or(0);
+            origins.entry(ch).or_default().push(at);
+            total += worth.or(0);
+            priced += priced_units(worth, qty);
+            fallback += i64::from(first_record) * qty;
+            *days.entry(day).or_default() += qty;
+        };
         if crafted {
             for m in self.made_in(tab).filter(|m| m.item == item) {
-                let e = by.entry(m.ch).or_default();
-                e.0 += m.qty;
-                e.1 += m.worth.unwrap_or(0);
-                origins.entry(m.ch).or_default().push(m.at);
+                take(m.ch, m.at, m.day, m.qty, m.worth(), m.first_record());
             }
         } else {
             for h in self.hauls_in(tab).filter(|h| h.item == item) {
-                let e = by.entry(h.ch).or_default();
-                e.0 += h.qty;
-                e.1 += h.worth.unwrap_or(0);
-                origins.entry(h.ch).or_default().push(h.at);
+                take(h.ch, h.at, h.day, h.qty, h.worth(), h.first_record());
             }
         }
+        let average_then = average(total.then, priced.then);
+        let each = Both {
+            now: self.book.value_now(item).map(|v| v.copper),
+            then: average_then,
+        };
         let mut sold = Sold::default();
+        let mut held = Both::<i64>::default();
         for (ch, mut ats) in origins {
             ats.sort_unstable();
             let sales = self.st.sales(ch);
@@ -1124,9 +1290,10 @@ impl Model<'_> {
                 .filter(|l| l.item == item && near(&ats, l.ms))
             {
                 sold.held.units += lot.units;
+                held += worth_of(self.book.each(item, utc_day_of(lot.ms)), lot.units).or(0);
             }
         }
-        sold.held.copper = each.map_or(0, |e| e * sold.held.units);
+        sold.held.copper = held.pair(basis);
 
         let chars = by
             .into_iter()
@@ -1134,40 +1301,53 @@ impl Model<'_> {
                 Some(ByChar {
                     name: self.st.chars.get(ch as usize)?.clone(),
                     qty,
-                    worth,
+                    worth: worth.pair(basis),
                 })
             })
             .collect();
 
         let mut reagents = Vec::new();
         if crafted {
-            let mut used: BTreeMap<i64, i64> = BTreeMap::new();
+            let mut used: BTreeMap<i64, ReagentAcc> = BTreeMap::new();
             let costed = self
                 .made_in(tab)
-                .filter(|m| m.item == item && m.profit().is_some());
+                .filter(|m| m.item == item && m.profit().get(basis).is_some());
             for m in costed {
                 let Some(recipe) = m.recipe.and_then(|id| self.recipes.get(&id)) else {
                     continue;
                 };
                 for r in &recipe.reagents {
-                    *used.entry(r.item).or_default() += r.count;
+                    let cost = self.book.cost(r.item, m.day);
+                    let e = used.entry(r.item).or_insert(ReagentAcc {
+                        count: 0,
+                        cost: Both {
+                            now: Some(0),
+                            then: Some(0),
+                        },
+                        vendor: Both::default(),
+                    });
+                    e.count += r.count;
+                    e.cost = e.cost.zip(cost, |sum, c| Some(sum? + r.count * c?.copper));
+                    e.vendor = cost.map(|c| c.is_some_and(|c| c.vendor));
                 }
             }
-            let local = self.st.local_prices();
-            for (reagent, count) in used {
-                let each = prices::reagent_cost(reagent, &self.site, local);
+            for (reagent, acc) in used {
                 reagents.push(ReagentOut {
                     item: reagent,
                     name: item_name(self.st, reagent),
-                    count,
-                    each: each.map(|c| c.copper),
-                    cost: each.map(|c| c.copper * count),
-                    vendor: each.is_some_and(|c| c.vendor),
+                    count: acc.count,
+                    each: acc
+                        .cost
+                        .map(|c| c.and_then(|c| average(c, acc.count)))
+                        .pair(basis),
+                    cost: acc.cost.pair(basis),
+                    vendor: acc.vendor.get(basis),
                 });
             }
             reagents.sort_by(|a, b| {
                 b.cost
-                    .cmp(&a.cost)
+                    .chosen
+                    .cmp(&a.cost.chosen)
                     .then(a.name.cmp(&b.name))
                     .then(a.item.cmp(&b.item))
             });
@@ -1177,7 +1357,19 @@ impl Model<'_> {
             name: item_name(self.st, item),
             crafted,
             row,
-            each,
+            each: each.pair(basis),
+            average_then,
+            days: days
+                .into_iter()
+                .map(|(day, qty)| DayQty {
+                    day: day.format("%Y-%m-%d").to_string(),
+                    qty,
+                })
+                .collect(),
+            fallback: (fallback > 0).then(|| Fallback {
+                units: fallback,
+                before: self.book.first_of(item).unwrap_or_default().to_string(),
+            }),
             best_rate,
             places,
             sold,
@@ -1196,12 +1388,13 @@ pub async fn profession_item(
     tab: String,
     item: i64,
     crafted: bool,
+    basis: Basis,
 ) -> ItemDetail {
     blocking(move || {
         with_store(&app, |st| {
             let (since, _) = since_of(&period, chrono::Utc::now().timestamp_millis());
             let scope = scope_of(st, ch.as_deref());
-            Model::build(st, &scope, since).detail(&Tab::parse(&tab), item, crafted)
+            Model::build(st, &scope, since).detail(&Tab::parse(&tab), item, crafted, basis)
         })
     })
     .await
@@ -1216,8 +1409,8 @@ pub struct Pin {
     y: f64,
     attempts: i64,
     secs: i64,
-    worth: i64,
-    rate: Option<i64>,
+    worth: Pair<i64>,
+    rate: Pair<Option<i64>>,
 }
 
 #[derive(Serialize)]
@@ -1236,13 +1429,14 @@ pub async fn professions_places(
     period: String,
     tab: String,
     map: u32,
+    basis: Basis,
 ) -> Pins {
     blocking(move || {
         with_store(&app, |st| {
             let (since, _) = since_of(&period, chrono::Utc::now().timestamp_millis());
             let scope = scope_of(st, ch.as_deref());
             let tab = Tab::parse(&tab);
-            let places = Model::build(st, &scope, since).places(&tab);
+            let places = Model::build(st, &scope, since).places(&tab, basis);
             let name = match &tab {
                 Tab::All => "All professions",
                 Tab::Gather(kind) => gather_name(kind),

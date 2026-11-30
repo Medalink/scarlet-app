@@ -12,7 +12,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { launch } from "./cdp.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeJoined, writeRenamed, writeReset, writeSales, writeTrades, writeWow, FOLDER_MAP, SHEETS, sheetSpan, writeSheets, DELVE, DEADMINES, writeDungeons } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeJoined, writeRenamed, writeReset, writeSales, writeTrades, writeWow, FOLDER_MAP, SHEETS, sheetSpan, writeSheets, DELVE, DEADMINES, writeDungeons } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const debugDir = (crate) => path.join(path.resolve(process.env.CARGO_TARGET_DIR || path.join(REPO, crate, "target")), "debug");
@@ -574,11 +574,18 @@ async function straddleApp(ctx) {
   return ctx.straddle;
 }
 
-const professionsView = async (app, ctx, tab, period = "all", ch = gatherer(ctx.now).name) =>
-  JSON.parse(await app.evaluate(`(async () => JSON.stringify(await (await import("/bridge.js")).invoke("professions_view", { ch: ${JSON.stringify(ch)}, period: ${JSON.stringify(period)}, tab: ${JSON.stringify(tab)} })))()`));
+const isPair = (v) => v !== null && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 2 && "chosen" in v && "other" in v;
+const chosenOnly = (v) => (isPair(v) ? v.chosen : Array.isArray(v) ? v.map(chosenOnly) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, chosenOnly(x)])) : v);
 
-const professionItem = async (app, ctx, tab, item, crafted, period = "all") =>
-  JSON.parse(await app.evaluate(`(async () => JSON.stringify(await (await import("/bridge.js")).invoke("profession_item", { ch: ${JSON.stringify(gatherer(ctx.now).name)}, period: ${JSON.stringify(period)}, tab: ${JSON.stringify(tab)}, item: ${item}, crafted: ${crafted} })))()`));
+const professionsPairs = async (app, ctx, tab, period = "all", ch = gatherer(ctx.now).name, basis = "now") =>
+  JSON.parse(await app.evaluate(`(async () => JSON.stringify(await (await import("/bridge.js")).invoke("professions_view", { ch: ${JSON.stringify(ch)}, period: ${JSON.stringify(period)}, tab: ${JSON.stringify(tab)}, basis: ${JSON.stringify(basis)} })))()`));
+
+const professionsView = async (app, ctx, tab, period = "all", ch = gatherer(ctx.now).name, basis = "now") => chosenOnly(await professionsPairs(app, ctx, tab, period, ch, basis));
+
+const professionItemPairs = async (app, ctx, tab, item, crafted, period = "all", basis = "now", ch = gatherer(ctx.now).name) =>
+  JSON.parse(await app.evaluate(`(async () => JSON.stringify(await (await import("/bridge.js")).invoke("profession_item", { ch: ${JSON.stringify(ch)}, period: ${JSON.stringify(period)}, tab: ${JSON.stringify(tab)}, item: ${item}, crafted: ${crafted}, basis: ${JSON.stringify(basis)} })))()`));
+
+const professionItem = async (app, ctx, tab, item, crafted, period = "all", basis = "now", ch = gatherer(ctx.now).name) => chosenOnly(await professionItemPairs(app, ctx, tab, item, crafted, period, basis, ch));
 
 const partSales = (stream) => {
   const target = path.join(path.resolve(process.env.CARGO_TARGET_DIR || path.join(REPO, "companion", "target")), "part-bin");
@@ -2735,6 +2742,77 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the Professions view prices a haul at the value of its day, today's at today's value, one before the first price on record at that first price, and sold money the same on both bases",
+    async run(ctx) {
+      const s = ctx.site.pricer;
+      const credential = `Scarlet e2e pricer ${process.pid}`;
+      const settingsFile = path.join(s.home, "settings.json");
+      fs.mkdirSync(s.home, { recursive: true });
+      writePricer(s.wow, ctx.now);
+      expectEqual("exporting the pricer fixture", exportSite(ctx, s).code, 0);
+      const FIRST_AGO = 3;
+      const RECORDED_AGO = 5;
+      const market = new Map([
+        [2447, { copper: 120, from: "market" }],
+        [2450, { copper: 300, from: "market" }],
+      ]);
+      const uploads = await listenUploads({ market, scannedAt: new Date(ctx.now - 3_600_000).toISOString(), firstDaysAgo: FIRST_AGO, recordedDaysAgo: RECORDED_AGO });
+      fs.writeFileSync(settingsFile, JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: true, server: uploads.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true, env: { SCARLET_UPLOAD_CRED: credential } }).catch((error) => {
+        uploads.server.close();
+        throw error;
+      });
+      const who = pricer(ctx.now);
+      const [sixAgo, twoAgo, today] = who.sessions.map((run) => Math.round((Date.parse(utcDay(Date.now())) - Date.parse(utcDay(run.start * 1000))) / DAY_MS));
+      const priceOn = (item, copper, ago) => (ago === 0 ? copper : evenIdsRoseOddIdsFellPrice(item, copper, Math.min(ago, FIRST_AGO)));
+      const lots = [
+        [2447, 120, 100, [[sixAgo, 8], [twoAgo, 6], [today, 4]]],
+        [2450, 300, 250, [[twoAgo, 6], [today, 4]]],
+      ];
+      const worthOf = (item, then) => {
+        const [, copper, vendor, by] = lots.find((l) => l[0] === item);
+        return by.reduce((sum, [ago, qty]) => sum + qty * Math.max(vendor, then ? priceOn(item, copper, ago) : copper), 0);
+      };
+      try {
+        await booted(app);
+        await selectCharacter(app, who.name);
+        await app.evaluate(`(async () => (await import("/bridge.js")).invoke("upload_now"))()`);
+        await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${JSON.stringify(who.name)} && c.last_sync > 0))()`, "the pricer is uploaded and the install registered", 30000);
+        await app.evaluate(`(async () => (await import("/bridge.js")).invoke("prices_refresh"))()`);
+        expectEqual("a day a haul was priced on is a day before the first price, one is after it, one is today", [sixAgo > FIRST_AGO, twoAgo < FIRST_AGO, today], [true, true, 0]);
+        const thenView = await professionsPairs(app, ctx, "herb", "all", who.name, "then");
+        const nowView = await professionsPairs(app, ctx, "herb", "all", who.name, "now");
+        const row = (view, item) => view.items.find((r) => r.item === item && !r.crafted);
+        for (const item of [2447, 2450]) {
+          expectEqual(`item ${item} worth at the time, as the chosen figure and the other`, row(thenView, item).worth, { chosen: worthOf(item, true), other: worthOf(item, false) });
+          expectEqual(`item ${item} worth at current prices, as the chosen figure and the other`, row(nowView, item).worth, { chosen: worthOf(item, false), other: worthOf(item, true) });
+        }
+        expectEqual("the tab's worth at the time and at current prices", thenView.figs.worth, { chosen: worthOf(2447, true) + worthOf(2450, true), other: worthOf(2447, false) + worthOf(2450, false) });
+        expectEqual("a haul on an earlier day is not worth what it is today", worthOf(2447, true) !== worthOf(2447, false), true);
+        const todayDay = thenView.days.list[thenView.days.list.length - 1];
+        expectEqual("today's haul is worth the same on both bases", [todayDay.value.chosen, todayDay.value.other, todayDay.value.chosen > 0], [Math.max(250, 300) * 4 + 120 * 4, Math.max(250, 300) * 4 + 120 * 4, true]);
+        const detail = await professionItemPairs(app, ctx, "herb", 2447, false, "all", "then", who.name);
+        expectEqual("the 8 herbs before the first price on record take the first price on record", detail.fallback, { units: 8, before: utcDay(Date.now() - FIRST_AGO * DAY_MS) });
+        expectEqual("the average at the time is the worth of the lots over their units", detail.average_then, Math.round(worthOf(2447, true) / 18));
+        expectEqual("the item's detail pairs its each", detail.each, { chosen: Math.round(worthOf(2447, true) / 18), other: 120 });
+        expectEqual("the website's first price on record and the days the herb was gathered", [thenView.record, detail.days.map((d) => d.qty)], [{ from: utcDay(Date.now() - RECORDED_AGO * DAY_MS), earlier: 8 }, [8, 6, 4]]);
+        const detailNow = await professionItemPairs(app, ctx, "herb", 2447, false, "all", "now", who.name);
+        expectEqual("sold money is real coin, the same on both bases", [detail.sold.vendor.copper, detailNow.sold.vendor.copper, detail.sold.auction.copper, detailNow.sold.auction.copper], [300, 300, 0, 0]);
+        expectEqual("held units are the same on both bases and their worth follows the basis", [detail.sold.held.units, detailNow.sold.held.units, detail.sold.held.copper.chosen === detailNow.sold.held.copper.other, detail.sold.held.copper.chosen !== detailNow.sold.held.copper.chosen], [15, 15, true, true]);
+        expectEqual("places carry their rank at the other basis", thenView.places.every((p) => Number.isInteger(p.rank_other) && p.rank_other >= 1 && p.rank_other <= thenView.places.length), true);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+        await new Promise((done) => {
+          const child = spawn(ctx.cli, ["upload", "forget-identity", "--out", s.out, "--settings", settingsFile], { env: { ...process.env, SCARLET_UPLOAD_CRED: credential }, timeout: 60_000, windowsHide: true });
+          child.on("close", done);
+        });
+        uploads.server.close();
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "the Professions view costs a reagent at the lowest vendor ask, leaves a craft with an unpriced reagent uncosted, links the credit outside the window, and an item's sold and held equal what scarlet-part reads from the same upload",
     async run(ctx) {
       const s = ctx.site.asks;
@@ -2971,7 +3049,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

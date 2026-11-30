@@ -37,7 +37,7 @@ export function cleanup() {
 
 async function bestPlaces(map) {
   const scope = placesScope();
-  const got = await invoke("professions_places", { ch: state.ch, period: scope.period, tab: scope.tab, map }).catch(() => null);
+  const got = await invoke("professions_places", { ch: state.ch, period: scope.period, tab: scope.tab, map, basis: "now" }).catch(() => null);
   return got && { ...got, periodLabel: scope.periodLabel };
 }
 
