@@ -6,6 +6,7 @@ use crate::session_groups::Group;
 use crate::store::Store;
 use scarlet::recap::{CardMap, Mates, merge_mates};
 use serde::Serialize;
+use std::collections::HashSet;
 
 /// One character of the group with what it did in it.
 #[derive(Serialize)]
@@ -29,7 +30,13 @@ pub struct CardExtras {
 
 /// The extras of `group`, answering the card asked for with `from` and `to`. The characters come main first, and the
 /// money that came in per bucket only when the main character is told by gold.
-pub fn extras_of(st: &Store, group: &Group, from: i64, to: i64) -> CardExtras {
+pub fn extras_of(
+    st: &Store,
+    group: &Group,
+    from: i64,
+    to: i64,
+    sheets: &HashSet<u32>,
+) -> CardExtras {
     let chars = group.chars();
     let cast: Vec<CastMember> = chars
         .iter()
@@ -47,7 +54,7 @@ pub fn extras_of(st: &Store, group: &Group, from: i64, to: i64) -> CardExtras {
         .collect();
     let scan = chars
         .first()
-        .map(|&main| card_scan(st, main, &group.spans_of(main)));
+        .map(|&main| card_scan(st, main, &group.spans_of(main), |map| sheets.contains(&map)));
     let (map, gold) = match scan {
         Some(CardScan { map, gold }) => (map, gold),
         None => (None, Vec::new()),

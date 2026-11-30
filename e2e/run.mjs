@@ -530,6 +530,7 @@ const bandCards = (app) =>
       hero: c.classList.contains("hero"),
       zone: words(c.querySelector(".sb-zone")),
       lines: c.querySelectorAll(".sb-route .rt-line polyline").length,
+      marks: c.querySelectorAll(".sb-route circle, .sb-route rect").length,
       image: c.querySelector(".sb-route image[data-map]")?.dataset.map ?? null,
       when: words(c.querySelector(".sb-when")),
       title: words(c.querySelector(".sb-title")),
@@ -546,7 +547,7 @@ const bandCards = (app) =>
 const openBand = async (ctx) => {
   const app = await bandApp(ctx);
   await open(app, "sessions", /an hour/);
-  await app.until(`document.querySelectorAll("#body .sc-sessions > .sb").length === 4 && document.querySelectorAll("#body .sb-route image[data-map]").length > 0`, "four band cards and the survey picture of a route");
+  await app.until(`document.querySelectorAll("#body .sc-sessions > .sb").length === 4 && document.querySelectorAll("#body .sb-route image[data-map]").length === 4`, "four band cards and the survey picture on each");
   return app;
 };
 
@@ -1918,7 +1919,8 @@ const CHECKS = [
       expectEqual("the routed card's survey picture", routed.image, String(ELWYNN));
       if (routed.lines < 1) throw mismatch("the route lines of the routed card", "one or more", String(routed.lines));
       expectMatch("the zone label", routed.zone, /^Elwynn Forest$/);
-      expectEqual("a card with no route keeps its dark band and zone label", [cards[2].lines, cards[2].image, cards[2].zone], [0, null, "Elwynn Forest"]);
+      expectEqual("a card with no route shows its zone's survey sheet with no route marks and the zone label", [cards[2].lines, cards[2].marks, cards[2].image, cards[2].zone], [0, 0, String(ELWYNN), "Elwynn Forest"]);
+      if (routed.marks < 2) throw mismatch("the start ring and end diamond of the routed card", "two or more", String(routed.marks));
       expectEqual("the five players shown", routed.mates.length, 5);
       expectEqual("the players shown in order", routed.mates, ["Arlo Testwick", "Nima Samplet", "Ila Sampler", "Kesh Dummer", "Pell Example"]);
       expectEqual("the count of the rest, which leaves out the account's own character", routed.more, ["With", "+3 more"]);

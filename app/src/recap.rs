@@ -98,9 +98,16 @@ pub fn lite_spans(st: &Store, ch: u32, spans: &[(i64, i64)]) -> Option<SessionRe
 }
 
 /// The route and the money that came in per bucket that a card of the sessions list draws, of character `ch` over
-/// `spans` (ms).
-pub fn card_scan(st: &Store, ch: u32, spans: &[(i64, i64)]) -> CardScan {
-    with_facts(st, ch, true, |f| scarlet::recap::card_scan(f, spans))
+/// `spans` (ms). `has_sheet` tells which maps the app has a sheet for.
+pub fn card_scan(
+    st: &Store,
+    ch: u32,
+    spans: &[(i64, i64)],
+    has_sheet: impl Fn(u32) -> bool,
+) -> CardScan {
+    with_facts(st, ch, true, |f| {
+        scarlet::recap::card_scan(f, spans, has_sheet)
+    })
 }
 
 /// The players grouped with character `ch` over `spans` (ms).

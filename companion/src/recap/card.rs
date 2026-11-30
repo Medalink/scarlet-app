@@ -25,8 +25,9 @@ pub struct CardScan {
     pub gold: Vec<i64>,
 }
 
-/// The route and the money that came in per bucket of one character over `spans` (ms).
-pub fn card_scan(f: &Facts, spans: &[(i64, i64)]) -> CardScan {
+/// The route and the money that came in per bucket of one character over `spans` (ms). With no route, the map is the
+/// whole sheet of the map with a sheet (`has_sheet`) the character spent the most time on, with no points.
+pub fn card_scan(f: &Facts, spans: &[(i64, i64)], has_sheet: impl Fn(u32) -> bool) -> CardScan {
     let spans = union_spans(spans);
     let (Some(start), Some(end)) = (spans.first().map(|s| s.0), spans.iter().map(|s| s.1).max())
     else {
@@ -35,19 +36,29 @@ pub fn card_scan(f: &Facts, spans: &[(i64, i64)]) -> CardScan {
             gold: Vec::new(),
         };
     };
-    let (s, _) = scan(f, &spans, true);
+    let (s, done) = scan(f, &spans, true);
     let lines = lines_of(&s.legs);
     let long = ((end / 1000) - (start / 1000)).max(1) as f64;
-    let map = dominant_map(&lines)
-        .and_then(|map| sheet_of(&lines, map, CARD_POINTS))
-        .map(|sheet| CardMap {
+    let route = dominant_map(&lines).and_then(|map| sheet_of(&lines, map, CARD_POINTS));
+    let map = match route {
+        Some(sheet) => Some(CardMap {
             sheet,
             levels: s
                 .levels
                 .iter()
                 .map(|l| (l.at as f64 / long).min(1.0))
                 .collect(),
-        });
+        }),
+        None => done
+            .maps
+            .iter()
+            .filter(|(map, _)| has_sheet(**map))
+            .max_by_key(|(map, ms)| (**ms, std::cmp::Reverse(**map)))
+            .map(|(map, _)| CardMap {
+                sheet: Sheet::blank(*map),
+                levels: Vec::new(),
+            }),
+    };
     CardScan {
         map,
         gold: per_bucket(&s, &s.earned_at, end),

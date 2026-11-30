@@ -347,6 +347,7 @@ impl SessionRecap {
 
 struct Raw {
     name: String,
+    map: u32,
     from: i64,
     to: i64,
     instance: bool,
@@ -362,6 +363,7 @@ struct Scan<'a> {
     class: String,
     level: [u32; 2],
     zone: Option<String>,
+    zone_map: u32,
     zone_from: i64,
     zone_seen: bool,
     session_from: i64,
@@ -433,6 +435,7 @@ impl<'a> Scan<'a> {
             class: String::new(),
             level: [0, 0],
             zone: None,
+            zone_map: 0,
             zone_from: t0,
             zone_seen: false,
             session_from: t0,
@@ -481,6 +484,7 @@ impl<'a> Scan<'a> {
         if let Some(name) = self.zone.take() {
             self.stretches.push(Raw {
                 name,
+                map: self.zone_map,
                 from: self.zone_from,
                 to: ms.max(self.zone_from),
                 instance: self.in_instance,
@@ -501,6 +505,7 @@ impl<'a> Scan<'a> {
         };
         self.zone_seen = true;
         self.zone = Some(name.to_string());
+        self.zone_map = number(r.fields, 0) as u32;
         self.in_instance = matches!(field(r.fields, 2), "party" | "raid");
         if self.in_instance {
             let id = field(r.fields, 1);
@@ -629,6 +634,7 @@ impl<'a> Scan<'a> {
             return;
         }
         self.zone = Some(name.to_string());
+        self.zone_map = number(r.fields, 0) as u32;
         self.in_instance = matches!(field(r.fields, 2), "party" | "raid");
         self.instance = self.in_instance.then(|| field(r.fields, 1).to_string());
     }
@@ -852,6 +858,7 @@ struct Scanned {
     zone: String,
     title: Title,
     stretches: Vec<Raw>,
+    maps: HashMap<u32, i64>,
     played: i64,
 }
 
@@ -875,6 +882,10 @@ fn finish_scan(s: &mut Scan, spans: &[(i64, i64)]) -> Scanned {
     let dungeon = top
         .filter(|t| t.2)
         .map(|t| (t.0.as_str(), s.runs_by.get(&t.0).copied().unwrap_or(1)));
+    let mut maps: HashMap<u32, i64> = HashMap::new();
+    for r in &raw {
+        *maps.entry(r.map).or_default() += r.to - r.from;
+    }
     let stretches = merged(raw);
     let played: i64 = spans.iter().map(|(a, b)| (b - a).max(0) / 1000).sum();
     let zones: HashSet<&str> = stretches.iter().map(|r| r.name.as_str()).collect();
@@ -894,6 +905,7 @@ fn finish_scan(s: &mut Scan, spans: &[(i64, i64)]) -> Scanned {
         zone,
         title,
         stretches,
+        maps,
         played,
     }
 }
@@ -1155,12 +1167,29 @@ fn route(legs_in: &[RawLeg]) -> Option<Route> {
     })
 }
 
-fn sheet_of(lines: &[&RawLeg], map: u32, max_points: usize) -> Option<Sheet> {
-    let aspect = if SQUARE_MAPS.contains(&map) {
+fn map_aspect(map: u32) -> f64 {
+    if SQUARE_MAPS.contains(&map) {
         1.0
     } else {
         MAP_ASPECT
-    };
+    }
+}
+
+impl Sheet {
+    fn blank(map: u32) -> Sheet {
+        Sheet {
+            map,
+            frame: [0.0, 0.0, 1.0, 1.0],
+            aspect: map_aspect(map),
+            points: Vec::new(),
+            breaks: Vec::new(),
+            air: Vec::new(),
+        }
+    }
+}
+
+fn sheet_of(lines: &[&RawLeg], map: u32, max_points: usize) -> Option<Sheet> {
+    let aspect = map_aspect(map);
     let on_map: Vec<&&RawLeg> = lines.iter().filter(|p| p.map == map).collect();
     let total: usize = on_map.iter().map(|p| p.pts.len()).sum();
     let stride = total.div_ceil(max_points).max(1);

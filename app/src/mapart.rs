@@ -79,6 +79,19 @@ pub async fn map_image_openmap(
     tauri::ipc::Response::new(bytes.unwrap_or_default())
 }
 
+/// The maps the app's `dark` resource folder has a sheet for.
+pub fn dark_sheets(app: &AppHandle) -> std::collections::HashSet<u32> {
+    let Some(dir) = app.path().resource_dir().ok().map(|d| d.join("dark")) else {
+        return Default::default();
+    };
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.path().file_stem()?.to_str()?.parse().ok())
+        .collect()
+}
+
 /// A map's pre-rendered dark sheet from the app's `dark` resource folder; empty when the folder has
 /// none, and the view then draws the sheet itself from whichever art it has.
 #[tauri::command(async)]

@@ -884,6 +884,7 @@ pub async fn session_extras(
 ) -> Vec<crate::card_extras::CardExtras> {
     blocking(move || {
         let prefs = session_prefs(&app);
+        let sheets = crate::mapart::dark_sheets(&app);
         with_store(&app, |st| {
             let c = ch.and_then(|n| st.char_index(&n));
             let groups: Vec<_> = listed(st, &prefs, c, crate::run::now_ms()).collect();
@@ -893,7 +894,7 @@ pub async fn session_extras(
                     let group = groups
                         .iter()
                         .find(|g| g.from == from && (g.live || g.to >= to))?;
-                    Some(crate::card_extras::extras_of(st, group, from, to))
+                    Some(crate::card_extras::extras_of(st, group, from, to, &sheets))
                 })
                 .collect()
         })

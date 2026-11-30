@@ -485,7 +485,8 @@ const ZONE_LABEL_STRIP = 26;
 
 /**
  * A map's picture with a route on it for a card of the sessions list, cropped tight to the route, which stays clear of
- * the strip along the bottom where the card writes the zone. `map` is what
+ * the strip along the bottom where the card writes the zone. A `map` with no points is the whole sheet, cropped to
+ * cover the band, with no route on it. `map` is what
  * `session_extras` answers (`sheet` fields plus `levels`, each level-up as a fraction of the session); `art` is as in
  * `routeCard`. `size` is the width and height the card shows it at, to keep the marks at their size on screen.
  */
@@ -493,24 +494,34 @@ export function routeBand(map, { art = null, size = [270, 120] } = {}) {
   const root = svg("svg", { preserveAspectRatio: "xMidYMid meet", class: "sb-route" });
   const backdrop = svg("g", { class: "rt-art" });
   root.append(backdrop);
-  if (!map?.points || map.points.length < 4) return root;
+  if (!map?.points) return root;
   const aspect = map.aspect || 1;
   const boxW = aspect >= 1 ? 1000 : 1000 * aspect;
   const boxH = boxW / aspect;
-  const pad = 46;
-  const xs = [];
-  const ys = [];
-  for (let i = 0; i + 1 < map.points.length; i += 2) {
-    xs.push(map.points[i]);
-    ys.push(boxH - map.points[i + 1]);
+  let k = 1;
+  if (map.points.length === 0) {
+    const wide = size[0] / size[1];
+    const vw = Math.min(boxW, boxH * wide);
+    const vh = vw / wide;
+    root.setAttribute("viewBox", `${((boxW - vw) / 2).toFixed(1)} ${((boxH - vh) / 2).toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
+  } else if (map.points.length < 4) {
+    return root;
+  } else {
+    const pad = 46;
+    const xs = [];
+    const ys = [];
+    for (let i = 0; i + 1 < map.points.length; i += 2) {
+      xs.push(map.points[i]);
+      ys.push(boxH - map.points[i + 1]);
+    }
+    const vx = Math.max(-pad, Math.min(...xs) - pad);
+    const vy = Math.max(-pad, Math.min(...ys) - pad);
+    const vw = Math.min(boxW + pad, Math.max(...xs) + pad) - vx;
+    const routeH = Math.min(boxH + pad, Math.max(...ys) + pad) - vy;
+    k = Math.max(vw / size[0], routeH / (size[1] - ZONE_LABEL_STRIP));
+    const vh = routeH + ZONE_LABEL_STRIP * k;
+    root.setAttribute("viewBox", `${vx.toFixed(1)} ${vy.toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
   }
-  const vx = Math.max(-pad, Math.min(...xs) - pad);
-  const vy = Math.max(-pad, Math.min(...ys) - pad);
-  const vw = Math.min(boxW + pad, Math.max(...xs) + pad) - vx;
-  const routeH = Math.min(boxH + pad, Math.max(...ys) + pad) - vy;
-  const k = Math.max(vw / size[0], routeH / (size[1] - ZONE_LABEL_STRIP));
-  const vh = routeH + ZONE_LABEL_STRIP * k;
-  root.setAttribute("viewBox", `${vx.toFixed(1)} ${vy.toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
   const [fx0, fy0, fx1, fy1] = map.frame ?? [];
   if (art && map.map && fx1 > fx0 && fy1 > fy0) {
     const fullW = boxW / (fx1 - fx0);
@@ -522,7 +533,7 @@ export function routeBand(map, { art = null, size = [270, 120] } = {}) {
       })
       .catch(() => {});
   }
-  drawPath(root, map, { ox: 0, oy: 0, boxH, unit: 1, levels: (map.levels ?? []).map((frac) => ({ frac })), k });
+  if (map.points.length) drawPath(root, map, { ox: 0, oy: 0, boxH, unit: 1, levels: (map.levels ?? []).map((frac) => ({ frac })), k });
   return root;
 }
 
