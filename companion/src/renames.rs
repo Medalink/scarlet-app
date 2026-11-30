@@ -35,9 +35,9 @@ pub struct Book {
     /// totalled folds. Separate from `renamed`, which routes exports.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub joined: BTreeMap<String, String>,
-    /// Former names the player separated: a rename seen later never joins them again on its own.
+    /// Pairs of names the player separated, each in name order: a rename seen later never joins them again on its own.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub separated: BTreeSet<String>,
+    pub separated: BTreeSet<[String; 2]>,
     /// New name to the old name whose folder could not be moved yet: until it moves, the character keeps being
     /// recorded under the old name. Not saved; every export tries the move again.
     #[serde(skip)]
@@ -59,6 +59,11 @@ pub struct Seen {
     pub played: i64,
     /// The names the addon says this character held before, oldest first.
     pub was: Vec<String>,
+}
+
+fn pair(a: &str, b: &str) -> [String; 2] {
+    let (a, b) = (a.to_string(), b.to_string());
+    if a <= b { [a, b] } else { [b, a] }
 }
 
 /// What `Book::observe` did.
@@ -249,7 +254,8 @@ impl Book {
                 "{former} and {shown} are two characters: each has a GUID of its own"
             ));
         }
-        self.separated.remove(former);
+        self.separated.remove(&pair(former, current));
+        self.separated.remove(&pair(former, &shown));
         for to in self.joined.values_mut().filter(|t| **t == former) {
             *to = shown.clone();
         }
@@ -259,10 +265,11 @@ impl Book {
 
     /// Shows `former` as its own character again.
     pub fn separate(&mut self, former: &str) -> Result<(), String> {
-        self.joined
+        let shown = self
+            .joined
             .remove(former)
             .ok_or_else(|| format!("{former} is not joined"))?;
-        self.separated.insert(former.to_string());
+        self.separated.insert(pair(former, &shown));
         Ok(())
     }
 
@@ -272,9 +279,11 @@ impl Book {
     /// under the new name only once everything moved, so a move that failed is tried again by the next export; until
     /// then the character keeps being recorded under the old name. When the new name already holds data of its own,
     /// or the old name is still a key of `chars` that holds no GUID, the old name is joined to the new one instead
-    /// and the GUID settles, unless the player separated the old name or the two are already shown as one. A former
-    /// name the book saw holding another GUID is another character and is left alone. `at` is when the name took the
-    /// GUID; the caller saves the book when it changed.
+    /// and the GUID settles, unless the player separated the two names or they are already shown as one. A former name
+    /// known only from `was` that the book saw holding another GUID is another character and is left alone. A name seen
+    /// holding a GUID is never the one folded away: joined to a name of the same GUID, the join turns round; joined to a
+    /// name of another GUID, it is dropped. `at` is when the name took the GUID; the caller saves the book when it
+    /// changed.
     pub fn observe(
         &mut self,
         out: &Path,
@@ -287,13 +296,21 @@ impl Book {
         for s in seen {
             self.renamed.remove(&s.name);
             self.pending.remove(&s.name);
-            if self
-                .joined
-                .get(&s.name)
-                .and_then(|to| self.guid_of(&self.resolve_joined(to)))
-                .is_some_and(|g| g != s.guid)
-            {
-                self.joined.remove(&s.name);
+            if let Some(to) = self.joined.get(&s.name) {
+                let shown = self.resolve_joined(to);
+                match self.guid_of(&shown) {
+                    Some(g) if g == s.guid => {
+                        self.joined.remove(&s.name);
+                        for to in self.joined.values_mut().filter(|t| **t == shown) {
+                            *to = s.name.clone();
+                        }
+                        self.joined.insert(shown, s.name.clone());
+                    }
+                    Some(_) => {
+                        self.joined.remove(&s.name);
+                    }
+                    None => {}
+                }
             }
             let mut former: Vec<(String, bool)> = Vec::new();
             if let Some(h) = self.guids.get(&s.guid)
@@ -311,13 +328,13 @@ impl Book {
                 if from == s.name
                     || self.resolve(&from) == s.name
                     || self.resolve_joined(&from) == self.resolve_joined(&s.name)
-                    || self.guid_of(&from).is_some_and(|g| g != s.guid)
+                    || (!by_guid && self.guid_of(&from).is_some_and(|g| g != s.guid))
                 {
                     continue;
                 }
                 if live.contains(&from) {
                     if by_guid
-                        && !self.separated.contains(&from)
+                        && !self.separated.contains(&pair(&from, &s.name))
                         && !guided.contains(&from)
                         && out.join(&from).join("payloads").is_dir()
                     {
@@ -348,7 +365,7 @@ impl Book {
                         }
                     }
                     Followed::Conflict => {
-                        if !self.separated.contains(&from) {
+                        if !self.separated.contains(&pair(&from, &s.name)) {
                             self.joined.insert(from.clone(), s.name.clone());
                             done.joined.push(Rename {
                                 from,
