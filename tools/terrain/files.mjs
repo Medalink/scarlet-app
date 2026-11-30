@@ -1,7 +1,7 @@
 // The only module of the terrain sheet tools that knows the game's file formats and the folder layout.
 //
 // <files dir> holds the game's own files, read-only:
-//   db/<Table>.csv                       tables with a header row (UiMapAssignment)
+//   db/<Table>.csv                       tables with a header row (UiMapAssignment, AreaTable)
 //   map<MapID>/root/<tx>_<ty>.adt        terrain tiles: heights, liquid, cut-outs
 //   map<MapID>/obj0/<tx>_<ty>.adt        building placements of each tile
 //   wmo/<fileDataID>.wmo                 building models: the root file and one file per group
@@ -46,6 +46,23 @@ export function readTable(dir, name) {
   const file = need(path.join(dir, "db", name + ".csv"), `table ${name}`);
   const [head, ...rows] = parseCsv(fs.readFileSync(file, "utf8").replace(/^﻿/, ""));
   return rows.filter((r) => r.length === head.length).map((r) => Object.fromEntries(head.map((c, i) => [c, r[i]])));
+}
+
+const parents = new Map();
+
+/** The ids of the areas that are `zone` or lie inside it, through the ParentAreaID of db/AreaTable.csv. */
+export function zoneAreas(dir, zone) {
+  if (!parents.has(dir)) parents.set(dir, new Map(readTable(dir, "AreaTable").map((r) => [Number(r.ID), Number(r.ParentAreaID)])));
+  const parentOf = parents.get(dir);
+  const inside = new Set([zone]);
+  for (const id of parentOf.keys()) {
+    const trail = new Set();
+    for (let at = id; at && !trail.has(at); at = parentOf.get(at)) {
+      trail.add(at);
+      if (at === zone) { inside.add(id); break; }
+    }
+  }
+  return inside;
 }
 
 export function mapDir(dir, map) {
@@ -140,8 +157,9 @@ function liquidLevels(buf, off, level) {
 }
 
 /**
- * One terrain tile: heights on a 257 x 257 grid (2.08 yd), liquid surface level on 128 x 128 cells
- * (NaN where dry) and terrain cut-outs on 128 x 128 cells (1 where cut out). Heights the tile has no ground for
+ * One terrain tile: the area id of each of its 16 x 16 chunks (`area`, chunk iy * 16 + ix), heights on a
+ * 257 x 257 grid (2.08 yd), liquid surface level on 128 x 128 cells (NaN where dry) and terrain cut-outs on
+ * 128 x 128 cells (1 where cut out). Heights the tile has no ground for
  * read as NO_GROUND: a chunk it lacks, and the skirt at the edge of the mapped world. The skirt is every height of
  * exactly 0 joined, through other such heights, to a neighbour at least 100 yards lower; it drops straight to the
  * deep sea floor. Flat ground at 0 with no such drop beside it is ground and stays.
@@ -151,15 +169,17 @@ export function readTile(file) {
   const height = new Float32Array(257 * 257).fill(NO_GROUND);
   const level = new Float32Array(128 * 128).fill(NaN);
   const holes = new Uint8Array(128 * 128);
+  const area = new Uint32Array(256);
   for (const [tag, off, size] of chunks(buf)) {
     if (tag === "MH2O") liquidLevels(buf, off, level);
     if (tag !== "MCNK") continue;
     const ix = buf.readUInt32LE(off + 4), iy = buf.readUInt32LE(off + 8);
+    area[iy * 16 + ix] = buf.readUInt32LE(off + 0x34);
     chunkHoles(buf, off, holes, ix, iy);
     chunkHeights(buf, off, size, height, ix, iy);
   }
   dropEdgeSkirt(height);
-  return { height, level, holes };
+  return { height, level, holes, area };
 }
 
 /** Buildings placed on a tile: model id, unique id, position, rotation, box [xmin, ymin, zmin, xmax, ymax, zmax] and scale. */

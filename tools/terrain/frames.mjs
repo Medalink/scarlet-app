@@ -1,8 +1,9 @@
 // Which rectangle of the world each sheet shows.
 //
-// Frame = { map, xNorth, xSouth, yWest, yEast, left, top, right, bottom }: the rectangle of game map `map`
+// Frame = { map, zone, xNorth, xSouth, yWest, yEast, left, top, right, bottom }: the rectangle of game map `map`
 // between those world coordinates (yards; x runs north, y runs west), drawn into the share left..right,
-// top..bottom (0 to 1) of the sheet. Sheet = { id, width, height, frames }.
+// top..bottom (0 to 1) of the sheet. `zone` is the area id of the sheet's own zone, 0 when it has none.
+// Sheet = { id, width, height, frames }.
 //
 // A zone, a city or a continent is the rectangle of its row in db/UiMapAssignment.csv. The world map has
 // no row: its two frames come from `world.rows` of app/src/openmap_maps.json.
@@ -30,7 +31,7 @@ function worldSheet(width) {
   const rows = list().world.rows;
   const [w, h] = sheetSize(2, 3, width);
   const frames = rows.map((r) => ({
-    map: r.c, xNorth: r.r[2], xSouth: r.r[0], yWest: r.r[3], yEast: r.r[1],
+    map: r.c, zone: 0, xNorth: r.r[2], xSouth: r.r[0], yWest: r.r[3], yEast: r.r[1],
     left: r.min[0], top: r.min[1], right: r.max[0], bottom: r.max[1],
   }));
   return { id: WORLD, width: w, height: h, frames };
@@ -43,7 +44,7 @@ export function sheetFor(table, id, width = 0) {
   if (!rows.length) throw new Error(`map ${id} has no row in db/UiMapAssignment.csv`);
   const row = rows.sort((a, b) => Number(a.OrderIndex) - Number(b.OrderIndex))[0];
   const frame = {
-    map: Number(row.MapID), xNorth: Number(row["Region[3]"]), xSouth: Number(row["Region[0]"]),
+    map: Number(row.MapID), zone: Number(row.AreaID) || 0, xNorth: Number(row["Region[3]"]), xSouth: Number(row["Region[0]"]),
     yWest: Number(row["Region[4]"]), yEast: Number(row["Region[1]"]), left: 0, top: 0, right: 1, bottom: 1,
   };
   const [w, h] = sheetSize(frame.xNorth - frame.xSouth, frame.yWest - frame.yEast, width);

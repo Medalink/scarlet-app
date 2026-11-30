@@ -1,11 +1,13 @@
 // Samples the ground of one frame at a pixel size: heights, water, and the buildings standing on it.
 //
-// Ground = { width, height, cell, heights, water, depth, built, raw }, all grids of width * height:
+// Ground = { width, height, cell, heights, water, depth, built, raw, own }, all grids of width * height:
 //   heights  yards above the sea; with buildings merged, the roofs too, smoothed over one pixel
 //   water    1 where water covers the ground and is not under a building
 //   depth    yards of water above the ground
 //   built    1 where a building stands, else 0
 //   raw      the merged heights before smoothing (null with no buildings merged)
+//   own      0 to 1, the share of the pixel inside the frame's own zone, softened across about half a chunk
+//            (null when the frame has no zone); a tile with no file is outside the zone
 // `cell` is yards per pixel. Every frame reads the terrain tiles. Under FAR_FROM yards per pixel the tiles
 // are resampled and the buildings of the frame are merged; from FAR_FROM up the tiles are read one at a time
 // and the cells under each pixel are averaged, with no buildings. A pixel with no tile under it is open sea.
@@ -15,12 +17,16 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { BILINEAR, box, fillNan, open, resample } from "./grid.mjs";
-import { HALF, NO_GROUND, TILE, TILE_GRID, buildingTriangles, forgetModels, mapDir, readBuildings, readTile } from "./files.mjs";
+import { BILINEAR, blur, box, fillNan, open, resample } from "./grid.mjs";
+import { HALF, NO_GROUND, TILE, TILE_GRID, buildingTriangles, forgetModels, mapDir, readBuildings, readTile, zoneAreas } from "./files.mjs";
 
 export const FAR_FROM = 8;
 const NONE = -1e9;
 const SEA_LEVEL_WITHIN = 1;
+const CHUNK = TILE / 16;
+const MAX_SUBSAMPLES = 8;
+const CHUNKS_ACROSS_MAP = 64 * 16;
+const onMap = (chunk) => chunk >= 0 && chunk < CHUNKS_ACROSS_MAP;
 
 /**
  * Game maps whose terrain tiles carry a flat base layer under the real land, with the height under which
@@ -34,7 +40,29 @@ export const isFar = (ground) => ground.cell >= FAR_FROM;
 /** @param opts { buildings: boolean } */
 export function sampleGround(dir, frame, width, height, opts = {}) {
   const cell = (frame.yWest - frame.yEast) / width;
-  return cell < FAR_FROM ? fromTiles(dir, frame, width, height, opts.buildings !== false) : fromCoarseTiles(dir, frame, width, height);
+  const areas = new Map();
+  const ground = cell < FAR_FROM ? fromTiles(dir, frame, width, height, opts.buildings !== false, areas) : fromCoarseTiles(dir, frame, width, height, areas);
+  ground.own = frame.zone ? ownShare(frame, ground, areas, zoneAreas(dir, frame.zone)) : null;
+  return ground;
+}
+
+function ownShare(frame, ground, areas, inside) {
+  const { width, height, cell } = ground;
+  const cellX = (frame.xNorth - frame.xSouth) / height;
+  const k = Math.min(MAX_SUBSAMPLES, Math.ceil((Math.max(cell, cellX) * 3) / CHUNK));
+  const columns = Int32Array.from({ length: width * k }, (_, c) => Math.floor((HALF - (frame.yWest - ((c + 0.5) * cell) / k)) / CHUNK));
+  const rows = Int32Array.from({ length: height * k }, (_, r) => Math.floor((HALF - (frame.xNorth - ((r + 0.5) * cellX) / k)) / CHUNK));
+  const own = new Float32Array(width * height);
+  for (let r = 0; r < rows.length; r++) {
+    const iy = rows[r];
+    for (let c = 0; c < columns.length; c++) {
+      const ix = columns[c];
+      const area = !onMap(ix) || !onMap(iy) ? undefined : areas.get(Math.floor(iy / 16) * 64 + Math.floor(ix / 16));
+      if (area && inside.has(area[(iy % 16) * 16 + (ix % 16)])) own[Math.floor(r / k) * width + Math.floor(c / k)] += 1 / (k * k);
+    }
+  }
+  const soften = Math.round(CHUNK / 8 / Math.max(cell, cellX));
+  return soften >= 1 ? blur(own, width, height, soften) : own;
 }
 
 function spreadSea(ground) {
@@ -68,7 +96,7 @@ const pixelOf = (offset, stride, length, from, step, size) =>
     return p >= 0 && p < size ? p : -1;
   });
 
-function fromCoarseTiles(dir, frame, width, height) {
+function fromCoarseTiles(dir, frame, width, height, areas) {
   const [x0, y0, x1, y1, sx, sy] = sourceBox(frame, width, height, TILE / TILE_GRID);
   const n = width * height;
   const bare = BARE_BASE.get(frame.map) ?? -Infinity;
@@ -81,6 +109,7 @@ function fromCoarseTiles(dir, frame, width, height) {
       const file = path.join(folder, `${tx}_${ty}.adt`);
       if (!fs.existsSync(file)) continue;
       const t = readTile(file);
+      areas.set(ty * 64 + tx, t.area);
       const pc = pixelOf(tx * TILE_GRID + 0.5, 1, TILE_GRID, x0, sx, width), pr = pixelOf(ty * TILE_GRID + 0.5, 1, TILE_GRID, y0, sy, height);
       for (let r = 0; r < TILE_GRID; r++) {
         if (pr[r] < 0) continue;
@@ -125,7 +154,7 @@ function tileWindow(frame, width, height) {
   };
 }
 
-function mosaic(dir, map, win) {
+function mosaic(dir, map, win, areas) {
   const nx = win.tx1 - win.tx0 + 1, ny = win.ty1 - win.ty0 + 1;
   const hw = nx * 256 + 1, hh = ny * 256 + 1, lw = nx * 128, lh = ny * 128;
   const out = {
@@ -141,6 +170,7 @@ function mosaic(dir, map, win) {
       const j = ty - win.ty0, i = tx - win.tx0;
       if (!fs.existsSync(file)) { missing.push([j, i]); continue; }
       const t = readTile(file);
+      areas.set(ty * 64 + tx, t.area);
       const bare = BARE_BASE.get(map);
       if (bare !== undefined) for (let k = 0; k < t.height.length; k++) if (t.height[k] < bare) t.height[k] = NO_GROUND;
       const east = fs.existsSync(path.join(mapDir(dir, map), "root", `${tx + 1}_${ty}.adt`)) ? 257 : 256;
@@ -163,9 +193,9 @@ function mosaic(dir, map, win) {
   return out;
 }
 
-function fromTiles(dir, frame, width, height, withBuildings) {
+function fromTiles(dir, frame, width, height, withBuildings, areas) {
   const win = tileWindow(frame, width, height);
-  const m = mosaic(dir, frame.map, win);
+  const m = mosaic(dir, frame.map, win, areas);
   const [x0, y0, x1, y1] = win.box;
   const hx = win.tx0 * TILE_GRID, hy = win.ty0 * TILE_GRID;
   const heights = resample(m.height, m.hw, m.hh, [x0 - hx, y0 - hy, x1 - hx, y1 - hy], width, height);

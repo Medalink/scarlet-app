@@ -3,13 +3,17 @@
 // Light comes from the north-west with two fill lights. Land is a dark blue-grey that brightens with
 // height and shading, with contour lines every 10 and 50 yards; water is teal, deeper is darker, with a
 // bright shoreline. Where a building stands the roof is lifted a little, contour lines fade and the
-// walls get a light edge. A continent or the world (pixels of 8 yards or more) has no contour lines and no buildings.
+// walls get a light edge. Land outside the sheet's own zone can keep less of its contrast, pulled toward one flat
+// land tone; water and open sea are not changed. A continent or the world (pixels of 8 yards or more) has no
+// contour lines and no buildings.
 import { blur, gradient, percentile, roundHalfEven } from "./grid.mjs";
 import { isFar } from "./ground.mjs";
 
 export const OPEN_SEA = [5, 12, 19];
 
 const LAND = [0.95, 0.98, 1.07];
+const OUTSIDE_TONE = LAND.map((c) => c * 0.12);
+const WHOLE = 1 - 1e-4;
 const LINE = [0.86, 0.89, 0.96];
 const WALL = [0.78, 0.82, 0.92];
 const DEEP = [0.022, 0.044, 0.066];
@@ -101,12 +105,21 @@ const landHeights = (g) => {
   return Float32Array.from(land);
 };
 
-/** RGBA bytes of the Survey look of a Ground. */
-export function survey(g) {
-  return isFar(g) ? surveyFar(g) : surveyTiles(g);
+const landKeep = (g, keep, i) => {
+  if (!g.own || keep >= 1) return 1;
+  const f = keep + (1 - keep) * g.own[i];
+  return f >= WHOLE ? 1 : f;
+};
+
+/**
+ * RGBA bytes of the Survey look of a Ground. Land outside the zone (Ground.own) keeps `keep` (0 to 1) of
+ * its contrast against one flat land tone; with `keep` 1 or no zone the whole sheet is drawn at full strength.
+ */
+export function survey(g, keep = 1) {
+  return isFar(g) ? surveyFar(g, keep) : surveyTiles(g, keep);
 }
 
-function surveyTiles(g) {
+function surveyTiles(g, keep) {
   const { width: w, height: ht, cell, heights: h, water, depth } = g;
   const n = w * ht;
   const cover = blur(g.built, w, ht, 1);
@@ -135,10 +148,12 @@ function surveyTiles(g) {
     const d = clip(depth[i] / 26, 0, 1) ** 0.7;
     const bath = bathy[i] * water[i] * (depth[i] < 29 ? 1 : 0) * (depth[i] > 1 ? 1 : 0);
     const s = shore[i] * 0.85;
+    const kept = landKeep(g, keep, i);
     for (let k = 0; k < 3; k++) {
       let v = lum * LAND[k];
       v = v * (1 - a) + LINE[k] * a;
       v = v * (1 - wl) + WALL[k] * wl;
+      if (kept !== 1) v = OUTSIDE_TONE[k] + (v - OUTSIDE_TONE[k]) * kept;
       const sea = SHALLOW[k] * (1 - d) + DEEP[k] * d + bath * 0.045;
       v = v * (1 - soft[i]) + sea * soft[i];
       rgb[i * 3 + k] = v * (1 - s) + SHORE[k] * s;
@@ -147,7 +162,7 @@ function surveyTiles(g) {
   return toBytes(rgb);
 }
 
-function surveyFar(g) {
+function surveyFar(g, keep) {
   const { width: w, height: ht, cell, heights: h, water } = g;
   const n = w * ht;
   const { light } = shading(h, w, ht, cell, 4.0);
@@ -160,9 +175,12 @@ function surveyFar(g) {
     const lum = clip(0.24 + 0.16 * e ** 0.7 + 0.6 * clip(light[i], -0.3, 0.42), 0.05, 0.9);
     const d = clip(-h[i] / 60, 0, 1);
     const s = shore[i] * 0.7;
+    const kept = landKeep(g, keep, i);
     for (let k = 0; k < 3; k++) {
       const sea = FAR_SHALLOW[k] * (1 - d) + FAR_DEEP[k] * d;
-      const v = lum * LAND[k] * (1 - soft[i]) + sea * soft[i];
+      let land = lum * LAND[k];
+      if (kept !== 1) land = OUTSIDE_TONE[k] + (land - OUTSIDE_TONE[k]) * kept;
+      const v = land * (1 - soft[i]) + sea * soft[i];
       rgb[i * 3 + k] = v * (1 - s) + FAR_SHORE[k] * s;
     }
   }
