@@ -320,6 +320,154 @@ export function writeSheets(wow, out) {
   return wow;
 }
 
+const DELVE_START = 1795700000;
+export const DEADMINES = 36;
+const FLOOR_TILES = 12;
+
+const deadminesSession = (day, full) => {
+  const spot = (npc, x, y, z = 150) => ["KP", npc, DEADMINES, x, y, z];
+  const kill = (npc, key, x, y) => [["K", npc, 1, key], spot(npc, x, y)];
+  const inside = full
+    ? [
+        ["N", 1000, "Defias Pillager"],
+        ["NS", 1000, 12, "normal", "Humanoid"],
+        ["N", 1001, "Defias Miner"],
+        ["NS", 1001, 11, "normal", "Humanoid"],
+        ["N", 2001, "Foreman Ashgrove"],
+        ["N", 2002, "Gearwright Mox"],
+        ["IN", 5001, "Rusted Cutlass"],
+        ["IQ", 5001, 1],
+        ["IN", 5002, "Ashgrove's Mallet"],
+        ["IQ", 5002, 3],
+        ...kill(1000, "a1", 10000, 8000),
+        ["LO", "c", 1000, 2, "5001x1,mx12", 0, "a1"],
+        ...kill(1000, "a2", 10000, 8000),
+        ...kill(1000, "a3", 10400, 8400),
+        ...kill(1001, "b1", 10200, 8200),
+        ...kill(1001, "b2", 10300, 8100),
+        ...kill(1000, "a4", 30000, 9000),
+        ["E", 1, 2001, 1, 5, "Foreman Ashgrove"],
+        ...kill(2001, "c1", 10100, 8300),
+        ["E", 0, 2001, 1, 95],
+        ["B", 2001, "Foreman Ashgrove"],
+        ["EL", 2001, 5002, 1, "Delve-Lane", "WARRIOR"],
+        ["E", 1, 2002, 1, 5, "Gearwright Mox"],
+        ["E", 0, 2002, 0, 40],
+        ["D"],
+      ]
+    : [
+        ...kill(1000, "d1", 10000, 8000),
+        ["E", 1, 2002, 1, 5, "Gearwright Mox"],
+        ...kill(2002, "d2", 10050, 8050),
+        ["E", 0, 2002, 1, 70],
+        ["B", 2002, "Gearwright Mox"],
+      ];
+  let at = 100;
+  return session(DELVE_START + day * GRIND_DAY, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [60, "Z", 1581, DEADMINES, "party", 1, "The Deadmines", "The Deadmines"],
+    [61, "GP", 1, 5],
+    ...inside.map((row) => [at++, ...row]),
+    [at + 20, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [at + 30, "ES"],
+  ]);
+};
+
+/** A character with two runs of an invented dungeon, kills recorded with places (some outside its minimap floor), three bosses and loot. */
+export const DELVE = { name: "Delve-Lane", account: "E2EDELVE", sessions: [deadminesSession(0, true), deadminesSession(1, false)] };
+
+const DELVE_FLOOR_YARDS = [16100, 16000, 300];
+const stem = (kind, floor, n) => `${kind}${floor}t${String(n).padStart(2, "0")}`;
+
+const lines = (...rows) => rows.join("\n") + "\n";
+
+const floorTiles = (kind, floor) => Array.from({ length: FLOOR_TILES }, (_, n) => `"${stem(kind, floor, n)}"`).join(", ");
+
+/** A 256 by 256 uncompressed 24-bit TGA with a grid and a gradient that differ per tile. */
+export function tilePicture(seed) {
+  const size = 256;
+  const head = Buffer.alloc(18);
+  head[2] = 2;
+  head.writeUInt16LE(size, 12);
+  head.writeUInt16LE(size, 14);
+  head[16] = 24;
+  head[17] = 0x20;
+  const body = Buffer.alloc(size * size * 3);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const at = (y * size + x) * 3;
+      const line = x % 64 === 0 || y % 64 === 0;
+      const level = line ? 235 : 60 + ((x * 3 + y * 2 + seed * 17) % 120);
+      body[at] = level;
+      body[at + 1] = line ? 230 : level - 20;
+      body[at + 2] = line ? 225 : level - 40;
+    }
+  }
+  return Buffer.concat([head, body]);
+}
+
+/**
+ * Writes a World of Warcraft folder that holds `DELVE` and an invented OpenMap: a dungeon with a drawn floor that has
+ * no yards and a minimap floor that has them, boss pins on both, and a second dungeon `DELVE` never entered.
+ */
+export function writeDungeons(wow) {
+  const file = savedVariablesPath(wow, DELVE);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(DELVE, null));
+  const addons = path.join(wow, "_forever_", "Interface", "AddOns");
+  fs.mkdirSync(path.join(addons, "Scarlet"), { recursive: true });
+  const map = path.join(addons, "OpenMap");
+  const data = path.join(map, "Data", "Forever");
+  const art = path.join(map, "Media", "Textures", "Forever");
+  for (const dir of [data, path.join(art, "MapZones"), path.join(art, "MapDungeonDrawn"), path.join(art, "MapDungeonMinimap")]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(map, "OpenMap.toc"), lines("## Title: OpenMap", "## Version: 9.9.9", "Data\\Forever\\ZoneArt.lua"));
+  fs.writeFileSync(path.join(data, "ZoneArt.lua"), lines("local _, ns = ...", "ns.MapZoneArt = {}"));
+  fs.writeFileSync(
+    path.join(data, "Places.lua"),
+    lines(
+      "local _, ns = ...",
+      "ns.MapPlaces = {",
+      '  instances = { { "Eastern Kingdoms", 0, 1, {',
+      `    { ${DEADMINES}, "The Deadmines", false, 10, 20 },`,
+      '    { 33, "Shadowfang Keep", false, 14, 24 },',
+      "  } } },",
+      "  bosses = {",
+      `    [${DEADMINES}] = { "Foreman Ashgrove", "Gearwright Mox", "Captain Vane" },`,
+      '    [33] = { "Baron Hollow" },',
+      "  },",
+      "}",
+    ),
+  );
+  fs.writeFileSync(
+    path.join(data, "DungeonDrawn.lua"),
+    lines("local _, ns = ...", "ns.MapDungeonDrawn = {", `  [${DEADMINES}] = { { name = "Upper Mine", credit = "Invented floor", tiles = { ${floorTiles("dd", 1)} } } },`, "}"),
+  );
+  fs.writeFileSync(
+    path.join(data, "DungeonMinimap.lua"),
+    lines(
+      "local _, ns = ...",
+      "ns.MapDungeonMinimap = {",
+      `  [${DEADMINES}] = { { name = "Foundry", yards = { ${DELVE_FLOOR_YARDS.join(", ")} }, tiles = { ${floorTiles("mm", 2)} } } },`,
+      "}",
+    ),
+  );
+  fs.writeFileSync(
+    path.join(data, "DungeonBosses.lua"),
+    lines(
+      "local _, ns = ...",
+      "ns.MapDungeonBosses = {",
+      `  [${DEADMINES}] = { ["Foreman Ashgrove"] = { 1, 0.3, 0.4 }, ["Gearwright Mox"] = { 1, 0.7, 0.6 } },`,
+      `  ["minimap:${DEADMINES}"] = { ["Captain Vane"] = { 1, 0.5, 0.2 } },`,
+      "}",
+    ),
+  );
+  for (const [kind, dir, floor] of [["dd", "MapDungeonDrawn", 1], ["mm", "MapDungeonMinimap", 2]]) {
+    for (let n = 0; n < FLOOR_TILES; n++) fs.writeFileSync(path.join(art, dir, `${stem(kind, floor, n)}.tga`), tilePicture(floor * 20 + n));
+  }
+  return wow;
+}
+
 const noonDaysAgo = (now, days) => {
   const d = new Date(now);
   return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate() - days, 12).getTime() / 1000);

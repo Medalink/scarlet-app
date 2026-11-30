@@ -12,7 +12,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { launch } from "./cdp.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeJoined, writeRenamed, writeReset, writeSales, writeTrades, writeWow, FOLDER_MAP, SHEETS, sheetSpan, writeSheets } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeJoined, writeRenamed, writeReset, writeSales, writeTrades, writeWow, FOLDER_MAP, SHEETS, sheetSpan, writeSheets, DELVE, DEADMINES, writeDungeons } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const debugDir = (crate) => path.join(path.resolve(process.env.CARGO_TARGET_DIR || path.join(REPO, crate, "target")), "debug");
@@ -65,6 +65,7 @@ const VIEWS = [
   { key: "sessions", shows: /^(?=.*2m in Westfall)(?=.*Level 5 to 6 in Elwynn Forest)(?=.*2m 10s · 2 kills · 1 quest · 1,605 XP)/, never: /No sessions yet\./ },
   { key: "map", shows: /Elwynn Forest 2m 9s Westfall 2m 4s Paths Flights and teleports Deaths Creatures met/, never: /No paths recorded yet/ },
   { key: "loot", shows: /^(?=.*Drop rates .* Stonetusk Boar 1 corpse Chunk of Boar Meat 1 of 1 Linen Cloth 1 of 1)(?=.*Items received Common 3 Uncommon 1 Rare 1 Received Rolls won Testa Fixture Solo 3 1 Group members \(1\) 1 player 2)/, never: /No creature loot with an item list|No loot recorded yet/ },
+  { key: "dungeons", shows: /No dungeon runs recorded yet/, never: /could not be drawn|undefined|NaN/ },
   { key: "character", hash: "character/class", shows: /Spells cast most Heroic Strike 1/, never: /Select a character|Loading the class section/ },
   { key: "character", hash: "character/talents", shows: /Points spent 3 \/ 4 .* Unspent 1 0 class · 1 spec Arms 3 Fury 0 Arms · 3 points I 2\/3 D 2\/2 .* Fury · 0 points .* Order points were taken Level 6 3 points already spent in 2 talents when Scarlet first read group 1 .* Improved Heroic Strike Picked · point 4 · Arms .* 1→2\/3/, never: /No talent lines recorded|Select a character/ },
   { key: "legacy", shows: /^(?=.*Earned 2 \/ 65)(?=.*Spent 0 To spend 2 Next rank 1 Can afford)(?!.*Next ranks)(?!.*Ranks bought)(?=.*Professions · 0 points .* Adventure · 0 points .* Progression · 0 points)(?=.*Progression G Gourmand 1 \/ 3 33% Next rank costs 1 · Can afford Increases the duration of beneficial effects from eating food by 33\/67\/100%\.)(?!.*Rank 2 Increases)(?=.*Well Fed duration)(?=.*Rank 0 15\.0 min measured in 1 buffs)(?=.*Rank 1 20\.0 min measured in 1 buffs · \+33% against rank 0 · tooltip 33%)/, never: /No Legacy lines recorded|Select a character/ },
@@ -1342,6 +1343,67 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the Dungeons view shows runs, bosses, creatures, loot and a floor map with kill places for an invented dungeon, and says so when there are none",
+    async run(ctx) {
+      const s = ctx.site.dungeons;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeDungeons(s.wow);
+      expectEqual("exporting the dungeons fixture", exportSite(ctx, s).code, 0);
+      expectEqual("rows in tables/dungeon_runs.csv", csvRows(path.join(s.out, DELVE.name, "tables/dungeon_runs.csv")), 2);
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        await selectCharacter(app, DELVE.name);
+        const tabs = [
+          ["overview", /^(?=.*The Deadmines)(?=.*Shadowfang Keep)(?=.*Runs 2)(?=.*Bosses killed)(?=.*Deaths 1)(?=.*Run times)/],
+          ["bosses", /^(?=.*Foreman Ashgrove)(?=.*Gearwright Mox)(?=.*Captain Vane)(?=.*Ashgrove's Mallet)/],
+          ["creatures", /^(?=.*Defias Pillager)(?=.*Defias Miner)/],
+          ["loot", /^(?=.*Defias Pillager)(?=.*Rusted Cutlass)/],
+          ["map", /^(?=.*Upper Mine)(?=.*Foundry)(?=.*Foreman Ashgrove)(?=.*Kill places)/],
+        ];
+        for (const [tab, shows] of tabs) {
+          await open(app, "dungeons", shows, null, `dungeons/${DEADMINES}/${tab}`);
+          expectNoMatch(`the ${tab} tab`, await app.evaluate(BODY), /could not be drawn|undefined|NaN|No dungeon runs recorded yet/);
+          await app.screenshot(path.join(ctx.dir, `dungeons-${tab}.png`));
+        }
+        const drawn = (index) =>
+          app.evaluate(`(async () => {
+            document.querySelectorAll(".dg-floors button")[${index}].click();
+            await new Promise((r) => setTimeout(r, 600));
+            const canvas = document.querySelector(".dg-stage canvas");
+            const px = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+            let lit = 0;
+            for (let i = 0; i < px.length; i += 16) if (px[i] > 60 || px[i + 1] > 60 || px[i + 2] > 60) lit++;
+            const sheet = document.querySelector(".dg-plot");
+            let dots = 0;
+            if (sheet && !sheet.closest("[hidden]")) {
+              const data = sheet.getContext("2d").getImageData(0, 0, sheet.width, sheet.height).data;
+              for (let i = 0; i < data.length; i += 4) if (data[i + 2] > 150 && data[i] < 120) dots++;
+            }
+            return { lit, dots, status: document.querySelector(".dg-stage > p")?.textContent ?? "" };
+          })()`);
+        const sheet = await drawn(0);
+        if (sheet.lit < 500) throw mismatch("lit pixels on the drawn floor's canvas", "500 or more", String(sheet.lit));
+        expectMatch("the drawn floor's status", sheet.status, /no coordinates/);
+        if (sheet.dots < 100) throw mismatch("pixels of creature dots in the Kill places plot", "100 or more", String(sheet.dots));
+        await app.screenshot(path.join(ctx.dir, "dungeons-floor-drawn.png"));
+        await app.evaluate(`document.querySelector(".dg-plot").scrollIntoView({ block: "center" })`);
+        await app.screenshot(path.join(ctx.dir, "dungeons-kill-places.png"));
+        const minimap = await drawn(1);
+        if (minimap.lit < 500) throw mismatch("lit pixels on the minimap floor's canvas", "500 or more", String(minimap.lit));
+        expectMatch("the minimap floor's status", minimap.status, /^6 of 7 kill places on this floor\.$/);
+        await app.screenshot(path.join(ctx.dir, "dungeons-floor-minimap.png"));
+        await open(app, "dungeons", /Shadowfang Keep/, null, "dungeons/33/map");
+        await open(app, "dungeons", /No runs recorded yet|No kill places recorded yet/, null, "dungeons/33/overview");
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "the Map view draws the map's art behind the paths",
     async run(ctx) {
       const app = running(ctx);
@@ -2282,7 +2344,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

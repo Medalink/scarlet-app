@@ -300,16 +300,16 @@ function wireHits(canvas) {
 }
 
 function drawPin(ctx, x, y, label) {
-  const r = 13 * SCALE * 0.62;
+  const r = 13 * SCALE * 0.9;
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fillStyle = C.accent;
   ctx.fill();
-  ctx.lineWidth = 2 * SCALE * 0.6;
+  ctx.lineWidth = 2 * SCALE;
   ctx.strokeStyle = "rgba(14,14,16,0.9)";
   ctx.stroke();
   ctx.fillStyle = "#fff";
-  ctx.font = `700 ${12 * SCALE * 0.7}px system-ui, sans-serif`;
+  ctx.font = `700 ${12 * SCALE}px system-ui, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(String(label), x, y + 0.5);
@@ -317,7 +317,7 @@ function drawPin(ctx, x, y, label) {
 }
 
 function drawDot(ctx, x, y, n, color) {
-  const r = (3.2 + Math.min(5, Math.sqrt(n) * 1.1)) * SCALE * 0.6;
+  const r = (7 + Math.min(8, Math.sqrt(n) * 2)) * SCALE;
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.globalAlpha = 0.82;
@@ -400,7 +400,7 @@ function drawPlot(canvas, places, names, filter, order) {
   ctx.lineWidth = SCALE * 0.5;
   ctx.strokeStyle = `rgb(${C.hi.join(",")})`;
   ctx.fillStyle = "rgba(240,241,243,0.45)";
-  ctx.font = `${10 * SCALE}px ui-monospace, monospace`;
+  ctx.font = `${16 * SCALE}px ui-monospace, monospace`;
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
   const gx0 = Math.floor((-ox / k) / grid) * grid;
@@ -422,7 +422,7 @@ function drawPlot(canvas, places, names, filter, order) {
   const bar = grid * k;
   ctx.fillStyle = "rgba(240,241,243,0.7)";
   ctx.fillRect(16 * SCALE, canvas.height - 22 * SCALE, bar, 2 * SCALE);
-  ctx.fillText(`${num(grid)} yd`, 16 * SCALE, canvas.height - 18 * SCALE);
+  ctx.fillText(`${num(grid)} yd`, 16 * SCALE, canvas.height - 40 * SCALE);
   for (const p of shown) {
     const x = (p.y / TENTH) * k + ox;
     const y = (-p.x / TENTH) * k + oy;
