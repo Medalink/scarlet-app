@@ -1,5 +1,5 @@
 // The checks to run before a ship: the real `scarlet` command and, on Windows, the real app on a desktop of its own.
-//   node e2e/run.mjs [--only cli|app] [--no-build] [--exe <scarlet-app.exe>] [--cli <scarlet>] [--keep <dir>]
+//   node e2e/run.mjs [--only cli|app] [--match <pattern of a check's name>] [--no-build] [--exe <scarlet-app.exe>] [--cli <scarlet>] [--keep <dir>]
 // A check with `needs` runs on Windows only. Off Windows it is skipped and counted in the `skip` line.
 // Exit 0 when every check passes, 1 when one fails, 2 on a usage error, 3 when a window of the app was found on the
 // desktop in use.
@@ -12,12 +12,12 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { launch } from "./cdp.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, writeStraddler, straddler, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeJoined, writeRenamed, writeReset, writeSales, writeTrades, writeWow, FOLDER_MAP, SHEETS, sheetSpan, writeSheets, DELVE, DEADMINES, writeDungeons } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeJoined, writeRenamed, writeReset, writeSales, writeTrades, writeWow, FOLDER_MAP, SHEETS, sheetSpan, writeSheets, DELVE, DEADMINES, writeDungeons } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const debugDir = (crate) => path.join(path.resolve(process.env.CARGO_TARGET_DIR || path.join(REPO, crate, "target")), "debug");
 const WINDOWS = process.platform === "win32";
-const USAGE = "usage: node e2e/run.mjs [--only cli|app] [--no-build] [--exe <scarlet-app.exe>] [--cli <scarlet>] [--keep <dir>]";
+const USAGE = "usage: node e2e/run.mjs [--only cli|app] [--match <pattern>] [--no-build] [--exe <scarlet-app.exe>] [--cli <scarlet>] [--keep <dir>]";
 const TESTA = CHARACTERS[0].name;
 const PROBE = CHARACTERS[1].name;
 const SHOWN = { testa: TESTA.replace("-", " "), probe: PROBE.replace("-", " "), grind: GRIND.name.replace("-", " "), alt: ALT.name.replace("-", " ") };
@@ -136,7 +136,12 @@ const listenWebsite = () =>
 
 const SPKI_ED25519 = Buffer.from("302a300506032b6570032100", "hex");
 
-const listenUploads = ({ market = null, scannedAt = null, credit = "https://fixture-ledger.example" } = {}) =>
+const DAY_MS = 86_400_000;
+const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+const evenIdsRoseOddIdsFellPrice = (item, now, ago) => Math.max(1, Math.round(now * (item % 2 === 0 ? 1 - 0.04 * ago : 1 + 0.04 * ago)));
+
+const listenUploads = ({ market = null, scannedAt = null, credit = "https://fixture-ledger.example", firstDaysAgo = 20, recordedDaysAgo = 20 } = {}) =>
   new Promise((resolve) => {
     const parts = [];
     const stored = [];
@@ -189,6 +194,26 @@ const listenUploads = ({ market = null, scannedAt = null, credit = "https://fixt
           const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean).map(Number);
           if (ids.length > 500) return reply({ error: { code: "too_many_ids", message: "At most 500 ids." } }, 422);
           return reply({ scanned_at: scannedAt, credit: { name: "Fixture Ledger", url: credit }, values: ids.filter((id) => market.has(id)).map((id) => ({ item_id: id, ...market.get(id) })) });
+        }
+        if (route === "/installs/me/item-values/days") {
+          const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean).map(Number);
+          const from = url.searchParams.get("from") ?? "";
+          if (!ids.length || ids.length > 200 || !/^\d{4}-\d{2}-\d{2}$/.test(from)) return reply({ error: { code: "invalid_request", message: "One to 200 ids and a from date." } }, 422);
+          const start = from > utcDay(Date.now() - recordedDaysAgo * DAY_MS) ? from : utcDay(Date.now() - recordedDaysAgo * DAY_MS);
+          const items = ids.flatMap((item) => {
+            const known = market.get(item);
+            if (known?.copper == null) return [];
+            const vendor = known.from === "vendor";
+            const first = vendor ? null : utcDay(Date.now() - firstDaysAgo * DAY_MS);
+            const list = [];
+            for (let ago = Math.round((Date.parse(utcDay(Date.now())) - Date.parse(start)) / DAY_MS); ago >= 1; ago--) {
+              const day = utcDay(Date.now() - ago * DAY_MS);
+              if (first && day < first) continue;
+              list.push([day, vendor ? known.copper : evenIdsRoseOddIdsFellPrice(item, known.copper, ago)]);
+            }
+            return list.length ? [{ item_id: item, first, days: list }] : [];
+          });
+          return reply({ from: start, to: utcDay(Date.now() - DAY_MS), recorded_from: utcDay(Date.now() - recordedDaysAgo * DAY_MS), items });
         }
         const days = /^\/installs\/me\/item-values\/(\d+)\/days$/.exec(route);
         if (days) {
@@ -2636,6 +2661,67 @@ const CHECKS = [
         await app.until(`/Market price, last 30 days/.test(document.querySelector("#body .pf-detail")?.innerText ?? "") && document.querySelector("#body .pf-detail svg")`, "the item's 30 day price chart", 15000);
         await app.evaluate(`document.querySelector("#body .pf-detail").scrollIntoView({ block: "start" })`);
         await app.screenshot(path.join(ctx.dir, "professions-item-website-1280.png"), { clip: { x: 0, y: 0, width: 1280, height: 840 } });
+
+        const askedDays = () => uploads.priceCalls.filter((c) => c.route === "/installs/me/item-values/days").map((c) => ({ ...c, ids: new URLSearchParams(c.query).get("ids").split(","), from: new URLSearchParams(c.query).get("from") }));
+        const earliest = gatherer(ctx.now).sessions[0].start;
+        const wantFrom = [11, 12, 13].map((n) => utcDay((earliest + n) * 1000));
+        await app.evaluate(`(async () => (await import("/bridge.js")).invoke("prices_refresh"))()`);
+        const dayCalls = askedDays();
+        if (dayCalls.length < 2) throw mismatch("day value requests after two refreshes", "at least 2", String(dayCalls.length));
+        expectEqual("every day value request was signed over the path alone", dayCalls.filter((c) => !c.signed), []);
+        expectEqual("ids in each day value request", dayCalls.every((c) => c.ids.length > 0 && c.ids.length <= 200), true);
+        if (!wantFrom.includes(dayCalls[0].from)) throw mismatch("the first day value request asks from the UTC day of the earliest attempt", wantFrom.join(" or "), dayCalls[0].from);
+        expectEqual("every later day value request asks from the newest day held, yesterday", [...new Set(dayCalls.slice(1).map((c) => c.from))], [utcDay(Date.now() - DAY_MS)]);
+        const held = JSON.parse(fs.readFileSync(path.join(s.home, "item-day-values.json"), "utf8"));
+        expectEqual("every item asked about is held, one the website has no day value for with no days", [Object.keys(held.items).sort(), Object.keys(held.items["2770"].days)], [["2447", "2450", "2589", "2770", "2771", "2996", "3000", "6358"], []]);
+        expectEqual("a held item's first day, range and newest day", [held.items["2447"].first, held.items["2447"].to], [utcDay(Date.now() - 20 * DAY_MS), utcDay(Date.now() - DAY_MS)]);
+        expectEqual("the website's vendor-priced item has no first day and is held every day", [held.items["6358"].first, Object.keys(held.items["6358"].days).length >= 3], [null, true]);
+        expectEqual("today is never held", Object.keys(held.items["2447"].days).includes(utcDay(Date.now())), false);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+        await new Promise((done) => {
+          const child = spawn(ctx.cli, ["upload", "forget-identity", "--out", s.out, "--settings", settingsFile], { env: { ...process.env, SCARLET_UPLOAD_CRED: credential }, timeout: 60_000, windowsHide: true });
+          child.on("close", done);
+        });
+        uploads.server.close();
+      }
+    },
+  },
+  {
+    lane: "app",
+    name: "the app asks for day values 200 ids at a time and, on a second refresh, only from the newest day held",
+    async run(ctx) {
+      const s = ctx.site.hoard;
+      const credential = `Scarlet e2e hoard ${process.pid}`;
+      const settingsFile = path.join(s.home, "settings.json");
+      fs.mkdirSync(s.home, { recursive: true });
+      writeHoarder(s.wow, ctx.now);
+      expectEqual("exporting the hoarder fixture", exportSite(ctx, s).code, 0);
+      const market = new Map(Array.from({ length: HOARD_ITEMS }, (_, n) => [50000 + n, { copper: 100 + n, from: "market" }]));
+      const uploads = await listenUploads({ market, scannedAt: new Date(ctx.now - 3_600_000).toISOString() });
+      fs.writeFileSync(settingsFile, JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: true, server: uploads.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true, env: { SCARLET_UPLOAD_CRED: credential } }).catch((error) => {
+        uploads.server.close();
+        throw error;
+      });
+      const refresh = () => app.evaluate(`(async () => (await import("/bridge.js")).invoke("prices_refresh"))()`);
+      const askedDays = () => uploads.priceCalls.filter((c) => c.route === "/installs/me/item-values/days").map((c) => ({ ...c, ids: new URLSearchParams(c.query).get("ids").split(","), from: new URLSearchParams(c.query).get("from") }));
+      try {
+        await booted(app);
+        await selectCharacter(app, hoarder(ctx.now).name);
+        await app.evaluate(`(async () => (await import("/bridge.js")).invoke("upload_now"))()`);
+        await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${JSON.stringify(hoarder(ctx.now).name)} && c.last_sync > 0))()`, "the hoarder is uploaded and the install registered", 30000);
+        await refresh();
+        const first = askedDays();
+        expectEqual("ids in the day value requests of the first refresh", first.map((c) => c.ids.length), [200, 200, 50]);
+        expectEqual("every item is asked for once", [...new Set(first.flatMap((c) => c.ids))].length, HOARD_ITEMS);
+        expectEqual("every day value request was signed over the path alone", first.filter((c) => !c.signed), []);
+        expectEqual("the first refresh asks every batch from the same day", new Set(first.map((c) => c.from)).size, 1);
+        await refresh();
+        const second = askedDays().slice(first.length);
+        expectEqual("ids in the day value requests of the second refresh", second.map((c) => c.ids.length), [200, 200, 50]);
+        expectEqual("the second refresh asks only from the newest day held", [...new Set(second.map((c) => c.from))], [utcDay(Date.now() - DAY_MS)]);
         expectEqual("exceptions, console errors and failed requests", app.problems, []);
       } finally {
         if ((await app.close()) === 3) ctx.breach = true;
@@ -2841,7 +2927,7 @@ function options() {
   try {
     const { values } = parseArgs({
       args: process.argv.slice(2),
-      options: { only: { type: "string" }, "no-build": { type: "boolean" }, exe: { type: "string" }, cli: { type: "string" }, keep: { type: "string" } },
+      options: { only: { type: "string" }, match: { type: "string" }, "no-build": { type: "boolean" }, exe: { type: "string" }, cli: { type: "string" }, keep: { type: "string" } },
       strict: true,
     });
     if (values.only && !["cli", "app"].includes(values.only)) throw new Error(`--only takes cli or app, not ${values.only}`);
@@ -2867,7 +2953,7 @@ async function main() {
     console.log("skip app: the app lane needs Windows");
     lanes = lanes.filter((lane) => lane !== "app");
   }
-  const inLanes = CHECKS.filter((check) => lanes.includes(check.lane));
+  const inLanes = CHECKS.filter((check) => lanes.includes(check.lane) && (!given.match || new RegExp(given.match, "i").test(check.name)));
   const checks = WINDOWS ? inLanes : inLanes.filter((check) => !check.needs);
   if (checks.length < inLanes.length) console.log(`skip ${inLanes.length - checks.length} upload checks: uploading needs the Windows credential store`);
   const needsApp = lanes.includes("app");
@@ -2885,7 +2971,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), straddle: site(path.join(dir, "straddle")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

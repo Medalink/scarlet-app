@@ -10,11 +10,14 @@ use crate::settings;
 use crate::store::Store;
 use crate::upload::open_url;
 use scarlet::part::sales_rows::vendor_asks;
+use scarlet::upload::session::Session;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::AppHandle;
+
+mod days;
 
 const BATCH: usize = 500;
 const FILE: &str = "item-values.json";
@@ -240,8 +243,7 @@ fn answer(json: &serde_json::Value, into: &mut Site) -> Option<()> {
     Some(())
 }
 
-fn fetch(ids: &[i64]) -> Option<Site> {
-    let mut sess = registered_session().ok().flatten()?;
+fn fetch(sess: &mut Session, ids: &[i64]) -> Option<Site> {
     let mut got = Site {
         read_at: chrono::Utc::now().timestamp_millis(),
         ..Site::default()
@@ -257,23 +259,38 @@ fn fetch(ids: &[i64]) -> Option<Site> {
     Some(got)
 }
 
-/// Reads today's values from the website and keeps them; the answer says what the page now holds.
+/// Reads today's values from the website and keeps them, then the day values the page has not got; the answer says
+/// what the page now holds.
 #[tauri::command]
 pub async fn prices_refresh(app: AppHandle) -> PriceInfo {
-    let ids = blocking({
+    let wants = blocking({
         let app = app.clone();
         move || with_store(&app, crate::professions::price_ids)
     })
     .await;
     blocking(move || {
-        if !ids.is_empty()
-            && let Some(got) = fetch(&ids)
+        if !wants.ids.is_empty()
+            && let Some(mut sess) = registered_session().ok().flatten()
         {
-            keep(got);
+            if let Some(got) = fetch(&mut sess, &wants.ids) {
+                keep(got);
+            }
+            if let Some(earliest) = wants.earliest.and_then(utc_day) {
+                days::refresh(&mut sess, &wants.ids, earliest, utc_today());
+            }
         }
         info(&site())
     })
     .await
+}
+
+/// The UTC day of a time in milliseconds.
+pub fn utc_day(ms: i64) -> Option<chrono::NaiveDate> {
+    chrono::DateTime::from_timestamp_millis(ms).map(|t| t.date_naive())
+}
+
+pub fn utc_today() -> chrono::NaiveDate {
+    chrono::Utc::now().date_naive()
 }
 
 /// What the page holds, with no request.

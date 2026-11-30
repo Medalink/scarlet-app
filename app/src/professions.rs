@@ -834,15 +834,28 @@ fn local_midnight(now: i64, days_back: i64) -> Option<i64> {
         .map(|d| d.timestamp_millis())
 }
 
-/// The items to ask the website to value: what was gathered or crafted, and the reagents of the recipes crafted.
-pub fn price_ids(st: &Store) -> Vec<i64> {
+/// What to ask the website to value: the items gathered or crafted and the reagents of the recipes crafted, and the
+/// time of the earliest attempt, haul or craft, in milliseconds, which the day values are asked from.
+pub struct PriceWants {
+    pub ids: Vec<i64>,
+    pub earliest: Option<i64>,
+}
+
+pub fn price_ids(st: &Store) -> PriceWants {
     let recipes = recipes_of(st);
     let mut ids: HashSet<i64> = HashSet::new();
+    let mut earliest: Option<i64> = None;
+    let mut seen = |at: i64| earliest = Some(earliest.map_or(at, |e| e.min(at)));
     for ch in 0..st.chars.len() as u32 {
         let dec = st.professions(ch);
-        ids.extend(dec.items.iter().map(|i| i.item_id));
+        dec.gathers.iter().for_each(|g| seen(g.at));
+        for item in &dec.items {
+            ids.insert(item.item_id);
+            seen(item.at);
+        }
         for c in &dec.crafts {
             ids.extend(c.item_id);
+            seen(c.at);
             if let Some(r) = c.recipe_id.and_then(|id| recipes.get(&id)) {
                 ids.extend(r.reagents.iter().map(|g| g.item));
             }
@@ -850,7 +863,7 @@ pub fn price_ids(st: &Store) -> Vec<i64> {
     }
     let mut ids: Vec<i64> = ids.into_iter().collect();
     ids.sort_unstable();
-    ids
+    PriceWants { ids, earliest }
 }
 
 fn view(st: &Store, ch: Option<&str>, period: &str, tab: &str) -> ProfessionsView {

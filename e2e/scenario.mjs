@@ -1282,6 +1282,37 @@ export function writeStraddler(wow, now = Date.now()) {
   return wow;
 }
 
+export const HOARD_ITEMS = 450;
+const HOARD_FIRST_ITEM = 50000;
+
+/**
+ * A herbalist who picks one herb of each of 450 different kinds, one place and one minute apart, in a session at noon
+ * three days ago.
+ */
+export const hoarder = (now = Date.now()) => ({
+  name: "Hoard-Fixture",
+  account: "E2EHOARD",
+  sessions: [
+    session(noonDaysAgo(now, 3), [
+      [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+      [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+      ...Array.from({ length: HOARD_ITEMS }, (_, n) => [1, "IN", HOARD_FIRST_ITEM + n, `Fixture Herb ${n}`]),
+      ...Array.from({ length: HOARD_ITEMS }, (_, n) => gatherAt(10 + n * 60, { map: ELWYNN, x: 3410, y: 6270, kind: "herb", count: 1, every: 25, item: HOARD_FIRST_ITEM + n, qty: 1, node: 1617 })).flat(),
+      [10 + HOARD_ITEMS * 60 + 60, "ES"],
+    ]),
+  ],
+});
+
+/** Writes a World of Warcraft folder that holds `hoarder(now)` alone. */
+export function writeHoarder(wow, now = Date.now()) {
+  const character = hoarder(now);
+  const file = savedVariablesPath(wow, character);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(character, null));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
 export const RENAME = { before: "Ember-Fixture", after: "Cinder-Fixture", account: "E2ERENAME", guid: "Player-4242-0A1B2C3D", alt: "Player-4242-0E0F1A2B" };
 
 /**

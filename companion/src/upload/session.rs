@@ -593,6 +593,23 @@ impl Session {
             .json)
     }
 
+    /// `GET /installs/me/item-values/days?ids=...&from=...`, as the server answered: each item's
+    /// value on every UTC day from `from` (`YYYY-MM-DD`) to yesterday, with the first day a market
+    /// priced it. At most 200 ids.
+    pub fn item_value_days_from(&mut self, ids: &[i64], from: &str) -> Result<Value> {
+        let list: Vec<String> = ids.iter().map(i64::to_string).collect();
+        Ok(self
+            .api(
+                "GET",
+                &format!(
+                    "/installs/me/item-values/days?ids={}&from={from}",
+                    list.join(",")
+                ),
+                None,
+            )?
+            .json)
+    }
+
     /// `POST /installs/me/feats/seen`: the tier shown for each feat key of one character.
     pub fn feats_seen(&mut self, character: &str, shown: &BTreeMap<String, u8>) -> Result<()> {
         let body = json!({ "character": character, "feats": shown }).to_string();
