@@ -1,0 +1,649 @@
+//! What a character did in each dungeon and raid: runs, bosses, creatures, drops and the places
+//! creatures died. One pass over the character's events in time order. Runs are cut by
+//! `overview::RunSplit`, the same rule the overview counts runs with; drops come from one
+//! `LootBook` per instance.
+
+use crate::events::{Deaths, name_key};
+use crate::loot::LootBook;
+use crate::overview::{Ev, RunSplit};
+use serde::Serialize;
+use std::collections::{BTreeMap, HashMap};
+
+/// Kill places closer than this (world yards times 10) to one already kept count toward it.
+const PLACE_CELL: i64 = 20;
+/// A dungeon keeps at most this many kill places.
+const MAX_PLACES: usize = 4000;
+
+#[derive(Serialize, Default, Clone, Debug)]
+pub struct DungeonBook {
+    pub dungeons: Vec<Dungeon>,
+}
+
+#[derive(Serialize, Default, Clone, Debug)]
+pub struct Dungeon {
+    pub instance: i64,
+    pub name: String,
+    /// `party` or `raid`, the `Z` line's instance type.
+    pub kind: String,
+    /// Oldest first.
+    pub runs: Vec<Run>,
+    /// In the order they were first met.
+    pub bosses: Vec<BossStat>,
+    /// Most killed first.
+    pub creatures: Vec<CreatureStat>,
+    pub loot: Vec<DropRow>,
+    pub deaths: i64,
+    pub kill_places: Vec<KillPlace>,
+}
+
+/// One run: epoch seconds for `start` and `end`, `secs` the time spent inside, summed over the
+/// stretches when the instance was left and entered again within the rejoin window.
+#[derive(Serialize, Default, Clone, Debug)]
+pub struct Run {
+    pub start: i64,
+    pub end: i64,
+    pub secs: i64,
+    pub bosses: i64,
+    pub kills: i64,
+    pub deaths: i64,
+    /// Every boss the dungeon is known to have was killed in the run.
+    pub complete: bool,
+    pub group_size: i64,
+    pub level: i64,
+    #[serde(skip)]
+    inside_ms: i64,
+    #[serde(skip)]
+    killed: Vec<i64>,
+}
+
+#[derive(Serialize, Default, Clone, Debug)]
+pub struct BossStat {
+    pub encounter: i64,
+    pub name: String,
+    pub kills: i64,
+    pub wipes: i64,
+    pub best_secs: Option<i64>,
+    pub loot: Vec<DropRow>,
+}
+
+#[derive(Serialize, Default, Clone, Debug)]
+pub struct CreatureStat {
+    pub npc: String,
+    pub name: String,
+    pub kills: i64,
+    pub level: Option<i64>,
+    pub classification: String,
+    pub creature_type: String,
+}
+
+/// An item and how often a creature or boss dropped it. `rate` is `drops` per `looted`.
+#[derive(Serialize, Default, Clone, Debug)]
+pub struct DropRow {
+    pub npc: String,
+    pub npc_name: String,
+    pub item: String,
+    pub item_name: String,
+    pub quality: Option<u8>,
+    pub kills: u64,
+    pub looted: u64,
+    pub drops: u64,
+    pub quantity: u64,
+    pub rate: Option<f64>,
+}
+
+/// Where the player stood when `npc` died, in world yards times 10. `n` counts the deaths kept at
+/// this place.
+#[derive(Serialize, Default, Clone, Debug)]
+pub struct KillPlace {
+    pub npc: String,
+    pub x: i64,
+    pub y: i64,
+    pub z: Option<i64>,
+    pub n: u32,
+}
+
+#[derive(Default)]
+struct Acc {
+    name: String,
+    kind: String,
+    runs: Vec<Run>,
+    bosses: Vec<BossStat>,
+    creatures: BTreeMap<String, i64>,
+    boss_loot: BTreeMap<(i64, String), (u64, u64)>,
+    deaths: i64,
+    places: Vec<KillPlace>,
+    cells: HashMap<(String, i64, i64), usize>,
+    book: Option<LootBook>,
+}
+
+impl Acc {
+    fn boss(&mut self, encounter: i64) -> &mut BossStat {
+        let at = match self.bosses.iter().position(|b| b.encounter == encounter) {
+            Some(i) => i,
+            None => {
+                self.bosses.push(BossStat {
+                    encounter,
+                    ..BossStat::default()
+                });
+                self.bosses.len() - 1
+            }
+        };
+        &mut self.bosses[at]
+    }
+
+    fn run(&mut self) -> Option<&mut Run> {
+        self.runs.last_mut()
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct Counts {
+    kills: u64,
+    looted: u64,
+    drops: u64,
+    quantity: u64,
+}
+
+#[derive(Default, Clone)]
+struct Seen {
+    level: Option<i64>,
+    classification: String,
+    creature_type: String,
+}
+
+struct Reader<'a> {
+    me: &'a str,
+    names: &'a HashMap<String, String>,
+    boss_counts: &'a HashMap<i64, usize>,
+    split: RunSplit,
+    acc: BTreeMap<i64, Acc>,
+    in_session: bool,
+    last_ms: i64,
+    since: i64,
+    level: i64,
+    group: i64,
+    deaths: Deaths,
+    quality: HashMap<String, u8>,
+    seen: HashMap<String, Seen>,
+    boss_names: HashMap<i64, String>,
+    encounter_of: HashMap<i64, i64>,
+    rule_lines: Vec<(i64, String, Vec<String>)>,
+}
+
+fn num(f: &[String], i: usize) -> Option<i64> {
+    let s = f.get(i)?.trim();
+    s.parse::<i64>()
+        .ok()
+        .or_else(|| s.parse::<f64>().ok().map(|x| x.round() as i64))
+}
+
+fn text(f: &[String], i: usize) -> &str {
+    f.get(i).map_or("", String::as_str)
+}
+
+impl Reader<'_> {
+    fn current(&mut self) -> Option<(i64, &mut Acc)> {
+        let inst = self.split.inside()?;
+        self.acc.get_mut(&inst).map(|a| (inst, a))
+    }
+
+    fn leave(&mut self, inst: i64, ms: i64) {
+        let since = self.since;
+        if let Some(run) = self.acc.get_mut(&inst).and_then(Acc::run) {
+            run.inside_ms += (ms - since).max(0);
+            run.end = ms.div_euclid(1000);
+            run.secs = (run.inside_ms + 500).div_euclid(1000);
+        }
+    }
+
+    fn enter(&mut self, ms: i64, inst: i64, started: bool, f: &[String]) {
+        self.since = ms;
+        let (level, group) = (self.level, self.group);
+        let a = self.acc.entry(inst).or_default();
+        let name = text(f, 4);
+        if !name.is_empty() {
+            a.name = name.to_string();
+        }
+        a.kind = text(f, 2).to_string();
+        if started || a.runs.is_empty() {
+            a.runs.push(Run {
+                start: ms.div_euclid(1000),
+                end: ms.div_euclid(1000),
+                group_size: group,
+                level,
+                ..Run::default()
+            });
+        }
+    }
+
+    fn zone(&mut self, ms: i64, f: &[String]) {
+        let before = self.split.inside();
+        let started = self.split.zone(ms, f);
+        let after = self.split.inside();
+        if before == after {
+            return;
+        }
+        if let Some(inst) = before {
+            self.leave(inst, ms);
+        }
+        if let Some(inst) = after {
+            self.enter(ms, inst, started.is_some(), f);
+        }
+    }
+
+    fn end_session(&mut self) {
+        if self.in_session {
+            if let Some(inst) = self.split.inside() {
+                self.leave(inst, self.last_ms);
+            }
+            self.split.session_ended(self.last_ms);
+        }
+        self.in_session = false;
+    }
+
+    fn book(&mut self, inst: i64) -> &mut LootBook {
+        let me = self.me;
+        let lines = self.rule_lines.clone();
+        self.acc
+            .entry(inst)
+            .or_default()
+            .book
+            .get_or_insert_with(|| {
+                let mut book = LootBook::new(me);
+                for (ms, code, f) in &lines {
+                    book.apply(*ms, code, f);
+                }
+                book
+            })
+    }
+
+    fn event(&mut self, ms: i64, code: &str, f: &[String]) {
+        match code {
+            "S" => {
+                self.end_session();
+                self.in_session = true;
+                self.rule_lines.clear();
+                self.group = 0;
+                self.level = num(f, 3).filter(|l| *l > 0).unwrap_or(self.level);
+                for a in self.acc.values_mut() {
+                    if let Some(b) = a.book.as_mut() {
+                        b.apply(ms, code, f);
+                    }
+                }
+                self.last_ms = ms;
+                return;
+            }
+            "IQ" => {
+                if let Ok(q) = text(f, 1).parse::<u8>() {
+                    self.quality.insert(text(f, 0).to_string(), q);
+                }
+                return;
+            }
+            "NS" => {
+                let seen = self.seen.entry(text(f, 0).to_string()).or_default();
+                let level = num(f, 1).filter(|l| *l >= 0);
+                if level.is_some() || seen.level.is_none() {
+                    seen.level = level.or(seen.level);
+                }
+                if !text(f, 2).is_empty() {
+                    seen.classification = text(f, 2).to_string();
+                }
+                if !text(f, 3).is_empty() {
+                    seen.creature_type = text(f, 3).to_string();
+                }
+                return;
+            }
+            _ => {}
+        }
+        if !self.in_session {
+            return;
+        }
+        self.last_ms = self.last_ms.max(ms);
+        match code {
+            "ES" => self.end_session(),
+            "Z" => self.zone(ms, f),
+            "L" => self.level = num(f, 0).filter(|l| *l > 0).unwrap_or(self.level),
+            "GP" | "LM" => {
+                if code == "GP" {
+                    self.group = if text(f, 0) == "1" {
+                        num(f, 1).unwrap_or(self.group)
+                    } else {
+                        0
+                    };
+                }
+                self.rule_lines.retain(|(_, c, _)| c != code);
+                self.rule_lines.push((ms, code.to_string(), f.to_vec()));
+                for a in self.acc.values_mut() {
+                    if let Some(b) = a.book.as_mut() {
+                        b.apply(ms, code, f);
+                    }
+                }
+                let group = self.group;
+                if let Some((_, a)) = self.current()
+                    && let Some(run) = a.run()
+                {
+                    run.group_size = run.group_size.max(group);
+                }
+            }
+            "K" => self.kill(ms, f),
+            "KP" => self.place(f),
+            "E" => self.encounter(f),
+            "B" => self.boss_killed(f),
+            "EL" => self.boss_loot(f),
+            "D" => {
+                if self.deaths.died(ms)
+                    && let Some((_, a)) = self.current()
+                {
+                    a.deaths += 1;
+                    if let Some(run) = a.run() {
+                        run.deaths += 1;
+                    }
+                }
+            }
+            "LO" | "LW" => {
+                let kind = if code == "LO" { text(f, 0) } else { text(f, 1) };
+                if kind != "c" {
+                    return;
+                }
+                if let Some(inst) = self.split.inside() {
+                    self.book(inst).apply(ms, code, f);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn kill(&mut self, ms: i64, f: &[String]) {
+        let Some(inst) = self.split.inside() else {
+            return;
+        };
+        self.book(inst).apply(ms, "K", f);
+        if let Some((_, a)) = self.current() {
+            *a.creatures.entry(text(f, 0).to_string()).or_default() += 1;
+            if let Some(run) = a.run() {
+                run.kills += 1;
+            }
+        }
+    }
+
+    fn place(&mut self, f: &[String]) {
+        let (Some(map), Some(x), Some(y)) = (num(f, 1), num(f, 2), num(f, 3)) else {
+            return;
+        };
+        let Some((inst, a)) = self.current() else {
+            return;
+        };
+        if map != inst {
+            return;
+        }
+        let npc = text(f, 0).to_string();
+        let key = (
+            npc.clone(),
+            x.div_euclid(PLACE_CELL),
+            y.div_euclid(PLACE_CELL),
+        );
+        if let Some(&at) = a.cells.get(&key) {
+            a.places[at].n += 1;
+        } else if a.places.len() < MAX_PLACES {
+            a.cells.insert(key, a.places.len());
+            a.places.push(KillPlace {
+                npc,
+                x,
+                y,
+                z: num(f, 4),
+                n: 1,
+            });
+        }
+    }
+
+    fn encounter(&mut self, f: &[String]) {
+        let Some(id) = num(f, 1) else { return };
+        let start = text(f, 0) == "1";
+        let name = start.then(|| text(f, 4)).filter(|n| !n.is_empty());
+        if let Some(n) = name {
+            self.boss_names.insert(id, n.to_string());
+        }
+        let group = if start { num(f, 3).unwrap_or(0) } else { 0 };
+        let inst = self.split.inside();
+        let Some(inst) = inst else { return };
+        self.encounter_of.insert(id, inst);
+        let Some(a) = self.acc.get_mut(&inst) else {
+            return;
+        };
+        let boss = a.boss(id);
+        if start {
+            if let Some(run) = a.run() {
+                run.group_size = run.group_size.max(group);
+            }
+            return;
+        }
+        if num(f, 2) == Some(1) {
+            if let Some(secs) = num(f, 3) {
+                boss.best_secs = Some(boss.best_secs.map_or(secs, |b| b.min(secs)));
+            }
+        } else {
+            boss.wipes += 1;
+        }
+    }
+
+    fn boss_killed(&mut self, f: &[String]) {
+        let Some(id) = num(f, 0) else { return };
+        if !text(f, 1).is_empty() {
+            self.boss_names.insert(id, text(f, 1).to_string());
+        }
+        let Some(inst) = self.split.inside() else {
+            return;
+        };
+        self.encounter_of.insert(id, inst);
+        let Some(a) = self.acc.get_mut(&inst) else {
+            return;
+        };
+        a.boss(id).kills += 1;
+        if let Some(run) = a.run() {
+            run.bosses += 1;
+            if !run.killed.contains(&id) {
+                run.killed.push(id);
+            }
+        }
+    }
+
+    fn boss_loot(&mut self, f: &[String]) {
+        let (Some(id), item) = (num(f, 0), text(f, 1)) else {
+            return;
+        };
+        if item.is_empty() {
+            return;
+        }
+        let Some(inst) = self
+            .split
+            .inside()
+            .or_else(|| self.encounter_of.get(&id).copied())
+        else {
+            return;
+        };
+        let qty = num(f, 2).unwrap_or(1).max(1) as u64;
+        let Some(a) = self.acc.get_mut(&inst) else {
+            return;
+        };
+        let e = a.boss_loot.entry((id, item.to_string())).or_default();
+        e.0 += 1;
+        e.1 += qty;
+    }
+
+    fn name(&self, kind: char, id: &str) -> String {
+        self.names
+            .get(&name_key(kind, id))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn finish(mut self) -> DungeonBook {
+        self.end_session();
+        let accs = std::mem::take(&mut self.acc);
+        let mut dungeons: Vec<Dungeon> = accs
+            .into_iter()
+            .map(|(instance, a)| self.dungeon(instance, a))
+            .collect();
+        dungeons.sort_by(|a, b| {
+            let last = |d: &Dungeon| d.runs.last().map_or(0, |r| r.start);
+            last(b).cmp(&last(a)).then(a.instance.cmp(&b.instance))
+        });
+        DungeonBook { dungeons }
+    }
+
+    fn drop_row(&self, npc: &str, item: &str, c: Counts) -> DropRow {
+        DropRow {
+            npc: npc.to_string(),
+            npc_name: self.name('n', npc),
+            item: item.to_string(),
+            item_name: self.name('i', item),
+            quality: self.quality.get(item).copied(),
+            kills: c.kills,
+            looted: c.looted,
+            drops: c.drops,
+            quantity: c.quantity,
+            rate: (c.looted > 0).then(|| c.drops as f64 / c.looted as f64),
+        }
+    }
+
+    fn dungeon(&self, instance: i64, mut a: Acc) -> Dungeon {
+        let known = self
+            .boss_counts
+            .get(&instance)
+            .copied()
+            .unwrap_or(0)
+            .max(a.bosses.iter().filter(|b| b.kills > 0).count());
+        for run in &mut a.runs {
+            run.complete = known > 0 && run.killed.len() >= known;
+        }
+
+        let mut sums: BTreeMap<(String, String), Counts> = BTreeMap::new();
+        if let Some(book) = &a.book {
+            for r in book.drop_rows(self.names) {
+                let e = sums.entry((r.npc, r.item)).or_default();
+                e.kills += r.kills;
+                e.looted += r.looted;
+                e.drops += r.drops;
+                e.quantity += r.quantity;
+            }
+        }
+        let mut loot: Vec<DropRow> = sums
+            .iter()
+            .map(|((npc, item), c)| self.drop_row(npc, item, *c))
+            .collect();
+        loot.sort_by(|x, y| y.drops.cmp(&x.drops).then(x.item.cmp(&y.item)));
+
+        for boss in &mut a.bosses {
+            if let Some(n) = self.boss_names.get(&boss.encounter) {
+                boss.name = n.clone();
+            }
+            let kills = boss.kills.max(0) as u64;
+            let mut rows: Vec<DropRow> = a
+                .boss_loot
+                .iter()
+                .filter(|((enc, _), _)| *enc == boss.encounter)
+                .map(|((enc, item), (drops, quantity))| {
+                    let counts = Counts {
+                        kills,
+                        looted: kills,
+                        drops: *drops,
+                        quantity: *quantity,
+                    };
+                    let mut row = self.drop_row(&enc.to_string(), item, counts);
+                    row.npc_name.clone_from(&boss.name);
+                    row
+                })
+                .collect();
+            rows.sort_by(|x, y| y.drops.cmp(&x.drops).then(x.item.cmp(&y.item)));
+            boss.loot = rows;
+        }
+
+        let mut creatures: Vec<CreatureStat> = a
+            .creatures
+            .iter()
+            .map(|(npc, kills)| {
+                let seen = self.seen.get(npc).cloned().unwrap_or_default();
+                CreatureStat {
+                    npc: npc.clone(),
+                    name: self.name('n', npc),
+                    kills: *kills,
+                    level: seen.level,
+                    classification: seen.classification,
+                    creature_type: seen.creature_type,
+                }
+            })
+            .collect();
+        creatures.sort_by(|x, y| y.kills.cmp(&x.kills).then(x.npc.cmp(&y.npc)));
+
+        Dungeon {
+            instance,
+            name: a.name,
+            kind: a.kind,
+            runs: a.runs,
+            bosses: a.bosses,
+            creatures,
+            loot,
+            deaths: a.deaths,
+            kill_places: a.places,
+        }
+    }
+}
+
+/// Build one character's dungeons from their events in time order. `boss_counts` holds how many
+/// bosses a known instance has; a run is complete when it killed that many, or as many as the
+/// character has ever seen die there.
+pub fn build<'a>(
+    me: &str,
+    events: impl IntoIterator<Item = Ev<'a>>,
+    names: &HashMap<String, String>,
+    boss_counts: &HashMap<i64, usize>,
+) -> DungeonBook {
+    let mut r = Reader {
+        me,
+        names,
+        boss_counts,
+        split: RunSplit::default(),
+        acc: BTreeMap::new(),
+        in_session: false,
+        last_ms: 0,
+        since: 0,
+        level: 0,
+        group: 0,
+        deaths: Deaths::default(),
+        quality: HashMap::new(),
+        seen: HashMap::new(),
+        boss_names: HashMap::new(),
+        encounter_of: HashMap::new(),
+        rule_lines: Vec::new(),
+    };
+    for (ms, code, f) in events {
+        r.event(ms, code, f);
+    }
+    r.finish()
+}
+
+pub const RUNS_HEADER: &str =
+    "instance,name,kind,start,end,secs,bosses,kills,deaths,complete,group_size,level\n";
+
+pub fn runs_csv(book: &DungeonBook) -> String {
+    let mut s = String::from(RUNS_HEADER);
+    for d in &book.dungeons {
+        for r in &d.runs {
+            s.push_str(&crate::tables::csv(&[
+                d.instance.to_string(),
+                d.name.clone(),
+                d.kind.clone(),
+                r.start.to_string(),
+                r.end.to_string(),
+                r.secs.to_string(),
+                r.bosses.to_string(),
+                r.kills.to_string(),
+                r.deaths.to_string(),
+                if r.complete { "1" } else { "0" }.to_string(),
+                r.group_size.to_string(),
+                r.level.to_string(),
+            ]));
+        }
+    }
+    s
+}

@@ -46,6 +46,7 @@ pub fn word(code: &str) -> &str {
         "T" => "flight",
         "C" => "cast",
         "K" => "kill",
+        "KP" => "killplace",
         "N" => "name",
         "D" => "died",
         "R" => "released",
@@ -2703,6 +2704,23 @@ fn details(code: &str, f: &[String], names: &HashMap<String, String>) -> String 
                 _ => "unknown",
             };
             format!("{label} by {by}")
+        }
+        "KP" => {
+            let place = |v: &str| {
+                v.parse::<f64>()
+                    .map_or(v.to_string(), |n| format!("{:.1}", n / 10.0))
+            };
+            let mut s = format!(
+                "{} died at {}, {}",
+                label('n', g(0), names, "npc"),
+                place(g(2)),
+                place(g(3))
+            );
+            if !g(4).is_empty() {
+                s.push_str(&format!(", {}", place(g(4))));
+            }
+            s.push_str(&format!(" in instance {}", g(1)));
+            s
         }
         "N" | "ON" => format!("{} ({})", g(1), g(0)),
         "F" => {

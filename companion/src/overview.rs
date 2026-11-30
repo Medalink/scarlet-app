@@ -343,6 +343,49 @@ const MAX_NAMES: usize = 10;
 const MAX_GOLD: usize = 30;
 /// A dungeon left less than this long ago is the same run when re-entered.
 const RUN_REJOIN_MS: i64 = 30 * 60 * 1000;
+
+/// Cuts a character's stays in party and raid instances into runs: entering the instance
+/// last left less than `RUN_REJOIN_MS` ago continues its run, anything else starts one.
+#[derive(Default)]
+pub struct RunSplit {
+    inside: Option<i64>,
+    last: Option<i64>,
+    left: Option<i64>,
+}
+
+impl RunSplit {
+    /// The instance the character is in now.
+    pub fn inside(&self) -> Option<i64> {
+        self.inside
+    }
+
+    /// Apply a `Z` line. Returns the instance id when the line starts a new run.
+    pub fn zone(&mut self, ms: i64, f: &[String]) -> Option<i64> {
+        let itype = f.get(2).map(String::as_str).unwrap_or("");
+        if !matches!(itype, "party" | "raid") {
+            if self.inside.take().is_some() {
+                self.left = Some(ms);
+            }
+            return None;
+        }
+        let id = num(f, 1)?;
+        if self.inside == Some(id) {
+            return None;
+        }
+        let same = self.last == Some(id) && self.left.is_some_and(|l| ms - l < RUN_REJOIN_MS);
+        self.inside = Some(id);
+        self.left = None;
+        self.last = Some(id);
+        (!same).then_some(id)
+    }
+
+    /// The session ended at `end_ms`: whoever was inside left then.
+    pub fn session_ended(&mut self, end_ms: i64) {
+        if self.inside.take().is_some() {
+            self.left = Some(end_ms);
+        }
+    }
+}
 const GAP_TOLERANCE_MS: i64 = 120_000;
 const XP_GAP_DIVISOR: i64 = 50;
 const DING_READ_MS: i64 = 30 * 60 * 1000;
@@ -541,9 +584,7 @@ struct Builder {
     level_zone_ms: HashMap<u32, HashMap<String, i64>>,
     runs: HashMap<i64, RunAcc>,
     runs_total: i64,
-    run_inside: Option<i64>,
-    run_last: Option<i64>,
-    run_left: Option<i64>,
+    run_split: RunSplit,
     mates: HashMap<String, MateAcc>,
     mate_class: HashMap<String, String>,
     killers: HashMap<String, i64>,
@@ -585,9 +626,7 @@ impl Builder {
             level_zone_ms: HashMap::new(),
             runs: HashMap::new(),
             runs_total: 0,
-            run_inside: None,
-            run_last: None,
-            run_left: None,
+            run_split: RunSplit::default(),
             mates: HashMap::new(),
             mate_class: HashMap::new(),
             killers: HashMap::new(),
@@ -792,9 +831,7 @@ impl Builder {
         let Some(mut o) = self.open.take() else {
             return;
         };
-        if self.run_inside.take().is_some() {
-            self.run_left = Some(o.end_ms);
-        }
+        self.run_split.session_ended(o.end_ms);
         let sess = self.n_sess;
         for (name, join) in o.mates_open.drain() {
             let m = self.mates.entry(name).or_default();
@@ -844,8 +881,7 @@ impl Builder {
     }
 
     fn zone_changed(&mut self, ms: i64, f: &[String]) {
-        let itype = f.get(2).map(String::as_str).unwrap_or("");
-        let party = matches!(itype, "party" | "raid");
+        let party = matches!(f.get(2).map(String::as_str), Some("party" | "raid"));
         let name = f.get(4).cloned().unwrap_or_default();
         if !name.is_empty() {
             self.zone = name.clone();
@@ -857,24 +893,9 @@ impl Builder {
             o.zone = name.clone();
             o.zn();
         }
-        if !party {
-            if self.run_inside.take().is_some() {
-                self.run_left = Some(ms);
-            }
+        let Some(id) = self.run_split.zone(ms, f) else {
             return;
-        }
-        let Some(id) = num(f, 1) else { return };
-        if self.run_inside == Some(id) {
-            return;
-        }
-        let same =
-            self.run_last == Some(id) && self.run_left.is_some_and(|l| ms - l < RUN_REJOIN_MS);
-        self.run_inside = Some(id);
-        self.run_left = None;
-        self.run_last = Some(id);
-        if same {
-            return;
-        }
+        };
         o.row.r += 1;
         if let Some(l) = o.lv() {
             l.r += 1;

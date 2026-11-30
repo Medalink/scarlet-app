@@ -5,6 +5,7 @@
 //! are derived here exactly as the "Context" section defines them.
 
 use crate::archive::Event;
+use crate::dungeons;
 use crate::events;
 use crate::legacy;
 use crate::loot::{self, LootBook};
@@ -450,6 +451,15 @@ pub fn write_char_tables(events: &[Event], me: &str, dir: &Path) -> std::io::Res
         dir.join("drops.csv"),
         loot::drops_csv(&book.drop_rows(&name_map)),
     )?;
+    let dungeons = dungeons::build(
+        me,
+        events
+            .iter()
+            .map(|e| (e.ms, e.code.as_str(), e.fields.as_slice())),
+        &name_map,
+        &HashMap::new(),
+    );
+    fs::write(dir.join("dungeon_runs.csv"), dungeons::runs_csv(&dungeons))?;
     fs::write(
         dir.join("attribution.csv"),
         loot::attribution_csv(&book.attribution_rows()),

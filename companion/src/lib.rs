@@ -27,6 +27,7 @@ pub mod archive;
 pub mod art;
 pub mod counts;
 pub mod dungeonjournal;
+pub mod dungeons;
 pub mod events;
 pub mod export;
 pub mod feats_catalog;
