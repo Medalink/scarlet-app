@@ -2661,7 +2661,7 @@ const CHECKS = [
         [2447, { copper: 120, from: "market" }],
         [2450, { copper: 300, from: "market" }],
         [2770, { copper: 150, from: "market" }],
-        [2771, { copper: 500, from: "market", vendor_buy: 300 }],
+        [2771, { vendor_buy: 300 }],
         [2589, { copper: 150, from: "market", vendor_buy: 90 }],
         [2996, { copper: 600, from: "market" }],
       ]);
@@ -2682,8 +2682,8 @@ const CHECKS = [
 
         const bolt = await professionItem(app, ctx, "c197", 2996, true);
         const reagents = [...bolt.reagents].sort((a, b) => a.item - b.item).map((r) => [r.name, r.count, r.each, r.cost, r.vendor]);
-        expectEqual("the bolt's reagents at the lowest vendor ask, linen from the player's own list at 60 and tin from the website's at 300", reagents, [["Fixture Linen", 12, 60, 720, true], ["Fixture Tin", 6, 300, 1800, true]]);
-        expectEqual("the bolt's cost and profit, against 4800 and -1200 at market values", [bolt.row.cost, bolt.row.profit], [2520, 1080]);
+        expectEqual("the bolt's reagents at the lowest vendor ask, linen from the player's own list at 60 and tin at the 300 the website gives with no value", reagents, [["Fixture Linen", 12, 60, 720, true], ["Fixture Tin", 6, 300, 1800, true]]);
+        expectEqual("the bolt's cost and profit, against 4200 and -600 at the items' values", [bolt.row.cost, bolt.row.profit], [2520, 1080]);
         const mantle = await professionItem(app, ctx, "c197", 3000, true);
         expectEqual("the mantle, whose tin is cheap and whose other reagent has no price, stays uncosted with no reagents listed", [mantle.row.cost, mantle.row.profit, mantle.reagents], [null, null, []]);
         const view = await professionsView(app, ctx, "c197");

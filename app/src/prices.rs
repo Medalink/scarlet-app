@@ -49,8 +49,6 @@ pub struct Credit {
 struct Entry {
     copper: i64,
     from: Source,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    vendor_buy: Option<i64>,
 }
 
 /// The website's last answer, as kept on disk.
@@ -61,6 +59,9 @@ pub struct Site {
     /// When the app read it, in milliseconds.
     read_at: i64,
     values: BTreeMap<i64, Entry>,
+    /// The lowest price a vendor asked for one of an item, whether or not the item has a value.
+    #[serde(default)]
+    asks: BTreeMap<i64, i64>,
 }
 
 /// What the player's own lines say, by item: the newest auction price seen, the newest vendor price and the lowest
@@ -126,11 +127,11 @@ pub struct Cost {
 pub fn reagent_cost(item: i64, site: &Site, local: &Local) -> Option<Cost> {
     let value = value_of(item, site, local).map(|v| v.copper);
     let ask = site
-        .values
+        .asks
         .get(&item)
-        .and_then(|e| e.vendor_buy)
         .into_iter()
-        .chain(local.asks.get(&item).copied())
+        .chain(local.asks.get(&item))
+        .copied()
         .min();
     match (value, ask) {
         (Some(value), Some(ask)) if ask < value => Some(Cost {
@@ -220,7 +221,13 @@ pub fn info(site: &Site) -> PriceInfo {
 
 fn answer(json: &serde_json::Value, into: &mut Site) -> Option<()> {
     for v in json.get("values")?.as_array()? {
-        let (Some(item), Some(copper)) = (v["item_id"].as_i64(), v["copper"].as_i64()) else {
+        let Some(item) = v["item_id"].as_i64() else {
+            continue;
+        };
+        if let Some(ask) = v["vendor_buy"].as_i64().filter(|ask| *ask > 0) {
+            into.asks.insert(item, ask);
+        }
+        let Some(copper) = v["copper"].as_i64() else {
             continue;
         };
         let from = match v["from"].as_str() {
@@ -228,15 +235,7 @@ fn answer(json: &serde_json::Value, into: &mut Site) -> Option<()> {
             Some("vendor") => Source::SiteVendor,
             _ => continue,
         };
-        let vendor_buy = v["vendor_buy"].as_i64().filter(|ask| *ask > 0);
-        into.values.insert(
-            item,
-            Entry {
-                copper,
-                from,
-                vendor_buy,
-            },
-        );
+        into.values.insert(item, Entry { copper, from });
     }
     Some(())
 }
