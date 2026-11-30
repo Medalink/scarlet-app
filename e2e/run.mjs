@@ -136,7 +136,7 @@ const listenWebsite = () =>
 
 const SPKI_ED25519 = Buffer.from("302a300506032b6570032100", "hex");
 
-const listenUploads = ({ market = null, scannedAt = null, credit = "https://ahledger.example" } = {}) =>
+const listenUploads = ({ market = null, scannedAt = null, credit = "https://fixture-ledger.example" } = {}) =>
   new Promise((resolve) => {
     const parts = [];
     const stored = [];
@@ -188,7 +188,7 @@ const listenUploads = ({ market = null, scannedAt = null, credit = "https://ahle
         if (route === "/installs/me/item-values") {
           const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean).map(Number);
           if (ids.length > 500) return reply({ error: { code: "too_many_ids", message: "At most 500 ids." } }, 422);
-          return reply({ scanned_at: scannedAt, credit: { name: "AHledger", url: credit }, values: ids.filter((id) => market.has(id)).map((id) => ({ item_id: id, ...market.get(id) })) });
+          return reply({ scanned_at: scannedAt, credit: { name: "Fixture Ledger", url: credit }, values: ids.filter((id) => market.has(id)).map((id) => ({ item_id: id, ...market.get(id) })) });
         }
         const days = /^\/installs\/me\/item-values\/(\d+)\/days$/.exec(route);
         if (days) {
@@ -2451,11 +2451,13 @@ const CHECKS = [
       expectMatch("the chart of a gathering tab", await app.evaluate(BODY), /Worth by (day|week)/);
       expectEqual("place rows", (await text(app, "#body .pf-place")).length, 2);
       const key = (selector, k, index = 0) => app.evaluate(`(() => { const n = document.querySelectorAll(${JSON.stringify(selector)})[${index}]; n.focus(); const e = new KeyboardEvent("keydown", { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }); n.dispatchEvent(e); return e.defaultPrevented; })()`);
+      const opened = `document.querySelector("#body .pf-detail .pf-detail-name")?.textContent`;
+      await app.until(`document.querySelector("#body .pf-table tbody tr").classList.contains("pf-on") && ${opened}`, "the first item open when the tab opens");
+      const first = await app.evaluate(opened);
       expectEqual("Space on an item row opens it and stops the page scrolling", await key("#body .pf-table tbody tr", " ", 1), true);
-      await app.until(`document.querySelector("#body .pf-table tbody tr.pf-on") && /Quantity/.test(document.querySelector("#body .pf-detail")?.innerText ?? "")`, "the item row opened with Space");
-      const space = await app.evaluate(`document.querySelector("#body .pf-detail .pf-detail-name")?.textContent`);
+      await app.until(`document.querySelectorAll("#body .pf-table tbody tr")[1].classList.contains("pf-on") && ${opened} && ${opened} !== ${JSON.stringify(first)}`, "the second item row opened with Space");
       expectEqual("Enter on the first item row opens that item", await key("#body .pf-table tbody tr", "Enter", 0), true);
-      await app.until(`document.querySelector("#body .pf-detail .pf-detail-name")?.textContent !== ${JSON.stringify(space)}`, "the first item row opened with Enter");
+      await app.until(`document.querySelector("#body .pf-table tbody tr").classList.contains("pf-on") && ${opened} === ${JSON.stringify(first)}`, "the first item row opened with Enter");
       await app.evaluate(`document.querySelectorAll("#body .pf-place")[1].focus()`);
       expectEqual("place rows are buttons, which Space and Enter press", await app.evaluate(`document.querySelectorAll("#body .pf-place")[1].tagName`), "BUTTON");
       await app.until(`document.querySelectorAll("#body .pf-map .pf-pin").length > 0 && document.querySelector("#body .pf-map canvas")`, "the zone's sheet drawn with pins");
@@ -2616,9 +2618,9 @@ const CHECKS = [
         await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${JSON.stringify(gatherer(ctx.now).name)} && c.last_sync > 0))()`, "the gatherer is uploaded and the install registered", 30000);
         await open(app, "professions", /All professions/, null, "professions");
         await allTime(app);
-        await app.until(`/Prices from AHledger/.test(document.querySelector("#body .pf-prices")?.innerText ?? "")`, "the credit line", 15000);
+        await app.until(`/Prices from Fixture Ledger/.test(document.querySelector("#body .pf-prices")?.innerText ?? "")`, "the credit line", 15000);
         const line = await app.evaluate(`document.querySelector("#body .pf-prices").innerText.replace(/\\s+/g, " ")`);
-        expectMatch("the credit line", line, /^Prices from AHledger .*· Scanned 2 hours ago/);
+        expectMatch("the credit line", line, /^Prices from Fixture Ledger .*· Scanned 2 hours ago/);
         expectEqual("every item-values request was signed over the path alone", uploads.priceCalls.filter((c) => !c.signed), []);
         const first = uploads.priceCalls.find((c) => c.route === "/installs/me/item-values");
         if (!first || !/^\?ids=\d+(,\d+)*$/.test(first.query)) throw mismatch("the id list of the first price request", "?ids=...", JSON.stringify(first));
@@ -2632,7 +2634,6 @@ const CHECKS = [
         await openProfessions(app, "herb");
         await app.evaluate(`document.querySelectorAll("#body .pf-table tbody tr")[0].click()`);
         await app.until(`/Market price, last 30 days/.test(document.querySelector("#body .pf-detail")?.innerText ?? "") && document.querySelector("#body .pf-detail svg")`, "the item's 30 day price chart", 15000);
-        expectEqual("the 30 day chart has a line per day drawn", await app.evaluate(`document.querySelector("#body .pf-detail svg") !== null`), true);
         await app.evaluate(`document.querySelector("#body .pf-detail").scrollIntoView({ block: "start" })`);
         await app.screenshot(path.join(ctx.dir, "professions-item-website-1280.png"), { clip: { x: 0, y: 0, width: 1280, height: 840 } });
         expectEqual("exceptions, console errors and failed requests", app.problems, []);
@@ -2664,7 +2665,7 @@ const CHECKS = [
         [2589, { copper: 150, from: "market", vendor_buy: 90 }],
         [2996, { copper: 600, from: "market" }],
       ]);
-      const credit = "http://localhost:9/ahledger";
+      const credit = "http://localhost:9/fixture-ledger";
       const uploads = await listenUploads({ market, scannedAt: new Date(ctx.now - 2 * 3_600_000).toISOString(), credit });
       fs.writeFileSync(settingsFile, JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: true, server: uploads.url } }));
       const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true, env: { SCARLET_UPLOAD_CRED: credential } }).catch((error) => {
@@ -2677,7 +2678,7 @@ const CHECKS = [
         await app.evaluate(`(async () => (await import("/bridge.js")).invoke("upload_now"))()`);
         await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${JSON.stringify(gatherer(ctx.now).name)} && c.last_sync > 0))()`, "the gatherer is uploaded and the install registered", 30000);
         await openProfessions(app, "c197");
-        await app.until(`/Prices from AHledger/.test(document.querySelector("#body .pf-prices")?.innerText ?? "")`, "the credit line", 15000);
+        await app.until(`/Prices from Fixture Ledger/.test(document.querySelector("#body .pf-prices")?.innerText ?? "")`, "the credit line", 15000);
 
         const bolt = await professionItem(app, ctx, "c197", 2996, true);
         const reagents = [...bolt.reagents].sort((a, b) => a.item - b.item).map((r) => [r.name, r.count, r.each, r.cost, r.vendor]);
@@ -2706,7 +2707,7 @@ const CHECKS = [
           a.click();
           return { text: a.textContent, href: a.getAttribute("href"), prevented, same: location.href === before };
         })()`);
-        expectEqual("the credit link: its name, the address the website gave, a click kept out of the window", link, { text: "AHledger", href: credit, prevented: true, same: true });
+        expectEqual("the credit link: its name, the address the website gave, a click kept out of the window", link, { text: "Fixture Ledger", href: credit, prevented: true, same: true });
 
         const sold = async (tab, item) => {
           const d = await professionItem(app, ctx, tab, item, false);
