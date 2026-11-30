@@ -525,7 +525,7 @@ dependencies = [
 [[package]]
 name = "scarlet-part"
 version = "0.1.0"
-source = "git+https://github.com/Medalink/scarlet-web?rev=82b0bccf9b3728fbce23a9388489811b357c8c2d#82b0bccf9b3728fbce23a9388489811b357c8c2d"
+source = "git+https://github.com/Medalink/scarlet-web?rev=91be020cbb2984f1f5606f790c477f960a4f932b#91be020cbb2984f1f5606f790c477f960a4f932b"
 dependencies = [
  "hmac",
  "lexopt",
