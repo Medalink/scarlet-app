@@ -2945,8 +2945,7 @@ const CHECKS = [
         await app.until(`document.querySelectorAll("#body .pf-table tbody tr").length > 0`, "the herb tab drawn again");
         expectEqual("the view reopens at the time with the same figures", [await pressed("Prices"), await rowText("Fixture Herb"), await rowText("Fixture Bloom")], ["At the time", herbThen, bloomThen]);
         await app.evaluate(`[...document.querySelectorAll("#body .pf-table tbody tr")].find((r) => /^Fixture Herb/.test(r.innerText)).click()`);
-        await app.until(`/before .* use the first price on record/.test(document.querySelector("#body .pf-detail")?.innerText ?? "")`, "the herb's detail names the haul priced at the first price on record");
-        const pairs = await app.evaluate(`document.querySelector("#body .pf-detail").innerText.replace(/\\s+/g, " ")`);
+        const pairs = await app.until(`(() => { const t = document.querySelector("#body .pf-detail")?.innerText.replace(/\\s+/g, " ") ?? ""; return /before .* use the first price on record/.test(t) ? t : ""; })()`, "the herb's detail names the haul priced at the first price on record");
         expectMatch("the detail pairs and the first price sentence", pairs, /Each, at the time .*Each, current .*Worth, at the time .*Worth, current .*8 from before .* use the first price on record\./);
         await pick("Prices", "Current");
         expectEqual("switching back stores Current and brings the first figures back", [await stored(), await rowText("Fixture Herb")], ["now", herbNow]);
