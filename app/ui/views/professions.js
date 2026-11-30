@@ -561,7 +561,7 @@ function reagentsTable(detail) {
   box.append(elText("h4", "pf-h4", "Reagents used"));
   const table = el("table");
   table.innerHTML = `<thead><tr><th>Reagent</th><th class="num">Count</th><th class="num">Each</th><th class="num">Cost</th></tr></thead><tbody>${detail.reagents
-    .map((r) => `<tr><td>${esc(r.name)}</td><td class="num">${num(r.count)}</td><td class="num">${moneyOr(r.each)}</td><td class="num">${moneyOr(r.cost)}</td></tr>`)
+    .map((r) => `<tr><td>${esc(r.name)}${r.vendor ? ' <small class="dim">vendor</small>' : ""}</td><td class="num">${num(r.count)}</td><td class="num">${moneyOr(r.each)}</td><td class="num">${moneyOr(r.cost)}</td></tr>`)
     .join("")}</tbody>`;
   box.append(table);
   return box;

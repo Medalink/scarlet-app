@@ -95,10 +95,6 @@ fn item_name(st: &Store, item: i64) -> String {
         .unwrap_or_else(|| format!("Item {item}"))
 }
 
-fn reagent_value(item: i64, site: &Site, local: &Local) -> Option<i64> {
-    prices::value_of(item, site, local).map(|v| v.copper)
-}
-
 struct Attempt {
     ch: u32,
     kind: String,
@@ -307,7 +303,7 @@ impl<'a> Model<'a> {
 
 fn recipe_cost(reagents: &[Reagent], site: &Site, local: &Local) -> Option<i64> {
     reagents.iter().try_fold(0_i64, |sum, r| {
-        Some(sum + r.count * reagent_value(r.item, site, local)?)
+        Some(sum + r.count * prices::reagent_cost(r.item, site, local)?.copper)
     })
 }
 
@@ -1004,6 +1000,7 @@ pub struct ReagentOut {
     count: i64,
     each: Option<i64>,
     cost: Option<i64>,
+    vendor: bool,
 }
 
 #[derive(Serialize)]
@@ -1145,13 +1142,14 @@ impl Model<'_> {
             }
             let local = self.st.local_prices();
             for (reagent, count) in used {
-                let each = reagent_value(reagent, &self.site, local);
+                let each = prices::reagent_cost(reagent, &self.site, local);
                 reagents.push(ReagentOut {
                     item: reagent,
                     name: item_name(self.st, reagent),
                     count,
-                    each,
-                    cost: each.map(|e| e * count),
+                    each: each.map(|c| c.copper),
+                    cost: each.map(|c| c.copper * count),
+                    vendor: each.is_some_and(|c| c.vendor),
                 });
             }
             reagents.sort_by(|a, b| {

@@ -8,6 +8,7 @@ use crate::commands::{blocking, with_store};
 use crate::feats::registered_session;
 use crate::settings;
 use crate::store::Store;
+use scarlet::part::sales_rows::vendor_asks;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -47,6 +48,9 @@ pub struct Credit {
 struct Entry {
     copper: i64,
     from: Source,
+    /// The least a vendor asks for one, when the website knows one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vendor_buy: Option<i64>,
 }
 
 /// The website's last answer, as kept on disk.
@@ -59,11 +63,13 @@ pub struct Site {
     values: BTreeMap<i64, Entry>,
 }
 
-/// What the player's own lines say, by item: the newest auction price seen and the newest vendor price.
+/// What the player's own lines say, by item: the newest auction price seen, the newest vendor price and the lowest
+/// price a vendor asked.
 #[derive(Default)]
 pub struct Local {
     seen: HashMap<i64, i64>,
     vendor: HashMap<i64, i64>,
+    asks: HashMap<i64, i64>,
 }
 
 impl Local {
@@ -75,7 +81,15 @@ impl Local {
             }
         }
         let mut vendor = HashMap::new();
+        let mut asks: HashMap<i64, i64> = HashMap::new();
         for row in &st.events {
+            if row.code == "VS" {
+                for (id, each) in vendor_asks(&row.fields) {
+                    let lowest = asks.entry(id).or_insert(each);
+                    *lowest = (*lowest).min(each);
+                }
+                continue;
+            }
             let sold = match (row.code.as_str(), row.fields.as_slice()) {
                 ("II", [id, _, _, _, _, _, price, ..]) => Some((id, price)),
                 ("I", [id, delta, place, _, price, ..])
@@ -95,7 +109,43 @@ impl Local {
         Local {
             seen: seen.into_iter().map(|(k, (c, _))| (k, c)).collect(),
             vendor,
+            asks,
         }
+    }
+}
+
+/// What a reagent costs per unit, and whether a vendor sets it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cost {
+    pub copper: i64,
+    pub vendor: bool,
+}
+
+/// A reagent's cost: its value, or the lowest vendor asking price when that is lower or the reagent has no value. The
+/// asking price is the lowest of the website's and the player's own `VS` lines. A tie takes the value.
+pub fn reagent_cost(item: i64, site: &Site, local: &Local) -> Option<Cost> {
+    let value = value_of(item, site, local).map(|v| v.copper);
+    let ask = site
+        .values
+        .get(&item)
+        .and_then(|e| e.vendor_buy)
+        .into_iter()
+        .chain(local.asks.get(&item).copied())
+        .min();
+    match (value, ask) {
+        (Some(value), Some(ask)) if ask < value => Some(Cost {
+            copper: ask,
+            vendor: true,
+        }),
+        (Some(value), _) => Some(Cost {
+            copper: value,
+            vendor: false,
+        }),
+        (None, Some(ask)) => Some(Cost {
+            copper: ask,
+            vendor: true,
+        }),
+        (None, None) => None,
     }
 }
 
@@ -178,7 +228,15 @@ fn answer(json: &serde_json::Value, into: &mut Site) -> Option<()> {
             Some("vendor") => Source::SiteVendor,
             _ => continue,
         };
-        into.values.insert(item, Entry { copper, from });
+        let vendor_buy = v["vendor_buy"].as_i64().filter(|ask| *ask > 0);
+        into.values.insert(
+            item,
+            Entry {
+                copper,
+                from,
+                vendor_buy,
+            },
+        );
     }
     Some(())
 }
