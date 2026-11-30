@@ -1955,7 +1955,7 @@ const CHECKS = [
       expectEqual("the unit at the cap", [loss.unit, gain.unit], ["gold an hour", "gold an hour"]);
       expectMatch("a gain, net of what was spent", gain.figure, /^9g92s/);
       expectMatch("a loss is drawn signed", loss.figure, /^[−-]9g60s/);
-      expectMatch("the money that came in", gain.totals, /5g 37s gained/);
+      expectMatch("the money that came in and went out", gain.totals, /5g 37s earned · 1g 23s spent/);
       expectEqual("the hero draws a column for each bucket", loss.bars > 0 && gain.bars === 0, true);
       const listed = await app.evaluate(`(async () => (await (await import("/bridge.js")).invoke("session_cards", { ch: null })).cards.map((c) => [c.from, c.to]))()`);
       for (const [i, [from, to]] of listed.slice(0, 2).entries()) {

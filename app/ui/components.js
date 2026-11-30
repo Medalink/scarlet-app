@@ -481,8 +481,11 @@ function drawPath(root, sheet, { ox, oy, boxH, unit, levels, k = 1, mask = null 
   root.append(svg("rect", { class: "rt-end", x: last[0] - 5.5 * k, y: last[1] - 5.5 * k, width: 11 * k, height: 11 * k, fill: "#ff2d55", stroke: "#141416", "stroke-width": 2 * k, transform: `rotate(45 ${last[0]} ${last[1]})` }));
 }
 
+const ZONE_LABEL_STRIP = 26;
+
 /**
- * A map's picture with a route on it for a card of the sessions list, cropped tight to the route. `map` is what
+ * A map's picture with a route on it for a card of the sessions list, cropped tight to the route, which stays clear of
+ * the strip along the bottom where the card writes the zone. `map` is what
  * `session_extras` answers (`sheet` fields plus `levels`, each level-up as a fraction of the session); `art` is as in
  * `routeCard`. `size` is the width and height the card shows it at, to keep the marks at their size on screen.
  */
@@ -504,9 +507,10 @@ export function routeBand(map, { art = null, size = [270, 120] } = {}) {
   const vx = Math.max(-pad, Math.min(...xs) - pad);
   const vy = Math.max(-pad, Math.min(...ys) - pad);
   const vw = Math.min(boxW + pad, Math.max(...xs) + pad) - vx;
-  const vh = Math.min(boxH + pad, Math.max(...ys) + pad) - vy;
+  const routeH = Math.min(boxH + pad, Math.max(...ys) + pad) - vy;
+  const k = Math.max(vw / size[0], routeH / (size[1] - ZONE_LABEL_STRIP));
+  const vh = routeH + ZONE_LABEL_STRIP * k;
   root.setAttribute("viewBox", `${vx.toFixed(1)} ${vy.toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
-  const k = Math.max(vw / size[0], vh / size[1]);
   const [fx0, fy0, fx1, fy1] = map.frame ?? [];
   if (art && map.map && fx1 > fx0 && fy1 > fy0) {
     const fullW = boxW / (fx1 - fx0);
@@ -666,7 +670,8 @@ export function sessionBand(card, extras, { hero = false, who = true, onOpen = n
   if (c.quests) parts.push(plural(c.quests, "quest", "quests"));
   if (r.runs) parts.push(plural(r.runs, "dungeon run", "dungeon runs"));
   if (deaths) parts.push(plural(deaths, "death", "deaths"));
-  if (lead?.kind === "gold" && c.earned) parts.push(`${money(c.earned)} gained`);
+  if (lead?.kind === "gold" && c.earned) parts.push(`${money(c.earned)} earned`);
+  if (lead?.kind === "gold" && c.spent) parts.push(`${money(c.spent)} spent`);
   const later = (r.sold_later?.auction ?? 0) + (r.sold_later?.vendor ?? 0);
   if (later) parts.push(`${money(later)} sold later`);
   const line = el("div", "sb-line");
