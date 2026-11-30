@@ -82,6 +82,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "prices_refresh",
             "prices_info",
             "item_values_get",
+            "open_prices_credit",
             "item_value_days",
             "professions_view",
             "profession_item",

@@ -1658,6 +1658,7 @@ button.feat-row:hover .feat-row-name { color: var(--soft); }
 .pf-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .pf-prices { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--text); min-width: 0; flex-wrap: wrap; }
 .pf-prices b { color: var(--fg); font-weight: 650; }
+.pf-prices a, .pf-sec p.dim a { color: var(--fg); font-weight: 650; text-decoration: underline; cursor: pointer; }
 .pf-tabs { flex-wrap: wrap; gap: 4px 22px; margin-bottom: 0; }
 .pf-tab-fig { margin-left: 4px; font-weight: 400; color: var(--muted); font-size: 0.9em; }
 .pf-tabs a[aria-current="true"] .pf-tab-fig { color: var(--text); }

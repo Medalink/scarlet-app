@@ -90,6 +90,7 @@
     "allow-prices-refresh",
     "allow-prices-info",
     "allow-item-values-get",
+    "allow-open-prices-credit",
     "allow-item-value-days",
     "allow-professions-view",
     "allow-profession-item",

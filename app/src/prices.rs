@@ -8,6 +8,7 @@ use crate::commands::{blocking, with_store};
 use crate::feats::registered_session;
 use crate::settings;
 use crate::store::Store;
+use crate::upload::open_url;
 use scarlet::part::sales_rows::vendor_asks;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -281,6 +282,16 @@ pub async fn prices_refresh(app: AppHandle) -> PriceInfo {
 #[tauri::command]
 pub async fn prices_info() -> PriceInfo {
     blocking(|| info(&site())).await
+}
+
+/// Opens the address the website credited its prices to, in the default browser.
+#[tauri::command]
+pub async fn open_prices_credit() -> Result<(), String> {
+    blocking(|| {
+        let credit = site().credit.clone().ok_or("The prices name no source.")?;
+        open_url(&credit.url)
+    })
+    .await
 }
 
 /// The value of each of `ids` that has one, with where it comes from.

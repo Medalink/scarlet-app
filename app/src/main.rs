@@ -191,6 +191,7 @@ fn main() {
             classpage::class_page_open,
             prices::item_value_days,
             prices::item_values_get,
+            prices::open_prices_credit,
             prices::prices_info,
             prices::prices_refresh,
             professions::professions_view,

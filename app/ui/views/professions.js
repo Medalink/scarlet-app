@@ -145,6 +145,16 @@ function pager(total, page, size, go) {
   return bar;
 }
 
+function creditLink(credit) {
+  const a = el("a", "", credit.name);
+  a.href = credit.url;
+  a.onclick = (e) => {
+    e.preventDefault();
+    invoke("open_prices_credit").catch(() => {});
+  };
+  return a;
+}
+
 function pricesLine(view, onRefresh) {
   const p = view.prices;
   const line = el("div", "pf-prices");
@@ -152,7 +162,7 @@ function pricesLine(view, onRefresh) {
   const dot = el("span", `sc-dot${live ? "" : " off"}`);
   const text = el("span", "pf-prices-text");
   if (live && p.credit) {
-    text.append("Prices from ", elText("b", "", p.credit.name), " ", elText("span", "dim", p.credit.url));
+    text.append("Prices from ", creditLink(p.credit));
     if (p.scanned_at) {
       const at = Date.parse(p.scanned_at);
       if (Number.isFinite(at)) text.append(" · ", stamp(at, "Scanned "));
@@ -605,7 +615,11 @@ async function priceBlock(view, item, token) {
   holder.innerHTML = lineChart(days.map((d) => [keyMs(d.day), d.copper]), "#d9a336", 110, (v) => money(v));
   wireLineCharts(holder);
   box.append(holder);
-  if (view.prices.credit) box.append(elText("p", "dim", `Prices from ${view.prices.credit.name}`));
+  if (view.prices.credit) {
+    const credit = el("p", "dim");
+    credit.append("Prices from ", creditLink(view.prices.credit));
+    box.append(credit);
+  }
   return box;
 }
 
