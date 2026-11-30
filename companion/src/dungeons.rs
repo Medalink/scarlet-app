@@ -10,6 +10,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 
 const PLACE_MERGE_RADIUS_TENTH_YARDS: i64 = 20;
+const WORLD_EDGE_TENTH_YARDS: i64 = 1_000_000;
 const MAX_KILL_PLACES_PER_DUNGEON: usize = 4000;
 
 #[derive(Serialize, Default, Clone, Debug)]
@@ -170,9 +171,12 @@ struct Reader<'a> {
 
 fn num(f: &[String], i: usize) -> Option<i64> {
     let s = f.get(i)?.trim();
-    s.parse::<i64>()
-        .ok()
-        .or_else(|| s.parse::<f64>().ok().map(|x| x.round() as i64))
+    s.parse::<i64>().ok().or_else(|| {
+        s.parse::<f64>()
+            .ok()
+            .filter(|x| x.is_finite() && x.abs() < 9.0e15)
+            .map(|x| x.round() as i64)
+    })
 }
 
 fn text(f: &[String], i: usize) -> &str {
@@ -371,7 +375,7 @@ impl Reader<'_> {
         let Some((inst, a)) = self.current() else {
             return;
         };
-        if map != inst {
+        if map != inst || x.abs() > WORLD_EDGE_TENTH_YARDS || y.abs() > WORLD_EDGE_TENTH_YARDS {
             return;
         }
         let npc = text(f, 0).to_string();
@@ -397,6 +401,9 @@ impl Reader<'_> {
     fn encounter(&mut self, f: &[String]) {
         let Some(id) = num(f, 1) else { return };
         let start = text(f, 0) == "1";
+        if !start && text(f, 0) != "0" {
+            return;
+        }
         let name = start.then(|| text(f, 4)).filter(|n| !n.is_empty());
         if let Some(n) = name {
             self.boss_names.insert(id, n.to_string());
@@ -415,12 +422,14 @@ impl Reader<'_> {
             }
             return;
         }
-        if num(f, 2) == Some(1) {
-            if let Some(secs) = num(f, 3) {
-                boss.best_secs = Some(boss.best_secs.map_or(secs, |b| b.min(secs)));
+        match num(f, 2) {
+            Some(1) => {
+                if let Some(secs) = num(f, 3).filter(|s| *s >= 0) {
+                    boss.best_secs = Some(boss.best_secs.map_or(secs, |b| b.min(secs)));
+                }
             }
-        } else {
-            boss.wipes += 1;
+            Some(0) => boss.wipes += 1,
+            _ => {}
         }
     }
 
@@ -621,14 +630,19 @@ pub fn build<'a>(
 }
 
 fn merge_drops(into: &mut Vec<DropRow>, from: Vec<DropRow>) {
+    let mut seen: HashMap<String, [(u64, u64); 2]> = HashMap::new();
+    for (side, rows) in [(0, &*into), (1, &from)] {
+        for r in rows {
+            let have = &mut seen.entry(r.npc.clone()).or_default()[side];
+            *have = (have.0.max(r.kills), have.1.max(r.looted));
+        }
+    }
     for row in from {
         match into
             .iter_mut()
             .find(|r| r.npc == row.npc && r.item == row.item)
         {
             Some(r) => {
-                r.kills += row.kills;
-                r.looted += row.looted;
                 r.drops += row.drops;
                 r.quantity += row.quantity;
                 if r.quality.is_none() {
@@ -639,6 +653,10 @@ fn merge_drops(into: &mut Vec<DropRow>, from: Vec<DropRow>) {
         }
     }
     for r in into.iter_mut() {
+        if let Some([a, b]) = seen.get(&r.npc) {
+            r.kills = a.0 + b.0;
+            r.looted = a.1 + b.1;
+        }
         r.rate = (r.looted > 0).then(|| r.drops as f64 / r.looted as f64);
     }
     into.sort_by(|x, y| y.drops.cmp(&x.drops).then(x.item.cmp(&y.item)));
@@ -661,6 +679,11 @@ impl Dungeon {
                         (a, c) => a.or(c),
                     };
                     merge_drops(&mut x.loot, b.loot);
+                    for r in &mut x.loot {
+                        r.kills = x.kills.max(0) as u64;
+                        r.looted = x.kills.max(0) as u64;
+                        r.rate = (r.looted > 0).then(|| r.drops as f64 / r.looted as f64);
+                    }
                 }
                 None => self.bosses.push(b),
             }
@@ -673,6 +696,10 @@ impl Dungeon {
         }
         self.creatures
             .sort_by(|x, y| y.kills.cmp(&x.kills).then(x.npc.cmp(&y.npc)));
+        let known = self.bosses.len() as i64;
+        for r in &mut self.runs {
+            r.complete = r.complete && r.bosses >= known;
+        }
         merge_drops(&mut self.loot, other.loot);
         self.deaths += other.deaths;
         for p in other.kill_places {

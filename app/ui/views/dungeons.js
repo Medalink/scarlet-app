@@ -48,11 +48,9 @@ export function cleanup() {
 
 function entries(data) {
   const recorded = new Map(data.book.dungeons.map((d) => [d.instance, d]));
-  const seen = new Set();
   const list = [];
   for (const rec of data.book.dungeons) {
     const cat = data.dungeons.find((c) => c.instance === rec.instance) ?? null;
-    seen.add(rec.instance);
     list.push({ instance: rec.instance, name: cat?.name || rec.name || `Instance ${rec.instance}`, cat, rec });
   }
   const rest = data.dungeons.filter((c) => !recorded.has(c.instance)).sort((a, b) => a.min_level - b.min_level || a.name.localeCompare(b.name));
@@ -145,7 +143,7 @@ function dropBars(rows, limit) {
     name.style.color = qualityVar(d.quality);
     const value = el("b", "", d.looted > 0 ? `${pct(v)} <small>${num(d.drops)}/${num(d.looted)}</small>` : num(d.drops));
     const bar = el("i");
-    bar.style.setProperty("--w", `${v.toFixed(1)}%`);
+    bar.style.setProperty("--w", `${Math.min(100, v).toFixed(1)}%`);
     bar.style.setProperty("--n", String(n));
     bar.style.setProperty("--c", qualityVar(d.quality));
     row.append(name, value, bar);
@@ -166,7 +164,7 @@ function bossRows(e) {
     if (hit) used.add(hit);
     rows.push({ name, stat: hit });
   }
-  for (const b of recorded) if (!used.has(b)) rows.push({ name: b.name, stat: b });
+  for (const b of recorded) if (!used.has(b)) rows.push({ name: b.name || `Encounter ${b.encounter}`, stat: b });
   return rows;
 }
 
@@ -385,7 +383,7 @@ function drawPlot(canvas, places, names, filter, order) {
     canvas._hits = hits;
     return;
   }
-  const xs = shown.map((k) => k.y / TENTH);
+  const xs = shown.map((k) => -k.y / TENTH);
   const ys = shown.map((k) => -k.x / TENTH);
   const lo = [Math.min(...xs), Math.min(...ys)];
   const hi = [Math.max(...xs), Math.max(...ys)];
@@ -424,7 +422,7 @@ function drawPlot(canvas, places, names, filter, order) {
   ctx.fillRect(16 * SCALE, canvas.height - 22 * SCALE, bar, 2 * SCALE);
   ctx.fillText(`${num(grid)} yd`, 16 * SCALE, canvas.height - 40 * SCALE);
   for (const p of shown) {
-    const x = (p.y / TENTH) * k + ox;
+    const x = (-p.y / TENTH) * k + ox;
     const y = (-p.x / TENTH) * k + oy;
     const r = drawDot(ctx, x, y, p.n, colorOf(order, p.npc));
     hits.push({ x, y, r, text: `${names.get(p.npc) || `Creature ${p.npc}`}|${plural(p.n, "kill", "kills")} here` });
@@ -495,18 +493,20 @@ function mapTab(e, data, token) {
 
   const bitmaps = new Map();
   const drawAll = async () => {
-    const floor = floors[floorIndex] ?? null;
+    const at = floorIndex;
+    const floor = floors[at] ?? null;
     if (floor) {
-      if (!bitmaps.has(floorIndex)) bitmaps.set(floorIndex, await loadBitmap(e.instance, floorIndex));
-      if (token.stale) return;
-      const placed = drawFloor(canvas, bitmaps.get(floorIndex), e, floor, filter, order);
-      const bit = bitmaps.get(floorIndex);
+      if (!bitmaps.has(at)) bitmaps.set(at, await loadBitmap(e.instance, at));
+      if (token.stale || at !== floorIndex) return;
+      const bit = bitmaps.get(at);
+      const placed = drawFloor(canvas, bit, e, floor, filter, order);
+      const total = places.filter((k) => filter === NO_CREATURE || k.npc === filter).length;
       credit.textContent = bit && floor.credit ? floor.credit : "";
       credit.hidden = !credit.textContent;
       if (!bit) status.textContent = "This floor has no picture in OpenMap.";
-      else if (!floor.yards) status.textContent = places.length ? "This floor has no coordinates, so kill places are in the plot below." : "";
       else if (!places.length) status.textContent = "No kill places recorded yet.";
-      else status.textContent = `${num(placed)} of ${plural(places.length, "kill place", "kill places")} on this floor.`;
+      else if (!floor.yards) status.textContent = "This floor has no coordinates, so kill places are in the plot below.";
+      else status.textContent = `${num(placed)} of ${plural(total, "kill place", "kill places")} on this floor.`;
       plotPanel.hidden = Boolean(floor.yards) || !places.length;
     }
     if (!plotPanel.hidden) drawPlot(plot, places, names, filter, order);
@@ -566,8 +566,7 @@ function mapTab(e, data, token) {
   }
 
   if (!places.length) {
-    if (data.catalog && floors.length) out.push(elText("p", "dim", "No kill places recorded yet."));
-    else out.push(line("No kill places recorded yet"));
+    if (!(data.catalog && floors.length)) out.push(line("No kill places recorded yet"));
   } else {
     if (!floors.length) {
       const bar = el("div", "dg-bar");

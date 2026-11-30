@@ -354,11 +354,17 @@ fn pins(bosses: Option<&Table>, floor: usize) -> Vec<Pin> {
             (at == floor).then_some(())?;
             Some(Pin {
                 name: name.clone(),
-                x: p.at(1).num()?,
-                y: p.at(2).num()?,
+                x: p.at(1).num().filter(|v| v.is_finite())?,
+                y: p.at(2).num().filter(|v| v.is_finite())?,
             })
         })
         .collect()
+}
+
+fn plain_stem(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
 fn floors_of(
@@ -383,8 +389,10 @@ fn floors_of(
                 .items
                 .iter()
                 .map(|t| match t {
-                    Lua::Num(n) => Some(Tile::Blp(*n as u64)),
-                    Lua::Str(s) => Some(Tile::Tga(dir, s.clone())),
+                    Lua::Num(n) if *n >= 0.0 && *n < 1.0e15 && n.fract() == 0.0 => {
+                        Some(Tile::Blp(*n as u64))
+                    }
+                    Lua::Str(s) if plain_stem(s) => Some(Tile::Tga(dir, s.clone())),
                     _ => None,
                 })
                 .collect::<Option<_>>()?;
@@ -395,7 +403,8 @@ fn floors_of(
             let yards = f
                 .by_str("yards")
                 .and_then(Lua::table)
-                .and_then(|y| Some([y.at(0).num()?, y.at(1).num()?, y.at(2).num()?]));
+                .and_then(|y| Some([y.at(0).num()?, y.at(1).num()?, y.at(2).num()?]))
+                .filter(|y| y.iter().all(|v| v.is_finite()) && y[2] > 0.0);
             Some(Floor {
                 name: text("name").unwrap_or_else(|| {
                     if many {
