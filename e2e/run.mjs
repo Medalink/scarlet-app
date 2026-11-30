@@ -2399,7 +2399,9 @@ const CHECKS = [
       expectEqual("places ranked best to worst, a place under 5 minutes last", rates, [...rates].sort((a, b) => (b ?? -1) - (a ?? -1)));
       expectEqual("the place under 5 minutes shows no rate", all.places.filter((p) => p.rate == null).map((p) => [p.zone, p.x, p.y]), [["Elwynn Forest", 46.5, 31.5]]);
       const page = await app.evaluate(BODY);
-      expectMatch("the figures and the note", page, /^(?=.*Total)(?=.*Gathered)(?=.*Crafting profit)(?=.*2 crafts have no recipe on record and are left out of profit)(?=.*Best place)(?=.*Best item)(?=.*Best profession)/);
+      expectMatch("the chart of the All tab is titled by its total", page, /Total by (day|week)/);
+      expectNoMatch("the chart of the All tab", page, /Worth by/);
+      expectMatch("the figures and the note", page,/^(?=.*Total)(?=.*Gathered)(?=.*Crafting profit)(?=.*2 crafts have no recipe on record and are left out of profit)(?=.*Best place)(?=.*Best item)(?=.*Best profession)/);
       expectEqual("place rows on the page", (await text(app, "#body .pf-place")).length, 5);
       const heads = await text(app, "#body .pf-table th");
       expectEqual("item columns", heads, ["Item", "Quantity", "Each", "Worth", "Cost", "Profit"]);
@@ -2420,7 +2422,16 @@ const CHECKS = [
       const ore = await professionsView(app, ctx, "ore");
       expectEqual("ore places, the one under 5 minutes without a rate and last", ore.places.map((p) => [p.zone, p.rate == null]), [["Westfall", false], ["Elwynn Forest", true]]);
       await openProfessions(app, "herb");
+      expectMatch("the chart of a gathering tab", await app.evaluate(BODY), /Worth by (day|week)/);
       expectEqual("place rows", (await text(app, "#body .pf-place")).length, 2);
+      const key = (selector, k, index = 0) => app.evaluate(`(() => { const n = document.querySelectorAll(${JSON.stringify(selector)})[${index}]; n.focus(); const e = new KeyboardEvent("keydown", { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }); n.dispatchEvent(e); return e.defaultPrevented; })()`);
+      expectEqual("Space on an item row opens it and stops the page scrolling", await key("#body .pf-table tbody tr", " ", 1), true);
+      await app.until(`document.querySelector("#body .pf-table tbody tr.pf-on") && /Quantity/.test(document.querySelector("#body .pf-detail")?.innerText ?? "")`, "the item row opened with Space");
+      const space = await app.evaluate(`document.querySelector("#body .pf-detail .pf-detail-name")?.textContent`);
+      expectEqual("Enter on the first item row opens that item", await key("#body .pf-table tbody tr", "Enter", 0), true);
+      await app.until(`document.querySelector("#body .pf-detail .pf-detail-name")?.textContent !== ${JSON.stringify(space)}`, "the first item row opened with Enter");
+      await app.evaluate(`document.querySelectorAll("#body .pf-place")[1].focus()`);
+      expectEqual("place rows are buttons, which Space and Enter press", await app.evaluate(`document.querySelectorAll("#body .pf-place")[1].tagName`), "BUTTON");
       await app.until(`document.querySelectorAll("#body .pf-map .pf-pin").length > 0 && document.querySelector("#body .pf-map canvas")`, "the zone's sheet drawn with pins");
       const search = `(() => { const q = document.querySelector("#body .pf-items input"); q.value = "bloom"; q.dispatchEvent(new Event("input")); })()`;
       await app.evaluate(search);
@@ -2485,6 +2496,16 @@ const CHECKS = [
           expectEqual(`the chart adds up to the total in ${period}`, view.days.list.reduce((n, d) => n + d.value, 0), view.figs.total);
         }
       }
+      await open(app, "professions", /All professions/, null, "professions/herb");
+      await app.evaluate(`(async () => {
+        const press = (label) => [...document.querySelectorAll("#body .seg button")].find((b) => b.textContent === label).click();
+        press("7 days");
+        press("30 days");
+        press("All time");
+      })()`);
+      await app.until(`document.querySelector('#body .seg button[aria-pressed="true"]')?.textContent === "All time"`, "the last period pressed");
+      await new Promise((done) => setTimeout(done, 800));
+      expectMatch("the page shows the last period chosen after three quick presses", await app.evaluate(BODY), /Items gathered 70 70 attempts/);
       expectEqual("exceptions, console errors and failed requests", app.problems, []);
     },
   },
@@ -2525,6 +2546,14 @@ const CHECKS = [
         await app.until(`/Where you get it/.test(document.querySelector("#body .pf-detail")?.innerText ?? "")`, "an item's detail");
         await scrollTo("#body .pf-detail");
         await shoot("item", width, height);
+        const gaps = await app.evaluate(`[...document.querySelectorAll("#body .pf-detail .pf-h4")].map((h) => {
+          const box = h.getBoundingClientRect();
+          const below = h.nextElementSibling?.getBoundingClientRect();
+          const above = h.parentElement.previousElementSibling?.getBoundingClientRect();
+          return { name: h.textContent, below: below ? Math.round(below.top - box.bottom) : null, above: above ? Math.round(box.top - above.bottom) : null };
+        })`);
+        if (gaps.length < 2) throw mismatch(`section headings of an item's detail at ${width}`, "at least 2", JSON.stringify(gaps));
+        for (const g of gaps) if (g.below == null || g.below < 6 || g.above == null || g.above < 12) throw mismatch(`space around "${g.name}" at ${width}`, "at least 6 below and 12 above", JSON.stringify(g));
       }
       expectEqual("exceptions, console errors and failed requests", app.problems, []);
     },
@@ -2561,7 +2590,6 @@ const CHECKS = [
         await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${JSON.stringify(gatherer(ctx.now).name)} && c.last_sync > 0))()`, "the gatherer is uploaded and the install registered", 30000);
         await open(app, "professions", /All professions/, null, "professions");
         await allTime(app);
-        await app.evaluate(`[...document.querySelectorAll("#body .pf-prices button")].find((b) => b.textContent === "Refresh")?.click()`);
         await app.until(`/Prices from AHledger/.test(document.querySelector("#body .pf-prices")?.innerText ?? "")`, "the credit line", 15000);
         const line = await app.evaluate(`document.querySelector("#body .pf-prices").innerText.replace(/\\s+/g, " ")`);
         expectMatch("the credit line", line, /^Prices from AHledger .*· Scanned 2 hours ago/);

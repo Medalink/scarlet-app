@@ -299,7 +299,8 @@ function daysPanel(view) {
   const list = view.days.list;
   const p = el("div", "panel");
   const craft = view.tab.startsWith("c");
-  p.append(elText("h3", "", `${craft ? "Profit" : "Worth"} by ${view.days.weekly ? "week" : "day"}`));
+  const what = view.tab === "all" ? "Total" : craft ? "Profit" : "Worth";
+  p.append(elText("h3", "", `${what} by ${view.days.weekly ? "week" : "day"}`));
   if (list.length < 2) {
     p.append(elText("div", "empty", "Fewer than two days to chart."));
     return p;
@@ -498,7 +499,10 @@ function itemsPanel(view, redraw, showDetail) {
       };
       tr.onclick = open;
       tr.onkeydown = (e) => {
-        if (e.key === "Enter") open();
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          open();
+        }
       };
       tbody.append(tr);
     }
@@ -537,7 +541,7 @@ function pairTiles(row, detail) {
 function whereList(detail) {
   if (!detail.places.length) return null;
   const top = Math.max(0, ...detail.places.map((w) => w.per_hour ?? 0));
-  const box = el("div");
+  const box = el("div", "pf-sec");
   box.append(elText("h4", "pf-h4", "Where you get it, best to worst"));
   const list = el("div", "pf-ranked");
   detail.places.slice(0, 5).forEach((w, i) => {
@@ -553,7 +557,7 @@ function whereList(detail) {
 
 function reagentsTable(detail) {
   if (!detail.reagents.length) return null;
-  const box = el("div");
+  const box = el("div", "pf-sec");
   box.append(elText("h4", "pf-h4", "Reagents used"));
   const table = el("table");
   table.innerHTML = `<thead><tr><th>Reagent</th><th class="num">Count</th><th class="num">Each</th><th class="num">Cost</th></tr></thead><tbody>${detail.reagents
@@ -571,7 +575,7 @@ function soldBlock(detail) {
     ["Held", s.held, "held"],
   ].filter(([, f]) => f.units > 0);
   if (!rows.length) return null;
-  const box = el("div");
+  const box = el("div", "pf-sec");
   box.append(elText("h4", "pf-h4", "Sold and held"));
   box.append(stack(rows.map(([label, f, k]) => [label, f.units, FLOW_COLORS[k], `${num(f.units)} · ${money(f.copper)}`])));
   return box;
@@ -580,7 +584,7 @@ function soldBlock(detail) {
 function byCharBlock(detail) {
   if (detail.chars.length < 2) return null;
   const top = Math.max(1, ...detail.chars.map((c) => c.worth));
-  const box = el("div");
+  const box = el("div", "pf-sec");
   box.append(elText("h4", "pf-h4", "By character"));
   const list = el("div", "pf-ranked");
   for (const c of [...detail.chars].sort((a, b) => b.worth - a.worth)) {
@@ -595,7 +599,7 @@ function byCharBlock(detail) {
 async function priceBlock(view, item, token) {
   const days = await invoke("item_value_days", { item }).catch(() => []);
   if (token !== alive || days.length < 2) return null;
-  const box = el("div");
+  const box = el("div", "pf-sec");
   box.append(elText("h4", "pf-h4", "Market price, last 30 days"));
   const holder = el("div");
   holder.innerHTML = lineChart(days.map((d) => [keyMs(d.day), d.copper]), "#d9a336", 110, (v) => money(v));
@@ -633,13 +637,18 @@ export async function render(body, sub) {
   let period = readPeriod();
   saveTab(tabKey);
   const status = await invoke("map_art_status").catch(() => ({ art: "dark", installed: false }));
+  if (token !== alive) return;
   const openmap = status.art === "openmap" && status.installed;
   const page = el("div", "pf");
   body.replaceChildren(page);
 
+  let loads = 0;
+  let current = null;
   const load = async () => {
+    const mine = ++loads;
     const view = await invoke("professions_view", { ch: state.ch, period, tab: tabKey });
-    if (token !== alive) return;
+    if (token !== alive || mine !== loads) return;
+    current = view;
     resetUi(`${state.ch ?? ""}|${view.tab}`);
     paint(view);
   };
@@ -647,6 +656,12 @@ export async function render(body, sub) {
   const refresh = async () => {
     await invoke("prices_refresh").catch(() => {});
     if (token === alive) await load();
+  };
+
+  const readPricesOnOpen = async () => {
+    const info = await invoke("prices_refresh").catch(() => null);
+    if (token !== alive || !info || JSON.stringify(info) === JSON.stringify(current?.prices)) return;
+    await load();
   };
 
   const paint = (view) => {
@@ -694,5 +709,7 @@ export async function render(body, sub) {
   };
 
   await load();
+  if (token !== alive) return;
   timer = setInterval(refresh, PRICE_EVERY_MS);
+  readPricesOnOpen();
 }
