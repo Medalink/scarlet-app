@@ -205,7 +205,7 @@ pub fn build<'a>(events: impl IntoIterator<Item = Ev<'a>>) -> Lifetime {
                 let Some(spell) = number(field(0)) else {
                     continue;
                 };
-                let reagents = field(4)
+                let reagents: Vec<Reagent> = field(4)
                     .split(',')
                     .filter_map(|part| {
                         let (item, count) = part.split_once(':')?;
@@ -215,6 +215,11 @@ pub fn build<'a>(events: impl IntoIterator<Item = Ev<'a>>) -> Lifetime {
                         })
                     })
                     .collect();
+                if reagents.is_empty()
+                    && recipes.get(&spell).is_some_and(|r| !r.reagents.is_empty())
+                {
+                    continue;
+                }
                 recipes.insert(
                     spell,
                     Recipe {

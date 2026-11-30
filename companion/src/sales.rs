@@ -94,7 +94,6 @@ impl Sold {
 #[derive(Default, Debug)]
 pub struct Sales {
     credits: Vec<Credit>,
-    held: Vec<(i64, i64)>,
     held_lots: Vec<HeldLot>,
     /// Copper of every sale the character made, auctions and vendors.
     pub total: i64,
@@ -545,7 +544,6 @@ impl Sales {
         for (item, queue) in walk.owned.iter().chain(walk.posted.iter()) {
             for lot in queue {
                 if lot.origin.attributed() {
-                    sales.held.push((lot.ms, lot.count));
                     sales.held_lots.push(HeldLot {
                         ms: lot.ms,
                         item: *item,
@@ -555,7 +553,6 @@ impl Sales {
             }
         }
         sales.credits.sort_by_key(|c| (c.origin_ms, c.sale_ms));
-        sales.held.sort_unstable();
         sales.held_lots.sort_by_key(|h| (h.ms, h.item));
         sales
     }
@@ -592,11 +589,11 @@ impl Sales {
                     Via::Vendor => sold.vendor += c.copper,
                 }
             }
-            let start = self.held.partition_point(|h| h.0 < *from);
-            sold.held += self.held[start..]
+            let start = self.held_lots.partition_point(|h| h.ms < *from);
+            sold.held += self.held_lots[start..]
                 .iter()
-                .take_while(|h| h.0 <= *to)
-                .map(|h| h.1)
+                .take_while(|h| h.ms <= *to)
+                .map(|h| h.units)
                 .sum::<i64>();
         }
         sold

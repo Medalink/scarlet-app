@@ -158,7 +158,12 @@ fn cell_of(map: Option<i64>, x: Option<i64>, y: Option<i64>) -> Option<Cell> {
 
 fn recipes_of(st: &Store) -> HashMap<i64, Recipe> {
     let mut out: HashMap<i64, Recipe> = HashMap::new();
-    for r in st.lifetimes.iter().flat_map(|l| &l.recipes) {
+    for r in st
+        .lifetimes
+        .iter()
+        .flat_map(|l| &l.recipes)
+        .filter(|r| !r.reagents.is_empty())
+    {
         if out.get(&r.spell).is_none_or(|old| r.at > old.at) {
             out.insert(r.spell, r.clone());
         }
@@ -215,12 +220,16 @@ impl<'a> Model<'a> {
             for list in cells.values_mut() {
                 list.sort_unstable_by_key(|(at, _)| *at);
             }
-            for it in dec.items.iter().filter(|i| i.at >= since) {
-                let cell = cells.get(it.kind.as_str()).and_then(|list| {
+            for it in &dec.items {
+                let producer = cells.get(it.kind.as_str()).and_then(|list| {
                     let n = list.partition_point(|(at, _)| *at <= it.at);
                     let (at, cell) = list.get(n.checked_sub(1)?)?;
-                    (it.at - at <= RUN_GAP_MS).then_some(*cell)?
+                    (it.at - at <= RUN_GAP_MS).then_some((*at, *cell))
                 });
+                if producer.map_or(it.at, |(at, _)| at) < since {
+                    continue;
+                }
+                let cell = producer.and_then(|(_, cell)| cell);
                 let worth =
                     prices::value_of(it.item_id, &site, local).map(|v| v.copper * it.quantity);
                 hauls.push(Haul {
@@ -297,9 +306,6 @@ impl<'a> Model<'a> {
 }
 
 fn recipe_cost(reagents: &[Reagent], site: &Site, local: &Local) -> Option<i64> {
-    if reagents.is_empty() {
-        return None;
-    }
     reagents.iter().try_fold(0_i64, |sum, r| {
         Some(sum + r.count * reagent_value(r.item, site, local)?)
     })
@@ -640,6 +646,7 @@ pub struct ProfessionsView {
     chars: Vec<String>,
     tabs: Vec<TabOut>,
     tab: String,
+    all_total: i64,
     figs: Figs,
     callouts: Callouts,
     professions: Vec<ProfRow>,
@@ -770,19 +777,19 @@ impl Model<'_> {
         rows
     }
 
-    fn characters(&self) -> Vec<CharRow> {
+    fn characters(&self, tab: &Tab) -> Vec<CharRow> {
         let mut by: BTreeMap<u32, (i64, bool)> = BTreeMap::new();
-        for h in &self.hauls {
+        for h in self.hauls_in(tab) {
             let e = by.entry(h.ch).or_default();
             e.0 += h.worth.unwrap_or(0);
             e.1 = true;
         }
-        for m in &self.made {
+        for m in self.made_in(tab) {
             let e = by.entry(m.ch).or_default();
             e.0 += m.profit().unwrap_or(0);
             e.1 = true;
         }
-        for a in &self.attempts {
+        for a in self.attempts_in(tab) {
             by.entry(a.ch).or_default().1 = true;
         }
         let mut rows: Vec<CharRow> = by
@@ -808,11 +815,27 @@ fn scope_of(st: &Store, ch: Option<&str>) -> Vec<u32> {
 }
 
 fn since_of(period: &str, now: i64) -> (i64, Option<i64>) {
-    match period {
-        "7" => (now - 7 * DAY_MS, Some(7)),
-        "30" => (now - 30 * DAY_MS, Some(30)),
-        _ => (i64::MIN, None),
-    }
+    let n = match period {
+        "7" => 7,
+        "30" => 30,
+        _ => return (i64::MIN, None),
+    };
+    (
+        local_midnight(now, n - 1).unwrap_or(now - n * DAY_MS),
+        Some(n),
+    )
+}
+
+fn local_midnight(now: i64, days_back: i64) -> Option<i64> {
+    let today = chrono::Local
+        .timestamp_millis_opt(now)
+        .single()?
+        .date_naive();
+    let from = today.checked_sub_days(chrono::Days::new(days_back as u64))?;
+    chrono::Local
+        .from_local_datetime(&from.and_hms_opt(0, 0, 0)?)
+        .earliest()
+        .map(|d| d.timestamp_millis())
 }
 
 /// The items to ask the website to value: what was gathered or crafted, and the reagents of the recipes crafted.
@@ -840,7 +863,6 @@ fn view(st: &Store, ch: Option<&str>, period: &str, tab: &str) -> ProfessionsVie
     let scope = scope_of(st, ch);
     let model = Model::build(st, &scope, since);
     let professions = model.professions();
-    let characters = model.characters();
     let tabs: Vec<TabOut> = professions
         .iter()
         .map(|p| TabOut {
@@ -857,6 +879,7 @@ fn view(st: &Store, ch: Option<&str>, period: &str, tab: &str) -> ProfessionsVie
         Tab::All
     };
     let all = Tab::All;
+    let characters = model.characters(&tab);
     let places = model.places(&tab);
     let items = model.item_rows(&tab);
     let best_item = items
@@ -910,6 +933,7 @@ fn view(st: &Store, ch: Option<&str>, period: &str, tab: &str) -> ProfessionsVie
         chars: characters.iter().map(|c| c.name.clone()).collect(),
         tabs,
         tab: tab.key(),
+        all_total: model.figs(&all).total,
         figs: model.figs(&tab),
         callouts,
         days: model.days(&tab, days, now),
@@ -988,6 +1012,7 @@ pub struct ItemDetail {
     name: String,
     crafted: bool,
     row: Option<ItemRow>,
+    each: Option<i64>,
     best_rate: Option<f64>,
     places: Vec<WhereOut>,
     sold: Sold,
@@ -1106,37 +1131,42 @@ impl Model<'_> {
 
         let mut reagents = Vec::new();
         if crafted {
-            let mut used: HashMap<i64, i64> = HashMap::new();
-            for m in self.made_in(tab).filter(|m| m.item == item && m.known) {
-                if let Some(id) = m.recipe {
-                    *used.entry(id).or_default() += 1;
+            let mut used: BTreeMap<i64, i64> = BTreeMap::new();
+            let costed = self
+                .made_in(tab)
+                .filter(|m| m.item == item && m.cost.is_some());
+            for m in costed {
+                let Some(recipe) = m.recipe.and_then(|id| self.recipes.get(&id)) else {
+                    continue;
+                };
+                for r in &recipe.reagents {
+                    *used.entry(r.item).or_default() += r.count;
                 }
             }
-            let main = used
-                .into_iter()
-                .max_by_key(|(id, n)| (*n, *id))
-                .map(|(id, _)| id);
             let local = self.st.local_prices();
-            for r in main
-                .and_then(|id| self.recipes.get(&id))
-                .map(|r| r.reagents.as_slice())
-                .unwrap_or_default()
-            {
-                let each = reagent_value(r.item, &self.site, local);
+            for (reagent, count) in used {
+                let each = reagent_value(reagent, &self.site, local);
                 reagents.push(ReagentOut {
-                    item: r.item,
-                    name: item_name(self.st, r.item),
-                    count: r.count,
+                    item: reagent,
+                    name: item_name(self.st, reagent),
+                    count,
                     each,
-                    cost: each.map(|e| e * r.count),
+                    cost: each.map(|e| e * count),
                 });
             }
+            reagents.sort_by(|a, b| {
+                b.cost
+                    .cmp(&a.cost)
+                    .then(a.name.cmp(&b.name))
+                    .then(a.item.cmp(&b.item))
+            });
         }
         ItemDetail {
             item,
             name: item_name(self.st, item),
             crafted,
             row,
+            each,
             best_rate,
             places,
             sold,

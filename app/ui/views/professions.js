@@ -105,6 +105,12 @@ function rateHtml(rate) {
   return rate == null ? '<span class="dim">Under 5 min</span>' : `${moneyHtml(rate)}<small>an hour</small>`;
 }
 
+function itemRateHtml(perHour, each) {
+  if (perHour == null) return '<span class="dim">Under 5 min</span>';
+  if (each == null) return `${num(Math.round(perHour))} <small>items an hour</small>`;
+  return rateHtml(Math.round(perHour * each));
+}
+
 function segment(label, options, current, pick) {
   const seg = el("div", "seg");
   seg.setAttribute("role", "group");
@@ -178,7 +184,7 @@ function tabsNav(view) {
     if (figure != null) a.insertAdjacentHTML("beforeend", ` <span class="pf-tab-fig">${moneyHtml(figure)}</span>`);
     nav.append(a);
   };
-  add("all", "All professions", view.figs.total);
+  add("all", "All professions", view.all_total);
   for (const t of view.tabs) add(t.key, t.name, t.figure);
   return nav;
 }
@@ -523,7 +529,7 @@ function pairTiles(row, detail) {
   if (detail.crafted) {
     list.push(tile("Cost", moneyOr(row?.cost), "", { size: "md" }), tile("Profit", moneyOr(row?.profit), "", { size: "md" }));
   } else {
-    list.push(tile("Each", moneyOr(row?.each), "", { size: "md" }), tile("Best rate", detail.best_rate == null ? dash : `${num(detail.best_rate)}<small>an hour</small>`, "", { size: "md" }));
+    list.push(tile("Each", moneyOr(row?.each), "", { size: "md" }), tile("Best rate", detail.best_rate == null ? dash : itemRateHtml(detail.best_rate, detail.each), "", { size: "md" }));
   }
   return tiles(list, 2);
 }
@@ -537,7 +543,7 @@ function whereList(detail) {
   detail.places.slice(0, 5).forEach((w, i) => {
     const row = el("div", "pf-rank");
     const width = top > 0 && w.per_hour != null ? (w.per_hour / top) * 100 : 0;
-    const rate = w.per_hour == null ? '<span class="dim">Under 5 min</span>' : `${num(w.per_hour)}<small>an hour</small>`;
+    const rate = itemRateHtml(w.per_hour, detail.each);
     row.innerHTML = `<span class="pf-rank-name"><span class="pf-no">${i + 1}</span>${esc(w.zone)} <small class="dim">${coords(w)}</small></span><span class="pf-rank-v">${rate}</span><span class="pf-track"><i style="width:${width.toFixed(1)}%"></i></span>`;
     list.append(row);
   });
@@ -548,7 +554,7 @@ function whereList(detail) {
 function reagentsTable(detail) {
   if (!detail.reagents.length) return null;
   const box = el("div");
-  box.append(elText("h4", "pf-h4", "Reagents"));
+  box.append(elText("h4", "pf-h4", "Reagents used"));
   const table = el("table");
   table.innerHTML = `<thead><tr><th>Reagent</th><th class="num">Count</th><th class="num">Each</th><th class="num">Cost</th></tr></thead><tbody>${detail.reagents
     .map((r) => `<tr><td>${esc(r.name)}</td><td class="num">${num(r.count)}</td><td class="num">${moneyOr(r.each)}</td><td class="num">${moneyOr(r.cost)}</td></tr>`)

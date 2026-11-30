@@ -1188,7 +1188,9 @@ const craftAt = (from, { recipe, item, count, every = 10 }) =>
  * Session 1, three days ago: herbs at two places (16 attempts each), ore at two (12 and 7), 12 fish. Place 2 of the herbs
  * and the 12 ore are the best gold an hour, the 7 ore span under 5 minutes and show no rate.
  * Session 2, a day ago: 10 more herbs at the best herb place, 6 bolts crafted from a recipe on record (2 linen each), 2
- * mantles crafted from a recipe with no `RQ` line, and some herbs and ore sold to a vendor.
+ * mantles crafted from a recipe with no `RQ` line, and some herbs and ore sold to a vendor. Late in session 2 the bolt's
+ * recipe and the mantle's are read again with no reagents, which leaves the bolt's complete list in force and the mantle
+ * with no recipe on record.
  */
 export const gatherer = (now = Date.now()) => ({
   name: "Gatherer-Fixture",
@@ -1217,6 +1219,8 @@ export const gatherer = (now = Date.now()) => ({
       ...craftAt(380, { recipe: 3001, item: GOODS.mantle, count: 2 }),
       [420, "I", GOODS.herb, -6, "v", 54, 100],
       [421, "I", GOODS.ore, -4, "v", 54, 150],
+      [450, "RQ", 2963, GOODS.bolt, 1, 1, "", 0, 1],
+      [451, "RQ", 3001, GOODS.mantle, 1, 1, "", 0, 1],
       [500, "ES"],
     ]),
   ],
@@ -1225,6 +1229,48 @@ export const gatherer = (now = Date.now()) => ({
 /** Writes a World of Warcraft folder that holds `gatherer(now)` alone. */
 export function writeGatherer(wow, now = Date.now()) {
   const character = gatherer(now);
+  const file = savedVariablesPath(wow, character);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(character, null));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
+const midnightDaysAgo = (now, days) => {
+  const d = new Date(now);
+  return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate() - days).getTime() / 1000);
+};
+
+const straddleRun = (start, extra = []) =>
+  session(start, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [1, "IN", GOODS.herb, "Fixture Herb"],
+    [1, "II", GOODS.herb, 7, 0, "", 1, 0, GATHER_SELLS[GOODS.herb], 0, 20],
+    ...[...gatherAt(0, { map: ELWYNN, x: 3410, y: 6270, kind: "herb", count: 14, every: 25, item: GOODS.herb, qty: 1, node: 1617 }), ...extra].sort((a, b) => a[0] - b[0]),
+    [900, "ES"],
+  ]);
+
+const STRADDLE_ORE = () => [
+  [1, "IN", GOODS.ore, "Fixture Ore"],
+  ...gatherAt(400, { map: WESTFALL, x: 3070, y: 7120, kind: "ore", count: 10, every: 40, item: GOODS.ore, qty: 1, node: 1731 }),
+];
+
+/**
+ * A herbalist whose herbs sell to a vendor for 1s, one run of 14 herbs at one place in each of five sessions: at noon 30, 29,
+ * 7 and 6 days ago, and one that starts 3 seconds before the local midnight that begins the last 7 days, so its first
+ * herb is picked a second before that midnight and its loot lands on it. The last session also mines 10 ore at one place;
+ * the ore has no price.
+ */
+export const straddler = (now = Date.now()) => ({
+  name: "Straddle-Fixture",
+  account: "E2ESTRADDLE",
+  sessions: [noonDaysAgo(now, 30), noonDaysAgo(now, 29), noonDaysAgo(now, 7), midnightDaysAgo(now, 6) - 3, noonDaysAgo(now, 6)].map((start, n) => straddleRun(start, n === 4 ? STRADDLE_ORE() : [])),
+});
+
+/** Writes a World of Warcraft folder that holds `straddler(now)` alone. */
+export function writeStraddler(wow, now = Date.now()) {
+  const character = straddler(now);
   const file = savedVariablesPath(wow, character);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, savedVariables(character, null));
