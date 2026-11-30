@@ -107,7 +107,7 @@ impl Roll<'_> {
 
 /// The players grouped with the character during `spans` (ms) and the seconds each was grouped inside them. A player
 /// already in the group when a span starts counts from the span's start, one still there at the end to its end, and
-/// going solo ends everyone's time. Only `GM` puts a player in the group; `GL m` lines, also those before the spans,
+/// going solo ends everyone's time. A session that stopped without its end line counts to its last line. Only `GM` puts a player in the group; `GL m` lines, also those before the spans,
 /// give the class, friend and guild flags.
 pub fn mates(f: &Facts, spans: &[(i64, i64)]) -> Vec<Mate> {
     let spans = union_spans(spans);
@@ -128,10 +128,11 @@ pub fn mates(f: &Facts, spans: &[(i64, i64)]) -> Vec<Mate> {
         ms: HashMap::new(),
     };
     let mut looks: HashMap<String, Look> = HashMap::new();
+    let mut last_seen = from;
     for r in f.events.between(from, last) {
         let name = field(r.fields, 1);
         match (r.code, field(r.fields, 0)) {
-            ("S", _) => roll.open.clear(),
+            ("S", _) => roll.close_all(last_seen),
             ("ES", _) | ("GP", "0") => roll.close_all(r.ms),
             ("GM", "1") if !name.is_empty() && name != f.character => {
                 roll.open.entry(name.to_string()).or_insert(r.ms);
@@ -148,6 +149,7 @@ pub fn mates(f: &Facts, spans: &[(i64, i64)]) -> Vec<Mate> {
             }
             _ => {}
         }
+        last_seen = r.ms;
     }
     roll.close_all(last);
     roll.ms
