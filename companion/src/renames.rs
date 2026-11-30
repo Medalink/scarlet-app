@@ -35,6 +35,9 @@ pub struct Book {
     /// totalled folds. Separate from `renamed`, which routes exports.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub joined: BTreeMap<String, String>,
+    /// Former names the player separated: a rename seen later never joins them again on its own.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub separated: BTreeSet<String>,
     /// New name to the old name whose folder could not be moved yet: until it moves, the character keeps being
     /// recorded under the old name. Not saved; every export tries the move again.
     #[serde(skip)]
@@ -237,6 +240,16 @@ impl Book {
                 format!("{current} is already shown as {former}")
             });
         }
+        if let Some(own) = self.guid_of(former)
+            && [current, shown.as_str()]
+                .iter()
+                .any(|n| self.guid_of(n).is_some_and(|g| g != own))
+        {
+            return Err(format!(
+                "{former} and {shown} are two characters: each has a GUID of its own"
+            ));
+        }
+        self.separated.remove(former);
         for to in self.joined.values_mut().filter(|t| **t == former) {
             *to = shown.clone();
         }
@@ -248,8 +261,9 @@ impl Book {
     pub fn separate(&mut self, former: &str) -> Result<(), String> {
         self.joined
             .remove(former)
-            .map(|_| ())
-            .ok_or_else(|| format!("{former} is not joined"))
+            .ok_or_else(|| format!("{former} is not joined"))?;
+        self.separated.insert(former.to_string());
+        Ok(())
     }
 
     /// Takes in the GUIDs and former names a SavedVariables file holds. A GUID that was under another name, or a name
@@ -258,8 +272,9 @@ impl Book {
     /// under the new name only once everything moved, so a move that failed is tried again by the next export; until
     /// then the character keeps being recorded under the old name. When the new name already holds data of its own,
     /// or the old name is still a key of `chars` that holds no GUID, the old name is joined to the new one instead
-    /// and the GUID settles. `at` is when the name took the GUID; the caller
-    /// saves the book when it changed.
+    /// and the GUID settles, unless the player separated the old name or the two are already shown as one. A former
+    /// name the book saw holding another GUID is another character and is left alone. `at` is when the name took the
+    /// GUID; the caller saves the book when it changed.
     pub fn observe(
         &mut self,
         out: &Path,
@@ -295,12 +310,14 @@ impl Book {
             for (from, by_guid) in former {
                 if from == s.name
                     || self.resolve(&from) == s.name
-                    || self.resolve_joined(&from) == s.name
+                    || self.resolve_joined(&from) == self.resolve_joined(&s.name)
+                    || self.guid_of(&from).is_some_and(|g| g != s.guid)
                 {
                     continue;
                 }
                 if live.contains(&from) {
                     if by_guid
+                        && !self.separated.contains(&from)
                         && !guided.contains(&from)
                         && out.join(&from).join("payloads").is_dir()
                     {
@@ -331,11 +348,13 @@ impl Book {
                         }
                     }
                     Followed::Conflict => {
-                        self.joined.insert(from.clone(), s.name.clone());
-                        done.joined.push(Rename {
-                            from,
-                            to: s.name.clone(),
-                        });
+                        if !self.separated.contains(&from) {
+                            self.joined.insert(from.clone(), s.name.clone());
+                            done.joined.push(Rename {
+                                from,
+                                to: s.name.clone(),
+                            });
+                        }
                     }
                     Followed::Failed => {
                         settled = false;

@@ -1382,6 +1382,18 @@ const CHECKS = [
       const again = exportSite(ctx, s);
       expectEqual("exit code of the next export", again.code, 0);
       expectNoMatch("the next export", again.out, /joined|renamed from/);
+
+      expectEqual("exit code of separating the joined name", scarlet(ctx, "separate", SPLIT.before, "--out", s.out).code, 0);
+      const apart = exportSite(ctx, s);
+      expectEqual("exit code of the export after separating", apart.code, 0);
+      expectNoMatch("the export after separating", apart.out, /joined/);
+      expectEqual("the names joined after separating and exporting", JSON.parse(read(path.join(s.out, "characters.json"))).joined ?? {}, {});
+
+      expectEqual("exit code of joining the new name into the old one", scarlet(ctx, "join", SPLIT.after, SPLIT.before, "--out", s.out).code, 0);
+      const back = exportSite(ctx, s);
+      expectEqual("exit code of the export after joining the other way", back.code, 0);
+      expectMatch("the digest after joining the other way", back.out, /digest: 1 character/);
+      expectEqual("the names joined the other way after an export", JSON.parse(read(path.join(s.out, "characters.json"))).joined, { [SPLIT.after]: SPLIT.before });
     },
   },
   {
