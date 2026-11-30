@@ -1,20 +1,16 @@
-//! What an item is worth on a UTC day, from the day values held. The value of an item on day D is the held value of D,
-//! else the newest held value of the seven days before it. Before the item's first priced day it is the value of that
-//! first day, the first price on record. An item no market ever priced is worth its vendor value every day. D today or
-//! later is today's value, which nothing here keeps. An item the website was never asked about has no value on a past
-//! day.
+//! What an item is worth on a UTC day, from the day values held. The value of an item on day D is the held value of D
+//! and nothing else: the website has already looked back over its scans, and a day it left out has no value. Before
+//! the item's first priced day it is the value of that first day, the first price on record. An item with no priced
+//! day held (no market had priced it by yesterday, or the website has not answered for it) is worth on every past day
+//! what it is worth today. D today or later is today's value, which nothing here keeps.
 
 use super::basis::Both;
 use super::days::{self, Days, label};
-use super::{
-    Cost, Local, Site, Source, Value, ask_of, cheapest, utc_today, value_of, vendor_value,
-};
-use chrono::{Days as Span, NaiveDate};
+use super::{Cost, Local, Site, Source, Value, ask_of, cheapest, utc_today, value_of};
+use chrono::NaiveDate;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
-
-const LOOKBACK_DAYS: u64 = 7;
 
 /// A value on a day, and whether it is the first price on record standing in for a day before it.
 #[derive(Clone, Copy, Debug)]
@@ -50,9 +46,11 @@ impl<'a> Book<'a> {
         self.days.recorded_from.as_deref()
     }
 
-    /// The first day a market priced the item, when the website has said.
-    pub fn first_of(&self, item: i64) -> Option<&str> {
-        self.days.items.get(&item)?.first.as_deref()
+    /// The day of the item's first price on record: the first day a market priced it, or today when none had by
+    /// yesterday.
+    pub fn first_day(&self, item: i64) -> String {
+        let first = self.days.items.get(&item).and_then(|h| h.first.clone());
+        first.unwrap_or_else(|| label(self.today))
     }
 
     pub fn value_now(&self, item: i64) -> Option<Value> {
@@ -60,7 +58,13 @@ impl<'a> Book<'a> {
     }
 
     fn value_on(&self, item: i64, day: NaiveDate) -> Option<Found> {
-        let held = self.days.items.get(&item)?;
+        let held = self.days.items.get(&item);
+        let Some((held, first)) = held.and_then(|h| Some((h, h.first.as_deref()?))) else {
+            return self.value_now(item).map(|value| Found {
+                value,
+                first_record: self.days.recorded_from.is_some() && value.source == Source::Market,
+            });
+        };
         let priced = |copper: i64, first_record: bool| Found {
             value: Value {
                 copper,
@@ -68,21 +72,11 @@ impl<'a> Book<'a> {
             },
             first_record,
         };
-        let Some(first) = held.first.as_deref() else {
-            return vendor_value(item, &self.site, self.local).map(|value| Found {
-                value,
-                first_record: false,
-            });
-        };
         let wanted = label(day);
         if wanted.as_str() < first {
             return held.days.get(first).map(|c| priced(*c, true));
         }
-        let from = label(day.checked_sub_days(Span::new(LOOKBACK_DAYS))?);
-        held.days
-            .range(from..=wanted)
-            .next_back()
-            .map(|(_, c)| priced(*c, false))
+        held.days.get(&wanted).map(|c| priced(*c, false))
     }
 
     /// The item's value today and on `day`.

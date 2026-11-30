@@ -136,19 +136,6 @@ fn ask_of(item: i64, site: &Site, local: &Local) -> Option<i64> {
         .min()
 }
 
-fn vendor_value(item: i64, site: &Site, local: &Local) -> Option<Value> {
-    match site.values.get(&item) {
-        Some(e) if e.from == Source::SiteVendor => Some(Value {
-            copper: e.copper,
-            source: Source::SiteVendor,
-        }),
-        _ => local.vendor.get(&item).map(|copper| Value {
-            copper: *copper,
-            source: Source::OwnVendor,
-        }),
-    }
-}
-
 fn cheapest(value: Option<i64>, ask: Option<i64>) -> Option<Cost> {
     match (value, ask) {
         (Some(value), Some(ask)) if ask < value => Some(Cost {

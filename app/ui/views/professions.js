@@ -59,6 +59,7 @@ const saveBasis = (key) => {
 };
 
 let basis = readBasis();
+let pricedByDay = false;
 
 /** The period, tab and price basis the Professions view last showed, which the Map view's best places layer ranks by. */
 export function placesScope() {
@@ -164,13 +165,15 @@ function itemRateHtml(perHour, each) {
   return rateHtml(Math.round(perHour * each));
 }
 
-function segment(label, options, current, pick) {
+function segment(label, options, current, pick, off = {}) {
   const seg = el("div", "seg");
   seg.setAttribute("role", "group");
   seg.setAttribute("aria-label", label);
   for (const [value, text] of options) {
     const b = el("button", "", text);
     b.type = "button";
+    b.disabled = value in off;
+    if (b.disabled) b.title = off[value];
     b.setAttribute("aria-pressed", String(current() === value));
     b.onclick = () => {
       if (current() === value) return;
@@ -377,15 +380,21 @@ function daysPanel(view) {
     p.append(elText("div", "empty", "Fewer than two days to chart."));
     return p;
   }
-  const top = Math.max(1, ...list.flatMap((d) => [d.value.chosen, d.value.other]));
-  const high = (v) => Math.max(v ? 1.5 : 0, (v / top) * 100);
+  const figures = list.flatMap((d) => [d.value.chosen, d.value.other]);
+  const top = Math.max(1, ...figures);
+  const span = top - Math.min(0, ...figures);
+  const at = (v) => ((top - v) / span) * 100;
+  const bar = (v) => {
+    const height = Math.max(v ? 1.5 : 0, Math.abs(at(v) - at(0)));
+    return `y="${v < 0 ? at(0) : at(0) - height}" height="${height}"`;
+  };
   const best = list.reduce((b, d, i) => (d.value.chosen > list[b].value.chosen ? i : b), 0);
   const unit = view.days.weekly ? "week" : "day";
   const bars = list
     .map((d, i) => {
       const tip = esc(`${shortDay(keyMs(d.day))}|${money(d.value.chosen)}${d.value.other ? `, ${basis === "now" ? "at the time" : "current"} ${money(d.value.other)}` : ""}`);
-      const mine = `<rect${i === best ? ' class="best"' : ""} x="${i + 0.12}" y="${100 - high(d.value.chosen)}" width="0.76" height="${high(d.value.chosen)}" data-tip="${tip}"/>`;
-      const other = d.value.other > 0 ? `<rect class="alt" x="${i + 0.04}" y="${100 - high(d.value.other) - 0.8}" width="0.92" height="1.6" data-tip="${tip}"/>` : "";
+      const mine = `<rect${i === best ? ' class="best"' : ""} x="${i + 0.12}" ${bar(d.value.chosen)} width="0.76" data-tip="${tip}"/>`;
+      const other = d.value.other ? `<rect class="alt" x="${i + 0.04}" y="${at(d.value.other) - 0.8}" width="0.92" height="1.6" data-tip="${tip}"/>` : "";
       return mine + other;
     })
     .join("");
@@ -550,7 +559,7 @@ function sortRows(rows, key, dir) {
 function itemsPanel(view, redraw, showDetail) {
   const p = el("div", "panel pf-items");
   p.append(elText("h3", "", "Items"));
-  const cols = view.tab.startsWith("c") || view.tab === "all" ? COLUMNS.craft : COLUMNS.gather;
+  const cols = (view.tab.startsWith("c") || view.tab === "all" ? COLUMNS.craft : COLUMNS.gather).filter(([k]) => pricedByDay || k !== "change");
   const defaultKey = view.tab.startsWith("c") ? "profit" : view.tab === "all" ? "figure" : "worth";
   const key = ui.iKey ?? defaultKey;
   const dir = ui.iKey ? ui.iDir : -1;
@@ -661,6 +670,7 @@ function itemsPanel(view, redraw, showDetail) {
 function pairCells(name, pair) {
   const [now, then] = nowThen(pair);
   const cell = (label, value, mine, extra = "") => `<div${mine ? "" : ' class="off"'}><dt>${label}</dt><dd>${moneyOr(value)}${extra}</dd></div>`;
+  if (!pricedByDay) return cell(name, now, true);
   return cell(`${name}, at the time`, then, basis === "then") + cell(`${name}, current`, now, basis === "now", chip(pair));
 }
 
@@ -668,7 +678,7 @@ function pairTiles(row, detail) {
   const zero = { chosen: 0, other: 0 };
   const quantity = (wide) => `<div${wide ? ' class="wide"' : ""}><dt>Quantity</dt><dd>${num(row?.qty ?? 0)}</dd></div>`;
   const cells = detail.crafted
-    ? [quantity(true), pairCells("Worth", row?.worth ?? zero), pairCells("Cost", row?.cost ?? zero), pairCells("Profit", row?.profit ?? zero)]
+    ? [quantity(pricedByDay), pairCells("Worth", row?.worth ?? zero), pairCells("Cost", row?.cost ?? zero), pairCells("Profit", row?.profit ?? zero)]
     : [
         quantity(false),
         `<div><dt>Best rate</dt><dd>${detail.best_rate == null ? dash : itemRateHtml(detail.best_rate, detail.each.chosen)}</dd></div>`,
@@ -820,6 +830,11 @@ export async function render(body, sub) {
     const mine = ++loads;
     const view = await invoke("professions_view", { ch: state.ch, period, tab: tabKey, basis });
     if (token !== alive || mine !== loads) return;
+    pricedByDay = Boolean(view.record);
+    if (!pricedByDay && basis === "then") {
+      basis = "now";
+      return load();
+    }
     current = view;
     resetUi(`${state.ch ?? ""}|${view.tab}`);
     paint(view);
@@ -843,11 +858,17 @@ export async function render(body, sub) {
     const prices = el("div", "pf-pick");
     prices.append(
       elText("span", "pf-label", "Prices"),
-      segment("Prices", BASES, () => basis, (v) => {
-        basis = v;
-        saveBasis(v);
-        load();
-      }),
+      segment(
+        "Prices",
+        BASES,
+        () => basis,
+        (v) => {
+          basis = v;
+          saveBasis(v);
+          load();
+        },
+        pricedByDay ? {} : { then: "Needs prices by day from the website" },
+      ),
     );
     bar.append(
       segment("Period", PERIODS, () => period, (v) => {

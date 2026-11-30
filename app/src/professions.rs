@@ -1324,11 +1324,16 @@ impl Model<'_> {
                             now: Some(0),
                             then: Some(0),
                         },
-                        vendor: Both::default(),
+                        vendor: Both {
+                            now: true,
+                            then: true,
+                        },
                     });
                     e.count += r.count;
                     e.cost = e.cost.zip(cost, |sum, c| Some(sum? + r.count * c?.copper));
-                    e.vendor = cost.map(|c| c.is_some_and(|c| c.vendor));
+                    e.vendor = e
+                        .vendor
+                        .zip(cost, |every, c| every && c.is_some_and(|c| c.vendor));
                 }
             }
             for (reagent, acc) in used {
@@ -1368,7 +1373,7 @@ impl Model<'_> {
                 .collect(),
             fallback: (fallback > 0).then(|| Fallback {
                 units: fallback,
-                before: self.book.first_of(item).unwrap_or_default().to_string(),
+                before: self.book.first_day(item),
             }),
             best_rate,
             places,

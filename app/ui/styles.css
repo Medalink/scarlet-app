@@ -380,6 +380,7 @@ main:has(.ch-head) #pagetitle { display: none; }
 .seg button { font: 500 14px/1 var(--body); color: var(--text); background: none; border: 0; padding: 8px 12px; cursor: pointer; }
 .seg button + button { border-left: 1px solid var(--line2); }
 .seg button:hover { color: var(--fg); }
+.seg button:disabled { color: var(--dim); cursor: default; }
 .seg button[aria-pressed="true"] { background: var(--fg); color: var(--ink); font-weight: 700; }
 .seg button:focus-visible { outline-offset: -3px; }
 
@@ -1814,5 +1815,7 @@ button.pf-call:hover { border-color: var(--muted); background: rgba(255, 255, 25
 .pf-detail > div { display: flex; flex-direction: column; gap: 14px; }
 .pf-detail-name { font: 750 24px/1.05 var(--display); color: var(--fg); margin: 0; }
 .pf-detail p { margin: 0; }
+.pf-sec th.num, .pf-sec td.num { padding-left: 10px; }
+.pf-sec td { font-size: 13.5px; }
 .pf-sec { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; min-width: 0; }
 .pf-h4 { margin: 0; font: 400 12.5px/1.3 var(--body); color: var(--muted); }

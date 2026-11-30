@@ -2544,6 +2544,9 @@ const CHECKS = [
       await openProfessions(app, "all");
       const tabs = (await text(app, "#body .pf-tabs a")).map((t) => t.replace(/\s+\d.*$/, ""));
       expectEqual("tabs", tabs, ["All professions", "Herbalism", "Mining", "Tailoring", "Fishing"]);
+      const basisButtons = await app.evaluate(`[...document.querySelectorAll('#body .seg[aria-label="Prices"] button')].map((b) => [b.textContent, b.disabled, b.getAttribute("aria-pressed")].join())`);
+      expectEqual("with no prices by day held, At the time is off and Current is chosen", basisButtons, ["At the time,true,false", "Current,false,true"]);
+      expectEqual("with no prices by day held, no figure names another price", await app.evaluate(`document.querySelectorAll("#body .fd, #body .dl").length`), 0);
       const all = await professionsView(app, ctx, "all");
       expectEqual("gathered worth and crafting profit of all professions", [all.figs.worth, all.figs.cost, all.figs.profit, all.figs.total], [16270, 1560, 1560, 17830]);
       expectEqual("attempts and crafts", [all.figs.attempts, all.figs.crafts], [73, 8]);
@@ -2565,7 +2568,7 @@ const CHECKS = [
       expectMatch("the figures and the note", page,/^(?=.*Total)(?=.*Gathered)(?=.*Crafting profit)(?=.*2 crafts have no recipe on record and are left out of profit)(?=.*Best place)(?=.*Best item)(?=.*Best profession)/);
       expectEqual("place rows on the page", (await text(app, "#body .pf-place")).length, 5);
       const heads = await text(app, "#body .pf-table th");
-      expectEqual("item columns", heads, ["Item", "Quantity", "Each", "Price change", "Worth", "Cost", "Profit"]);
+      expectEqual("item columns, with no price change while no prices by day are held", heads, ["Item", "Quantity", "Each", "Worth", "Cost", "Profit"]);
       expectEqual("items on the All tab", (await text(app, "#body .pf-table tbody tr")).length, all.items.length);
       expectEqual("exceptions, console errors and failed requests", app.problems, []);
     },
@@ -2622,14 +2625,14 @@ const CHECKS = [
       expectEqual("reagent cost and profit", [view.figs.cost, view.figs.profit], [1560, 1560]);
       expectEqual("crafts with no recipe on record", view.no_recipe, 2);
       await openProfessions(app, "c197");
-      expectEqual("item columns", await text(app, "#body .pf-table th"), ["Item", "Quantity", "Each", "Price change", "Worth", "Cost", "Profit"]);
+      expectEqual("item columns", await text(app, "#body .pf-table th"), ["Item", "Quantity", "Each", "Worth", "Cost", "Profit"]);
       const rows = await text(app, "#body .pf-table tbody tr");
       expectMatch("the bolt first, by profit", rows[0], /^Fixture Bolt 6 /);
       await app.evaluate(`document.querySelector("#body .pf-table tbody tr").click()`);
       await app.until(`/Reagents used/.test(document.querySelector("#body .pf-detail")?.innerText ?? "")`, "the bolt's reagents listed");
       const detail = await app.evaluate(`document.querySelector("#body .pf-detail").innerText.replace(/\\s+/g, " ")`);
       expectMatch("the reagents of all six bolts, their cost adding up to the Cost tile", detail, /Reagents used Reagent Count Each Cost Fixture Linen 12 1s ?30c 15s ?60c/);
-      expectMatch("the Cost pair, current at the chosen basis", detail, /Cost, current 15s ?60c/);
+      expectMatch("one figure each while no prices by day are held", detail, /Quantity 6 Worth 31s ?20c Cost 15s ?60c Profit 15s ?60c/);
       const bolt = await professionItem(app, ctx, "c197", 2996, true);
       expectEqual("reagent costs of the bolt add up to the row's cost", [bolt.reagents.reduce((n, r) => n + r.cost, 0), bolt.row.cost], [1560, 1560]);
       expectEqual("the mantle, whose recipe was only read with no reagents, has none", (await professionItem(app, ctx, "c197", 3000, true)).reagents, []);
@@ -2920,6 +2923,8 @@ const CHECKS = [
         await openProfessions(app, "herb");
         expectEqual("Current is chosen until the switch is used", [await pressed("Prices"), await stored()], ["Current", null]);
         await app.until(`/Fixture Herb/.test(document.querySelector("#body .pf-table")?.innerText ?? "")`, "the pricer's herbs listed");
+        expectEqual("item columns, with the price change once prices by day are held", await text(app, "#body .pf-table th"), ["Item", "Quantity", "Each", "Price change", "Worth"]);
+        expectEqual("At the time can be chosen once prices by day are held", await app.evaluate(`[...document.querySelectorAll('#body .seg[aria-label="Prices"] button')].every((b) => !b.disabled)`), true);
         const herbNow = await rowText("Fixture Herb");
         const bloomNow = await rowText("Fixture Bloom");
         expectMatch("a herb that fell since is amber ▼ at current prices", herbNow, new RegExp(percentText(2447)));
