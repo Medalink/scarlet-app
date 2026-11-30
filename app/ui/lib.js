@@ -197,8 +197,11 @@ const axisDays = (x0, x1) => {
   return [x0, x0 + span / 2, x1].map((t) => shortDay(t));
 };
 
-/** A series as an SVG area chart with value ticks on the left and days along the bottom; under ten points each one is a dot. series: [[ms, v], ...] */
-export function lineChart(series, color = "#ff2d55", h = 150, fmt = num) {
+/**
+ * A series as an SVG area chart with value ticks on the left and days along the bottom; under ten points each one is a dot.
+ * series: [[ms, v], ...]. `marks({ xPct, yPct })` may return HTML for marks placed over the plot, given the percent position of a time and of a value.
+ */
+export function lineChart(series, color = "#ff2d55", h = 150, fmt = num, marks = null) {
   if (!series.length) return `<div class="empty">No data yet.</div>`;
   const width = 1000;
   const pts = series.length === 1 ? [series[0], [series[0][0] + 1, series[0][1]]] : series;
@@ -229,6 +232,7 @@ export function lineChart(series, color = "#ff2d55", h = 150, fmt = num) {
   const labels = ticks.map((v) => `<span style="top:${yPct(v).toFixed(2)}%">${fmt(v)}</span>`).join("");
   const dots = series.length < POINT_DOTS ? series.map(([t, v]) => `<i class="chart-dot" style="left:${(X(t) / width) * 100}%;top:${yPct(v).toFixed(2)}%;background:${color}"></i>`).join("") : "";
   const days = axisDays(x0, x1).map((t) => `<span>${t}</span>`).join("");
+  const over = marks ? marks({ xPct: (t) => (X(t) / width) * 100, yPct: (v) => yPct(Math.min(yHi, Math.max(yLo, v))) }) : "";
   return `<div class="chart-wrap" data-chart-id="${id}">
     <div class="chart-frame">
       <div class="chart-y">${labels}</div>
@@ -244,6 +248,7 @@ export function lineChart(series, color = "#ff2d55", h = 150, fmt = num) {
           <line class="chart-cross" y1="0" y2="${h}" stroke="rgba(240,241,243,0.45)" stroke-width="1" vector-effect="non-scaling-stroke" visibility="hidden"/>
         </svg>
         ${dots}
+        ${over}
       </div>
     </div>
     <div class="chart-x">${days}</div>

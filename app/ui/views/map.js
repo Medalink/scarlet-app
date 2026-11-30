@@ -37,8 +37,8 @@ export function cleanup() {
 
 async function bestPlaces(map) {
   const scope = placesScope();
-  const got = await invoke("professions_places", { ch: state.ch, period: scope.period, tab: scope.tab, map, basis: "now" }).catch(() => null);
-  return got && { ...got, periodLabel: scope.periodLabel };
+  const got = await invoke("professions_places", { ch: state.ch, period: scope.period, tab: scope.tab, map, basis: scope.basis }).catch(() => null);
+  return got && { ...got, periodLabel: scope.periodLabel, basis: scope.basis };
 }
 
 export async function render(body, sub) {
@@ -253,7 +253,7 @@ export async function render(body, sub) {
   function setBestNote() {
     bestNote.hidden = !(layersOn.best && best && look === "survey");
     if (bestNote.hidden) return;
-    const what = [best.tab, best.periodLabel].filter(Boolean).join(", ");
+    const what = [best.tab, best.periodLabel, best.basis === "then" ? "prices at the time" : ""].filter(Boolean).join(", ");
     bestNote.textContent = best.total
       ? `Best places for ${what}. ${best.pins.length} of ${best.total} are on this map`
       : `No places recorded for ${what}`;

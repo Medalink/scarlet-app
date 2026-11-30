@@ -2462,7 +2462,7 @@ const CHECKS = [
       expectMatch("the figures and the note", page,/^(?=.*Total)(?=.*Gathered)(?=.*Crafting profit)(?=.*2 crafts have no recipe on record and are left out of profit)(?=.*Best place)(?=.*Best item)(?=.*Best profession)/);
       expectEqual("place rows on the page", (await text(app, "#body .pf-place")).length, 5);
       const heads = await text(app, "#body .pf-table th");
-      expectEqual("item columns", heads, ["Item", "Quantity", "Each", "Worth", "Cost", "Profit"]);
+      expectEqual("item columns", heads, ["Item", "Quantity", "Each", "Price change", "Worth", "Cost", "Profit"]);
       expectEqual("items on the All tab", (await text(app, "#body .pf-table tbody tr")).length, all.items.length);
       expectEqual("exceptions, console errors and failed requests", app.problems, []);
     },
@@ -2519,14 +2519,14 @@ const CHECKS = [
       expectEqual("reagent cost and profit", [view.figs.cost, view.figs.profit], [1560, 1560]);
       expectEqual("crafts with no recipe on record", view.no_recipe, 2);
       await openProfessions(app, "c197");
-      expectEqual("item columns", await text(app, "#body .pf-table th"), ["Item", "Quantity", "Each", "Worth", "Cost", "Profit"]);
+      expectEqual("item columns", await text(app, "#body .pf-table th"), ["Item", "Quantity", "Each", "Price change", "Worth", "Cost", "Profit"]);
       const rows = await text(app, "#body .pf-table tbody tr");
       expectMatch("the bolt first, by profit", rows[0], /^Fixture Bolt 6 /);
       await app.evaluate(`document.querySelector("#body .pf-table tbody tr").click()`);
       await app.until(`/Reagents used/.test(document.querySelector("#body .pf-detail")?.innerText ?? "")`, "the bolt's reagents listed");
       const detail = await app.evaluate(`document.querySelector("#body .pf-detail").innerText.replace(/\\s+/g, " ")`);
       expectMatch("the reagents of all six bolts, their cost adding up to the Cost tile", detail, /Reagents used Reagent Count Each Cost Fixture Linen 12 1s ?30c 15s ?60c/);
-      expectMatch("the Cost tile", detail, /Cost 15s ?60c/);
+      expectMatch("the Cost pair, current at the chosen basis", detail, /Cost, current 15s ?60c/);
       const bolt = await professionItem(app, ctx, "c197", 2996, true);
       expectEqual("reagent costs of the bolt add up to the row's cost", [bolt.reagents.reduce((n, r) => n + r.cost, 0), bolt.row.cost], [1560, 1560]);
       expectEqual("the mantle, whose recipe was only read with no reagents, has none", (await professionItem(app, ctx, "c197", 3000, true)).reagents, []);
@@ -2650,9 +2650,9 @@ const CHECKS = [
         await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${JSON.stringify(gatherer(ctx.now).name)} && c.last_sync > 0))()`, "the gatherer is uploaded and the install registered", 30000);
         await open(app, "professions", /All professions/, null, "professions");
         await allTime(app);
-        await app.until(`/Prices from Fixture Ledger/.test(document.querySelector("#body .pf-prices")?.innerText ?? "")`, "the credit line", 15000);
+        await app.until(`/Auction prices from Fixture Ledger/.test(document.querySelector("#body .pf-prices")?.innerText ?? "")`, "the credit line", 15000);
         const line = await app.evaluate(`document.querySelector("#body .pf-prices").innerText.replace(/\\s+/g, " ")`);
-        expectMatch("the credit line", line, /^Prices from Fixture Ledger .*· Scanned 2 hours ago/);
+        expectMatch("the credit line", line, /^Auction prices from Fixture Ledger, scans to 2 hours ago\. Worth is the market price, or the vendor price when that is higher\./);
         expectEqual("every item-values request was signed over the path alone", uploads.priceCalls.filter((c) => !c.signed), []);
         const first = uploads.priceCalls.find((c) => c.route === "/installs/me/item-values");
         if (!first || !/^\?ids=\d+(,\d+)*$/.test(first.query)) throw mismatch("the id list of the first price request", "?ids=...", JSON.stringify(first));
@@ -2800,6 +2800,48 @@ const CHECKS = [
         expectEqual("sold money is real coin, the same on both bases", [detail.sold.vendor.copper, detailNow.sold.vendor.copper, detail.sold.auction.copper, detailNow.sold.auction.copper], [300, 300, 0, 0]);
         expectEqual("held units are the same on both bases and their worth follows the basis", [detail.sold.held.units, detailNow.sold.held.units, detail.sold.held.copper.chosen === detailNow.sold.held.copper.other, detail.sold.held.copper.chosen !== detailNow.sold.held.copper.chosen], [15, 15, true, true]);
         expectEqual("places carry their rank at the other basis", thenView.places.every((p) => Number.isInteger(p.rank_other) && p.rank_other >= 1 && p.rank_other <= thenView.places.length), true);
+
+        const percentText = (item) => {
+          const r = (worthOf(item, false) - worthOf(item, true)) / worthOf(item, true);
+          const p = Math.abs(r) * 100;
+          return `${r > 0 ? "▲" : "▼"} ${Math.round(p * 10) / 10 < 10 ? (Math.round(p * 10) / 10).toFixed(1) : Math.round(p)}%`;
+        };
+        const rowText = (name) => app.evaluate(`[...document.querySelectorAll("#body .pf-table tbody tr")].find((r) => /^${name}/.test(r.innerText))?.innerText.replace(/\\s+/g, " ").trim() ?? ""`);
+        const pressed = (label) => app.evaluate(`[...document.querySelectorAll('#body .seg[aria-label="${label}"] button')].find((b) => b.getAttribute("aria-pressed") === "true")?.textContent ?? ""`);
+        const pick = async (label, text) => {
+          await app.evaluate(`window.__top = document.querySelector("#body .pf-top"); [...document.querySelectorAll('#body .seg[aria-label="${label}"] button')].find((b) => b.textContent === ${JSON.stringify(text)}).click()`);
+          await app.until(`document.querySelector("#body .pf-top") !== window.__top && [...document.querySelectorAll('#body .seg[aria-label="${label}"] button')].find((b) => b.getAttribute("aria-pressed") === "true")?.textContent === ${JSON.stringify(text)} && document.querySelectorAll("#body .pf-table tbody tr").length > 0`, `${text} chosen and the view redrawn`);
+        };
+        const stored = () => app.evaluate(`localStorage.getItem("scarlet.professionsBasis")`);
+
+        await openProfessions(app, "herb");
+        expectEqual("Current is chosen until the switch is used", [await pressed("Prices"), await stored()], ["Current", null]);
+        await app.until(`/Fixture Herb/.test(document.querySelector("#body .pf-table")?.innerText ?? "")`, "the pricer's herbs listed");
+        const herbNow = await rowText("Fixture Herb");
+        const bloomNow = await rowText("Fixture Bloom");
+        expectMatch("a herb that fell since is amber ▼ at current prices", herbNow, new RegExp(percentText(2447)));
+        expectMatch("a bloom that rose since is green ▲ at current prices", bloomNow, new RegExp(percentText(2450)));
+        expectEqual("the chips take their direction's colour", await app.evaluate(`[...document.querySelectorAll("#body .pf-table tbody tr .dl")].map((n) => [n.textContent.slice(0, 1), n.classList.contains("up"), n.classList.contains("dn")]).sort().map((x) => x.join())`), ["▲,true,false", "▼,false,true"]);
+        await pick("Prices", "At the time");
+        expectEqual("the choice is stored", await stored(), "then");
+        const herbThen = await rowText("Fixture Herb");
+        const bloomThen = await rowText("Fixture Bloom");
+        expectMatch("the herb is still ▼ at the time", herbThen, new RegExp(percentText(2447)));
+        expectMatch("the bloom is still ▲ at the time", bloomThen, new RegExp(percentText(2450)));
+        expectEqual("the figures change with the switch", [herbNow !== herbThen, bloomNow !== bloomThen], [true, true]);
+        const line = await app.evaluate(`document.querySelector("#body .pf-prices").innerText.replace(/\\s+/g, " ")`);
+        expectMatch("the prices line at the time", line, /Worth is the market price on the day each item was gathered, or the vendor price when that is higher\. Prices on record start .*\. Earlier hauls use the first price on record\./);
+        expectEqual("the day chart has a tick for the other basis", await app.evaluate(`document.querySelectorAll("#body .pf-days rect.alt").length > 0`), true);
+        await open(app, "stats", /Rates by run/);
+        await open(app, "professions", /All professions/, null, "professions/herb");
+        await app.until(`document.querySelectorAll("#body .pf-table tbody tr").length > 0`, "the herb tab drawn again");
+        expectEqual("the view reopens at the time with the same figures", [await pressed("Prices"), await rowText("Fixture Herb"), await rowText("Fixture Bloom")], ["At the time", herbThen, bloomThen]);
+        await app.evaluate(`[...document.querySelectorAll("#body .pf-table tbody tr")].find((r) => /^Fixture Herb/.test(r.innerText)).click()`);
+        await app.until(`/before .* use the first price on record/.test(document.querySelector("#body .pf-detail")?.innerText ?? "")`, "the herb's detail names the haul priced at the first price on record");
+        const pairs = await app.evaluate(`document.querySelector("#body .pf-detail").innerText.replace(/\\s+/g, " ")`);
+        expectMatch("the detail pairs and the first price sentence", pairs, /Each, at the time .*Each, current .*Worth, at the time .*Worth, current .*8 from before .* use the first price on record\./);
+        await pick("Prices", "Current");
+        expectEqual("switching back stores Current and brings the first figures back", [await stored(), await rowText("Fixture Herb")], ["now", herbNow]);
         expectEqual("exceptions, console errors and failed requests", app.problems, []);
       } finally {
         if ((await app.close()) === 3) ctx.breach = true;
@@ -2842,7 +2884,7 @@ const CHECKS = [
         await app.evaluate(`(async () => (await import("/bridge.js")).invoke("upload_now"))()`);
         await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${JSON.stringify(gatherer(ctx.now).name)} && c.last_sync > 0))()`, "the gatherer is uploaded and the install registered", 30000);
         await openProfessions(app, "c197");
-        await app.until(`/Prices from Fixture Ledger/.test(document.querySelector("#body .pf-prices")?.innerText ?? "")`, "the credit line", 15000);
+        await app.until(`/Auction prices from Fixture Ledger/.test(document.querySelector("#body .pf-prices")?.innerText ?? "")`, "the credit line", 15000);
 
         const bolt = await professionItem(app, ctx, "c197", 2996, true);
         const reagents = [...bolt.reagents].sort((a, b) => a.item - b.item).map((r) => [r.name, r.count, r.each, r.cost, r.vendor]);

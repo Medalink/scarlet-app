@@ -2,11 +2,13 @@
 // Gathering tabs rank places by gold an hour and show the zone's sheet beside the list; crafting tabs show profit
 // after reagents. The prices come from the website when it answers, else from what the player saw in the game.
 
-import { invoke, el, elText, state, esc, num, dur, money, moneyHtml, displayName, tile, tiles, stack, lineChart, wireLineCharts, wireTips, stamp, keyMs } from "../lib.js";
+import { invoke, el, elText, state, esc, num, dur, money, moneyHtml, displayName, tile, tiles, stack, lineChart, wireLineCharts, wireTips, stamp, keyMs, shortDay } from "../lib.js";
 import { surveyArt, restyle } from "./mapart.js";
 
 const PERIOD_KEY = "scarlet.professionsPeriod";
 const PERIODS = [["7", "7 days"], ["30", "30 days"], ["all", "All time"]];
+const BASIS_KEY = "scarlet.professionsBasis";
+const BASES = [["then", "At the time"], ["now", "Current"]];
 const PRICE_EVERY_MS = 15 * 60 * 1000;
 const PLACES_PER_PAGE = 10;
 const ITEMS_PER_PAGE = 25;
@@ -42,14 +44,30 @@ const savePeriod = (key) => {
 
 const TAB_KEY = "scarlet.professionsTab";
 
-/** The period and tab the Professions view last showed, which the Map view's best places layer ranks by. */
+const readBasis = () => {
+  try {
+    const saved = localStorage.getItem(BASIS_KEY);
+    if (BASES.some(([key]) => key === saved)) return saved;
+  } catch {}
+  return "now";
+};
+
+const saveBasis = (key) => {
+  try {
+    localStorage.setItem(BASIS_KEY, key);
+  } catch {}
+};
+
+let basis = readBasis();
+
+/** The period, tab and price basis the Professions view last showed, which the Map view's best places layer ranks by. */
 export function placesScope() {
   let tab = "all";
   try {
     tab = localStorage.getItem(TAB_KEY) || "all";
   } catch {}
   const period = readPeriod();
-  return { period, tab, periodLabel: PERIODS.find(([key]) => key === period)[1] };
+  return { period, tab, basis: readBasis(), periodLabel: PERIODS.find(([key]) => key === period)[1] };
 }
 
 const saveTab = (key) => {
@@ -100,6 +118,41 @@ const dash = '<span class="dim">—</span>';
 const moneyOr = (c) => (c == null ? dash : moneyHtml(c));
 const coords = (p) => `${p.x.toFixed(1)}, ${p.y.toFixed(1)}`;
 const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
+
+const nowThen = (pair) => (basis === "now" ? [pair.chosen, pair.other] : [pair.other, pair.chosen]);
+
+function change(pair) {
+  const [now, then] = nowThen(pair);
+  return now == null || then == null || then <= 0 ? null : (now - then) / then;
+}
+
+function percent(r) {
+  const p = Math.abs(r) * 100;
+  return Math.round(p * 10) / 10 < 10 ? (Math.round(p * 10) / 10).toFixed(1) : String(Math.round(p));
+}
+
+function chip(pair, flat = false) {
+  const r = change(pair);
+  if (r == null) return "";
+  if (Math.abs(r) < 0.005) return flat ? '<span class="dl flat">same</span>' : "";
+  return `<span class="dl ${r > 0 ? "up" : "dn"}">${r > 0 ? "▲" : "▼"} ${percent(r)}%</span>`;
+}
+
+function otherText(pair) {
+  if (pair.other == null || pair.other === pair.chosen) return "";
+  return `${basis === "now" ? "was" : "now"} ${moneyHtml(pair.other)}`;
+}
+
+function under(pair) {
+  const up = chip(pair);
+  const other = otherText(pair);
+  if (!up && !other) return null;
+  const box = el("div", "fd");
+  box.innerHTML = `${up}${other ? `<span>${other}</span>` : ""}`;
+  return box;
+}
+
+const pairSum = (list, pick) => ({ chosen: list.reduce((a, x) => a + pick(x).chosen, 0), other: list.reduce((a, x) => a + pick(x).other, 0) });
 
 function rateHtml(rate) {
   return rate == null ? '<span class="dim">Under 5 min</span>' : `${moneyHtml(rate)}<small>an hour</small>`;
@@ -162,15 +215,22 @@ function pricesLine(view, onRefresh) {
   const dot = el("span", `sc-dot${live ? "" : " off"}`);
   const text = el("span", "pf-prices-text");
   if (live && p.credit) {
-    text.append("Prices from ", creditLink(p.credit));
-    if (p.scanned_at) {
-      const at = Date.parse(p.scanned_at);
-      if (Number.isFinite(at)) text.append(" · ", stamp(at, "Scanned "));
-    }
+    text.append("Auction prices from ", creditLink(p.credit));
+    const at = p.scanned_at ? Date.parse(p.scanned_at) : NaN;
+    if (basis === "now" && Number.isFinite(at)) text.append(", scans to ", stamp(at));
   } else if (live) {
     text.append("Prices from the website");
   } else {
     text.append("Prices seen by you in the game");
+  }
+  const verb = view.tab === "all" ? "gathered or crafted" : view.tab.startsWith("c") ? "crafted" : "gathered";
+  text.append(
+    basis === "now"
+      ? ". Worth is the market price, or the vendor price when that is higher."
+      : `. Worth is the market price on the day each item was ${verb}, or the vendor price when that is higher.`,
+  );
+  if (view.record?.earlier > 0) {
+    text.append(` Prices on record start ${shortDay(keyMs(view.record.from))}. Earlier hauls use the first price on record.`);
   }
   const refresh = el("button", "sc-btn quiet small", "Refresh");
   refresh.type = "button";
@@ -201,32 +261,33 @@ function tabsNav(view) {
 
 function rateTile(f) {
   const note = f.rate.chosen == null && f.secs < MIN_RATE_SECS ? "Under 5 minutes of time" : `${dur(f.secs)} spent`;
-  return tile("Gold an hour", f.rate.chosen == null ? dash : moneyHtml(f.rate.chosen), note, { size: "md" });
+  return tile("Gold an hour", f.rate.chosen == null ? dash : moneyHtml(f.rate.chosen), note, { size: "md", extra: under(f.rate) });
 }
 
 function figTiles(view) {
   const f = view.figs;
   const craft = view.tab.startsWith("c");
+  const md = (label, pair, note) => tile(label, moneyHtml(pair.chosen), note, { size: "md", extra: under(pair) });
   if (view.tab === "all") {
-    const gathered = view.professions.filter((p) => !p.craft).reduce((a, p) => a + p.figure.chosen, 0);
+    const gathered = pairSum(view.professions.filter((p) => !p.craft), (p) => p.figure);
     return tiles([
-      tile("Total", moneyHtml(f.total.chosen), "", { size: "md" }),
-      tile("Gathered", moneyHtml(gathered), `${plural(f.attempts, "attempt", "attempts")}`, { size: "md" }),
-      tile("Crafting profit", moneyHtml(f.profit.chosen), `${plural(f.crafts, "craft", "crafts")}`, { size: "md" }),
+      md("Total", f.total, ""),
+      md("Gathered", gathered, `${plural(f.attempts, "attempt", "attempts")}`),
+      md("Crafting profit", f.profit, `${plural(f.crafts, "craft", "crafts")}`),
       rateTile(f),
     ], 4);
   }
   if (craft) {
     return tiles([
-      tile("Worth crafted", moneyHtml(f.worth.chosen), `${num(f.qty)} items`, { size: "md" }),
-      tile("Reagent cost", moneyHtml(f.cost.chosen), "Of crafts with a recipe on record", { size: "md" }),
-      tile("Profit", moneyHtml(f.profit.chosen), "", { size: "md" }),
+      md("Worth crafted", f.worth, `${num(f.qty)} items`),
+      md("Reagent cost", f.cost, "Of crafts with a recipe on record"),
+      md("Profit", f.profit, ""),
       tile("Items crafted", num(f.qty), `${plural(f.crafts, "craft", "crafts")}, ${plural(f.recipes, "recipe", "recipes")}`, { size: "md" }),
       tile("Skill gained", num(f.skill_ups), "", { size: "md" }),
     ], 5);
   }
   return tiles([
-    tile("Worth", moneyHtml(f.worth.chosen), "", { size: "md" }),
+    md("Worth", f.worth, ""),
     rateTile(f),
     tile("Items gathered", num(f.qty), `${plural(f.attempts, "attempt", "attempts")}`, { size: "md" }),
     tile("Skill gained", num(f.skill_ups), "", { size: "md" }),
@@ -259,15 +320,16 @@ function callouts(view, open) {
   };
   if (c.place) {
     const p = c.place;
-    const line = el("span", "sc-sub", `${p.rate.chosen == null ? moneyHtml(p.worth.chosen) : `${moneyHtml(p.rate.chosen)} an hour`} at ${coords(p)}`);
+    const pair = p.rate.chosen == null ? p.worth : p.rate;
+    const line = el("span", "sc-sub", `${p.rate.chosen == null ? moneyHtml(p.worth.chosen) : `${moneyHtml(p.rate.chosen)} an hour`} ${chip(pair)} at ${coords(p)}`);
     card("Best place", p.zone, line, () => open.place(p));
   }
-  if (c.item) card("Best item", c.item.name, el("span", "sc-sub", `${moneyHtml(c.item.figure.chosen)} ${c.item.crafted ? "profit" : "worth"}`), () => open.item(c.item));
+  if (c.item) card("Best item", c.item.name, el("span", "sc-sub", `${moneyHtml(c.item.figure.chosen)} ${c.item.crafted ? "profit" : "worth"} ${chip(c.item.figure)}`), () => open.item(c.item));
   if (c.profession) {
     const p = c.profession;
-    card("Best profession", p.name, el("span", "sc-sub", `${moneyHtml(p.figure.chosen)} ${p.craft ? "profit" : "worth"}`), () => (location.hash = `professions/${p.key}`));
+    card("Best profession", p.name, el("span", "sc-sub", `${moneyHtml(p.figure.chosen)} ${p.craft ? "profit" : "worth"} ${chip(p.figure)}`), () => (location.hash = `professions/${p.key}`));
   }
-  if (c.character) card("Best character", displayName(c.character.name), el("span", "sc-sub", moneyHtml(c.character.figure.chosen)), null);
+  if (c.character) card("Best character", displayName(c.character.name), el("span", "sc-sub", `${moneyHtml(c.character.figure.chosen)} ${chip(c.character.figure)}`), null);
   const grid = el("div", "pf-calls");
   grid.append(...cards);
   return grid;
@@ -278,7 +340,7 @@ function rankedRows(rows, max, label, value) {
   for (const r of rows) {
     const row = el("div", "pf-rank");
     const w = max > 0 ? Math.max(0, (r.figure.chosen / max) * 100) : 0;
-    row.innerHTML = `<span class="pf-rank-name">${label(r)}</span><span class="pf-rank-v">${value(r)}</span><span class="pf-track"><i style="width:${w.toFixed(1)}%"></i></span>`;
+    row.innerHTML = `<span class="pf-rank-name">${label(r)}</span><span class="pf-rank-v">${value(r)} ${chip(r.figure)}</span><span class="pf-track"><i style="width:${w.toFixed(1)}%"></i></span>`;
     list.append(row);
   }
   return list;
@@ -315,10 +377,25 @@ function daysPanel(view) {
     p.append(elText("div", "empty", "Fewer than two days to chart."));
     return p;
   }
-  const holder = el("div");
-  holder.innerHTML = lineChart(list.map((d) => [keyMs(d.day), d.value.chosen]), "#ff2d55", 130, (v) => money(v));
-  wireLineCharts(holder);
-  p.append(holder);
+  const top = Math.max(1, ...list.flatMap((d) => [d.value.chosen, d.value.other]));
+  const high = (v) => Math.max(v ? 1.5 : 0, (v / top) * 100);
+  const best = list.reduce((b, d, i) => (d.value.chosen > list[b].value.chosen ? i : b), 0);
+  const unit = view.days.weekly ? "week" : "day";
+  const bars = list
+    .map((d, i) => {
+      const tip = esc(`${shortDay(keyMs(d.day))}|${money(d.value.chosen)}${d.value.other ? `, ${basis === "now" ? "at the time" : "current"} ${money(d.value.other)}` : ""}`);
+      const mine = `<rect${i === best ? ' class="best"' : ""} x="${i + 0.12}" y="${100 - high(d.value.chosen)}" width="0.76" height="${high(d.value.chosen)}" data-tip="${tip}"/>`;
+      const other = d.value.other > 0 ? `<rect class="alt" x="${i + 0.04}" y="${100 - high(d.value.other) - 0.8}" width="0.92" height="1.6" data-tip="${tip}"/>` : "";
+      return mine + other;
+    })
+    .join("");
+  const head = el("div", "pf-head");
+  head.append(p.querySelector("h3"), elText("span", "dim", `Best ${unit} ${shortDay(keyMs(list[best].day))}, ${money(list[best].value.chosen)}`));
+  p.prepend(head);
+  const chart = el("div");
+  chart.innerHTML = `<svg class="pf-days" viewBox="0 0 ${list.length} 100" preserveAspectRatio="none">${bars}</svg>
+    <div class="pf-daysx"><span>${shortDay(keyMs(list[0].day))}</span><span class="pf-key"><i class="k sq"></i>${basis === "now" ? "Current" : "At the time"}<i class="k tick"></i>${basis === "now" ? "At the time" : "Current"}</span><span>${shortDay(keyMs(list[list.length - 1].day))}</span></div>`;
+  p.append(chart);
   return p;
 }
 
@@ -361,15 +438,56 @@ async function mapBox(sorted, selected, pick, openmap, token) {
   return box;
 }
 
-function placeRow(p, rank, on, withProfession, pick) {
+const underHtml = (pair) => under(pair)?.outerHTML ?? "";
+
+function otherRanks(list, key) {
+  if (key === "secs") return null;
+  if (key === "rate") return new Map(list.map((p) => [p.id, p.rank_other]));
+  const order = [...list].sort((a, b) => b.worth.other - a.worth.other || (a.id < b.id ? -1 : 1));
+  return new Map(order.map((p, i) => [p.id, i + 1]));
+}
+
+function rankMove(rank, otherRank) {
+  if (otherRank == null) return "";
+  const [now, then] = basis === "now" ? [rank, otherRank] : [otherRank, rank];
+  if (now === then) return "";
+  return `<span class="dl pf-mvr ${then > now ? "up" : "dn"}" title="Ranked ${then} at the time, ${now} at current prices">${then > now ? "▲" : "▼"}${Math.abs(then - now)}</span>`;
+}
+
+function placeTrack(p, scope) {
+  const { key, scale } = scope;
+  if (key === "secs") return `<span class="pf-track"><i style="width:${scale > 0 ? ((p.secs / scale) * 100).toFixed(1) : 0}%"></i></span>`;
+  const pair = key === "worth" ? p.worth : p.rate;
+  if (pair.chosen == null || pair.other == null) return "";
+  const at = (v) => ((v / scale) * 100).toFixed(1);
+  const [now, then] = nowThen(pair);
+  const lo = Math.min(now, then);
+  return `<span class="pf-db"><i class="ln ${now >= then ? "up" : "dn"}" style="left:${at(lo)}%;width:${at(Math.max(now, then) - lo)}%"></i><i class="d${basis === "then" ? " on" : ""}" style="left:${at(then)}%"></i><i class="d${basis === "now" ? " on" : ""}" style="left:${at(now)}%"></i></span>`;
+}
+
+function placeRow(p, rank, on, withProfession, pick, scope) {
   const row = el("button", `pf-place${on ? " on" : ""}`);
   row.type = "button";
+  const byWorth = scope.key === "worth";
   row.innerHTML = `<span class="pf-no">${rank}</span>
     <span class="pf-pl"><b>${esc(p.zone)}</b><small>${coords(p)}${withProfession ? ` · ${esc(p.profession)}` : ""}</small></span>
-    <span class="pf-v">${rateHtml(p.rate.chosen)}</span>
-    <span class="pf-w">${moneyHtml(p.worth.chosen)}<small>${dur(p.secs)}</small></span>`;
+    <span class="pf-v">${rateHtml(p.rate.chosen)}${byWorth ? "" : underHtml(p.rate)}</span>
+    <span class="pf-w">${moneyHtml(p.worth.chosen)}<small>${dur(p.secs)}</small>${byWorth ? underHtml(p.worth) : ""}</span>
+    ${rankMove(rank, scope.ranks?.get(p.id))}${placeTrack(p, scope)}`;
   row.onclick = () => pick(p);
   return row;
+}
+
+function placeScope(list, key) {
+  const peak = (p) => (key === "secs" ? p.secs : Math.max((key === "worth" ? p.worth : p.rate).chosen ?? 0, (key === "worth" ? p.worth : p.rate).other ?? 0));
+  const scale = Math.max(1, ...list.map(peak)) * (key === "secs" ? 1 : 1.02);
+  return { key, scale, ranks: otherRanks(list, key) };
+}
+
+function basisKey() {
+  const k = el("span", "pf-key");
+  k.innerHTML = `<i class="k${basis === "then" ? " on" : ""}"></i>At the time <i class="k${basis === "now" ? " on" : ""}"></i>Current`;
+  return k;
 }
 
 function placesPanel(view, redraw, openmap, token) {
@@ -381,6 +499,7 @@ function placesPanel(view, redraw, openmap, token) {
   }
   const sorted = sortedPlaces(view.places, ui.pSort);
   const selected = sorted.find((x) => x.id === ui.pSel) ?? sorted[0];
+  const scope = placeScope(sorted, ui.pSort);
   const bar = el("div", "pf-bar2");
   bar.append(
     segment("Sort places", PLACE_SORTS, () => ui.pSort, (v) => {
@@ -389,6 +508,7 @@ function placesPanel(view, redraw, openmap, token) {
       redraw();
     }),
   );
+  if (ui.pSort !== "secs") bar.append(basisKey());
   const split = el("div", "pf-split");
   const list = el("div", "pf-list");
   const all = view.tab === "all";
@@ -397,7 +517,7 @@ function placesPanel(view, redraw, openmap, token) {
     ui.pSel = place.id;
     redraw();
   };
-  sorted.slice(start, start + PLACES_PER_PAGE).forEach((x, i) => list.append(placeRow(x, start + i + 1, x.id === selected.id, all, pick)));
+  sorted.slice(start, start + PLACES_PER_PAGE).forEach((x, i) => list.append(placeRow(x, start + i + 1, x.id === selected.id, all, pick, scope)));
   list.append(pager(sorted.length, ui.pPage, PLACES_PER_PAGE, (n) => {
     ui.pPage = n;
     redraw();
@@ -412,12 +532,12 @@ function placesPanel(view, redraw, openmap, token) {
 }
 
 const COLUMNS = {
-  gather: [["name", "Item"], ["qty", "Quantity", 1], ["each", "Each", 1], ["worth", "Worth", 1]],
-  craft: [["name", "Item"], ["qty", "Quantity", 1], ["each", "Each", 1], ["worth", "Worth", 1], ["cost", "Cost", 1], ["profit", "Profit", 1]],
+  gather: [["name", "Item"], ["qty", "Quantity", 1], ["each", "Each", 1], ["change", "Price change", 1], ["worth", "Worth", 1]],
+  craft: [["name", "Item"], ["qty", "Quantity", 1], ["each", "Each", 1], ["change", "Price change", 1], ["worth", "Worth", 1], ["cost", "Cost", 1], ["profit", "Profit", 1]],
 };
 
 function sortRows(rows, key, dir) {
-  const val = (r) => (key === "name" ? r.name.toLowerCase() : (r[key]?.chosen ?? r[key]));
+  const val = (r) => (key === "name" ? r.name.toLowerCase() : key === "change" ? change(r.worth) : (r[key]?.chosen ?? r[key]));
   return [...rows].sort((a, b) => {
     const x = val(a);
     const y = val(b);
@@ -493,16 +613,16 @@ function itemsPanel(view, redraw, showDetail) {
       const tr = el("tr", `click${r === sel ? " pf-on" : ""}`);
       tr.tabIndex = 0;
       const tag = view.tab === "all" && r.crafted ? ' <small class="dim">crafted</small>' : "";
-      const cells = [
-        `<td>${esc(r.name)}${tag}</td>`,
-        `<td class="num">${num(r.qty)}</td>`,
-        `<td class="num">${moneyOr(r.each.chosen)}</td>`,
-        `<td class="num">${moneyOr(r.worth.chosen)}</td>`,
-      ];
-      if (cols.length > 4) {
-        cells.push(`<td class="num">${moneyOr(r.cost.chosen)}</td>`, `<td class="num">${moneyOr(r.profit.chosen)}</td>`);
-      }
-      tr.innerHTML = cells.join("");
+      const cell = {
+        name: `<td>${esc(r.name)}${tag}</td>`,
+        qty: `<td class="num">${num(r.qty)}</td>`,
+        each: `<td class="num">${moneyOr(r.each.chosen)}</td>`,
+        change: `<td class="num pf-chg">${chip(r.worth, true) || dash}</td>`,
+        worth: `<td class="num">${moneyOr(r.worth.chosen)}</td>`,
+        cost: `<td class="num">${moneyOr(r.cost?.chosen)}</td>`,
+        profit: `<td class="num">${moneyOr(r.profit?.chosen)}</td>`,
+      };
+      tr.innerHTML = cols.map(([k]) => cell[k]).join("");
       const open = () => {
         ui.sel = { item: r.item, crafted: r.crafted };
         draw();
@@ -538,14 +658,32 @@ function itemsPanel(view, redraw, showDetail) {
   return p;
 }
 
+function pairCells(name, pair) {
+  const [now, then] = nowThen(pair);
+  const cell = (label, value, mine, extra = "") => `<div${mine ? "" : ' class="off"'}><dt>${label}</dt><dd>${moneyOr(value)}${extra}</dd></div>`;
+  return cell(`${name}, at the time`, then, basis === "then") + cell(`${name}, current`, now, basis === "now", chip(pair));
+}
+
 function pairTiles(row, detail) {
-  const list = [tile("Quantity", num(row?.qty ?? 0), "", { size: "md" }), tile("Worth", moneyHtml(row?.worth.chosen ?? 0), "", { size: "md" })];
-  if (detail.crafted) {
-    list.push(tile("Cost", moneyOr(row?.cost.chosen), "", { size: "md" }), tile("Profit", moneyOr(row?.profit.chosen), "", { size: "md" }));
-  } else {
-    list.push(tile("Each", moneyOr(row?.each.chosen), "", { size: "md" }), tile("Best rate", detail.best_rate == null ? dash : itemRateHtml(detail.best_rate, detail.each.chosen), "", { size: "md" }));
-  }
-  return tiles(list, 2);
+  const zero = { chosen: 0, other: 0 };
+  const quantity = (wide) => `<div${wide ? ' class="wide"' : ""}><dt>Quantity</dt><dd>${num(row?.qty ?? 0)}</dd></div>`;
+  const cells = detail.crafted
+    ? [quantity(true), pairCells("Worth", row?.worth ?? zero), pairCells("Cost", row?.cost ?? zero), pairCells("Profit", row?.profit ?? zero)]
+    : [
+        quantity(false),
+        `<div><dt>Best rate</dt><dd>${detail.best_rate == null ? dash : itemRateHtml(detail.best_rate, detail.each.chosen)}</dd></div>`,
+        pairCells("Each", detail.each),
+        pairCells("Worth", row?.worth ?? zero),
+      ];
+  const list = el("dl", "pf-pairs");
+  list.innerHTML = cells.join("");
+  return list;
+}
+
+function fallbackNote(detail) {
+  if (!detail.fallback) return null;
+  const { units, before } = detail.fallback;
+  return elText("p", "dim", `${num(units)} from before ${shortDay(keyMs(before))} use the first price on record.`);
 }
 
 function whereList(detail) {
@@ -606,15 +744,36 @@ function byCharBlock(detail) {
   return box;
 }
 
-async function priceBlock(view, item, token) {
+async function priceBlock(view, item, detail, token) {
   const days = await invoke("item_value_days", { item }).catch(() => []);
   if (token !== alive || days.length < 2) return null;
   const box = el("div", "pf-sec");
   box.append(elText("h4", "pf-h4", "Market price, last 30 days"));
   const holder = el("div");
-  holder.innerHTML = lineChart(days.map((d) => [keyMs(d.day), d.copper]), "#d9a336", 110, (v) => money(v));
+  const priced = new Map(days.map((d) => [d.day, d.copper]));
+  const [nowEach] = nowThen(detail.each);
+  const biggest = Math.max(1, ...detail.days.map((d) => d.qty));
+  const marks = ({ xPct, yPct }) => {
+    const average = detail.average_then == null ? "" : `<i class="avg" style="top:${yPct(detail.average_then).toFixed(2)}%"></i>`;
+    const gathered = detail.days
+      .filter((d) => priced.has(d.day))
+      .map((d) => `<i class="gd" style="left:${xPct(keyMs(d.day)).toFixed(2)}%;top:${yPct(priced.get(d.day)).toFixed(2)}%;--z:${(6 + (d.qty / biggest) * 6).toFixed(1)}px"></i>`)
+      .join("");
+    const last = days[days.length - 1];
+    const today = `<i class="nowd" style="left:${xPct(keyMs(last.day)).toFixed(2)}%;top:${yPct(nowEach ?? last.copper).toFixed(2)}%"></i>`;
+    return `<span class="pf-chart-marks">${average}${gathered}${today}</span>`;
+  };
+  holder.innerHTML = lineChart(days.map((d) => [keyMs(d.day), d.copper]), "#d9a336", 110, (v) => money(v), marks);
   wireLineCharts(holder);
   box.append(holder);
+  const keys = el("div", "pf-keys");
+  const verb = detail.crafted ? "crafted" : "gathered";
+  keys.innerHTML = [
+    detail.days.some((d) => priced.has(d.day)) ? `<span class="pf-key"><i class="k"></i>Days you ${verb} it</span>` : "",
+    detail.average_then == null ? "" : `<span class="pf-key"><i class="k dash"></i>Your average, ${esc(money(detail.average_then))}</span>`,
+    nowEach == null ? "" : `<span class="pf-key"><i class="k on"></i>Now, ${esc(money(nowEach))}</span>`,
+  ].join("");
+  box.append(keys);
   if (view.prices.credit) {
     const credit = el("p", "dim");
     credit.append("Prices from ", creditLink(view.prices.credit));
@@ -628,18 +787,16 @@ function detailPane(view) {
   return async (into, row) => {
     const mine = ++seq;
     const token = alive;
-    const detail = await invoke("profession_item", { ch: state.ch, period: readPeriod(), tab: view.tab, item: row.item, crafted: row.crafted, basis: "now" });
+    const detail = await invoke("profession_item", { ch: state.ch, period: readPeriod(), tab: view.tab, item: row.item, crafted: row.crafted, basis });
     if (mine !== seq || token !== alive) return;
     const box = el("div");
     box.append(elText("h3", "pf-detail-name", detail.name));
     if (detail.crafted) box.append(elText("p", "dim", "Crafted"));
     box.append(pairTiles(detail.row, detail));
-    for (const part of [detail.crafted ? reagentsTable(detail) : whereList(detail), soldBlock(detail), byCharBlock(detail)]) if (part) box.append(part);
+    for (const part of [fallbackNote(detail), detail.crafted ? reagentsTable(detail) : whereList(detail), soldBlock(detail), byCharBlock(detail)]) if (part) box.append(part);
     into.replaceChildren(box);
-    if (!detail.crafted) {
-      const price = await priceBlock(view, row.item, token);
-      if (price && mine === seq && token === alive) box.append(price);
-    }
+    const price = await priceBlock(view, row.item, detail, token);
+    if (price && mine === seq && token === alive) box.append(price);
   };
 }
 
@@ -649,6 +806,7 @@ export async function render(body, sub) {
   alive = token;
   const tabKey = sub && sub !== "all" ? decodeURIComponent(sub) : "all";
   let period = readPeriod();
+  basis = readBasis();
   saveTab(tabKey);
   const status = await invoke("map_art_status").catch(() => ({ art: "dark", installed: false }));
   if (token !== alive) return;
@@ -660,7 +818,7 @@ export async function render(body, sub) {
   let current = null;
   const load = async () => {
     const mine = ++loads;
-    const view = await invoke("professions_view", { ch: state.ch, period, tab: tabKey, basis: "now" });
+    const view = await invoke("professions_view", { ch: state.ch, period, tab: tabKey, basis });
     if (token !== alive || mine !== loads) return;
     current = view;
     resetUi(`${state.ch ?? ""}|${view.tab}`);
@@ -682,6 +840,15 @@ export async function render(body, sub) {
     const redraw = () => paint(view);
     const showDetail = detailPane(view);
     const bar = el("div", "pf-top");
+    const prices = el("div", "pf-pick");
+    prices.append(
+      elText("span", "pf-label", "Prices"),
+      segment("Prices", BASES, () => basis, (v) => {
+        basis = v;
+        saveBasis(v);
+        load();
+      }),
+    );
     bar.append(
       segment("Period", PERIODS, () => period, (v) => {
         period = v;
@@ -690,9 +857,9 @@ export async function render(body, sub) {
         ui.iPage = 0;
         load();
       }),
-      pricesLine(view, refresh),
+      prices,
     );
-    const parts = [bar];
+    const parts = [bar, pricesLine(view, refresh)];
     if (view.state === "no_data") {
       parts.push(elText("div", "empty", "No gathering or crafting recorded yet."));
     } else {
