@@ -51,9 +51,9 @@ one-file change; printed apart from the checks) and writes an invented World of 
 - The app lane (Windows only) starts the real app and drives its page: the 16 views for the selected character, the
   run summary of a session's route, the
   Feats view with uploading off (nothing sent to a local stand-in for the website), the
-  character filter, the Sessions list in each mode with its Start and Stop, sessions recorded through two sources counted once and in time order, the website settings with Counts from other addons on, a saved setting, an export from inside the app, no reported errors and a clean close with nothing written to the
+  character filter, the Sessions list in each mode with its Start and Stop, its cards with the route on the survey picture, the five players grouped with a run and a count of the rest, the experience or net gold an hour and every character of a run, sessions recorded through two sources counted once and in time order, the website settings with Counts from other addons on, a saved setting, an export from inside the app, no reported errors and a clean close with nothing written to the
   app's default settings, profile or Documents folders, the Run key or the build folders.
-- 100 checks take about 40 s, 2 s of that the app starting.
+- 103 checks take about 60 s, 2 s of that the app starting.
 - The app runs on a Windows desktop of its own (`e2e/hidden-desktop.ps1`), so no window appears and nothing takes the
   keyboard. The command exits 3 if a window of the app is ever found on the desktop in use. Exit 1 is a failed check,
   exit 2 a usage error.

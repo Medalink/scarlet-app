@@ -136,7 +136,7 @@ const dataAddress = (blob) =>
 const SHEETS_KEPT = 4;
 const sheets = new Map();
 
-async function sheetAddress(map) {
+export async function sheetAddress(map) {
   const status = await invoke("map_art_status").catch(() => ({ art: "dark", installed: false }));
   const found = await surveyArt(map, status.art === "openmap" && status.installed);
   if (!found) return null;

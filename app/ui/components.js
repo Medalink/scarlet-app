@@ -1,7 +1,7 @@
 // Components of DESIGN.md: the same drawn parts as the website and the addon, built from fills, lines and SVG paths.
 // lib.js re-exports everything here.
 
-import { el, elText, num, dur, displayName, money } from "./lib.js";
+import { el, elText, num, dur, displayName, money, moneyHtml } from "./lib.js";
 import { GLYPHS, svg } from "./glyphs.js";
 import { drawCrest } from "./crests.js";
 import { BY_KEY } from "./feats-catalog.js";
@@ -427,6 +427,11 @@ export function routeCard(route, { levels = [], height = 356, reveal = false, ar
       })
       .catch(() => {});
   }
+  drawPath(root, sheet, { ox, oy, boxH, unit, levels, mask: reveal ? [W, H] : null });
+  return root;
+}
+
+function drawPath(root, sheet, { ox, oy, boxH, unit, levels, k = 1, mask = null }) {
   const pts = [];
   for (let i = 0; i + 1 < sheet.points.length; i += 2) pts.push([ox + sheet.points[i] * unit, oy + boxH - sheet.points[i + 1] * unit]);
   const starts = new Set((sheet.breaks ?? []).map((b) => b - 1));
@@ -445,10 +450,10 @@ export function routeCard(route, { levels = [], height = 356, reveal = false, ar
   }
   const step = Math.max(2, Math.ceil(pts.length / 6));
   const line = svg("g", { class: "rt-line" });
-  if (reveal) {
+  if (mask) {
     const id = `rt-reveal-${++routes}`;
-    const path = svg("path", { class: "rt-reveal", d: `M${pts.map((p) => p.map((n) => n.toFixed(1)).join(" ")).join(" L")}`, pathLength: 1, fill: "none", stroke: "#fff", "stroke-width": 16, "stroke-linecap": "round", "stroke-linejoin": "round" });
-    root.append(svg("defs", {}, svg("mask", { id, maskUnits: "userSpaceOnUse", x: 0, y: 0, width: W, height: H }, path)));
+    const path = svg("path", { class: "rt-reveal", d: `M${pts.map((p) => p.map((n) => n.toFixed(1)).join(" ")).join(" L")}`, pathLength: 1, fill: "none", stroke: "#fff", "stroke-width": 16 * k, "stroke-linecap": "round", "stroke-linejoin": "round" });
+    root.append(svg("defs", {}, svg("mask", { id, maskUnits: "userSpaceOnUse", x: 0, y: 0, width: mask[0], height: mask[1] }, path)));
     line.setAttribute("mask", `url(#${id})`);
   }
   root.append(line);
@@ -460,7 +465,7 @@ export function routeCard(route, { levels = [], height = 356, reveal = false, ar
       line.append(
         svg("polyline", {
           points: seg.map((p) => p.map((n) => n.toFixed(1)).join(",")).join(" "), fill: "none",
-          stroke: run.flown ? "#9a7df2" : "#ff2d55", "stroke-width": run.flown ? 1.6 : 2, "stroke-dasharray": run.flown ? "5 5" : null,
+          stroke: run.flown ? "#9a7df2" : "#ff2d55", "stroke-width": (run.flown ? 1.6 : 2) * k, "stroke-dasharray": run.flown ? `${5 * k} ${5 * k}` : null,
           "stroke-linejoin": "round", "stroke-linecap": "round", opacity: Math.min(1, 0.38 + age * 0.62),
         }),
       );
@@ -468,12 +473,52 @@ export function routeCard(route, { levels = [], height = 356, reveal = false, ar
   }
   const first = pts[0];
   const last = pts[pts.length - 1];
-  root.append(svg("circle", { cx: first[0], cy: first[1], r: 4.5, fill: "#141416", stroke: "#f0f1f3", "stroke-width": 1.8 }));
+  root.append(svg("circle", { cx: first[0], cy: first[1], r: 4.5 * k, fill: "#141416", stroke: "#f0f1f3", "stroke-width": 1.8 * k }));
   for (const lv of levels) {
     const p = pts[Math.min(pts.length - 1, Math.round(lv.frac * (pts.length - 1)))];
-    root.append(svg("rect", { class: "rt-level", style: `--at:${lv.frac.toFixed(3)}`, x: p[0] - 4.5, y: p[1] - 4.5, width: 9, height: 9, fill: "#f0f1f3", stroke: "#141416", "stroke-width": 1.5, transform: `rotate(45 ${p[0]} ${p[1]})` }));
+    root.append(svg("rect", { class: "rt-level", style: `--at:${lv.frac.toFixed(3)}`, x: p[0] - 4.5 * k, y: p[1] - 4.5 * k, width: 9 * k, height: 9 * k, fill: "#f0f1f3", stroke: "#141416", "stroke-width": 1.5 * k, transform: `rotate(45 ${p[0]} ${p[1]})` }));
   }
-  root.append(svg("rect", { class: "rt-end", x: last[0] - 5.5, y: last[1] - 5.5, width: 11, height: 11, fill: "#ff2d55", stroke: "#141416", "stroke-width": 2, transform: `rotate(45 ${last[0]} ${last[1]})` }));
+  root.append(svg("rect", { class: "rt-end", x: last[0] - 5.5 * k, y: last[1] - 5.5 * k, width: 11 * k, height: 11 * k, fill: "#ff2d55", stroke: "#141416", "stroke-width": 2 * k, transform: `rotate(45 ${last[0]} ${last[1]})` }));
+}
+
+/**
+ * A map's picture with a route on it for a card of the sessions list, cropped tight to the route. `map` is what
+ * `session_extras` answers (`sheet` fields plus `levels`, each level-up as a fraction of the session); `art` is as in
+ * `routeCard`. `size` is the width and height the card shows it at, to keep the marks at their size on screen.
+ */
+export function routeBand(map, { art = null, size = [270, 120] } = {}) {
+  const root = svg("svg", { preserveAspectRatio: "xMidYMid meet", class: "sb-route" });
+  const backdrop = svg("g", { class: "rt-art" });
+  root.append(backdrop);
+  if (!map?.points || map.points.length < 4) return root;
+  const aspect = map.aspect || 1;
+  const boxW = aspect >= 1 ? 1000 : 1000 * aspect;
+  const boxH = boxW / aspect;
+  const pad = 46;
+  const xs = [];
+  const ys = [];
+  for (let i = 0; i + 1 < map.points.length; i += 2) {
+    xs.push(map.points[i]);
+    ys.push(boxH - map.points[i + 1]);
+  }
+  const vx = Math.max(-pad, Math.min(...xs) - pad);
+  const vy = Math.max(-pad, Math.min(...ys) - pad);
+  const vw = Math.min(boxW + pad, Math.max(...xs) + pad) - vx;
+  const vh = Math.min(boxH + pad, Math.max(...ys) + pad) - vy;
+  root.setAttribute("viewBox", `${vx.toFixed(1)} ${vy.toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
+  const k = Math.max(vw / size[0], vh / size[1]);
+  const [fx0, fy0, fx1, fy1] = map.frame ?? [];
+  if (art && map.map && fx1 > fx0 && fy1 > fy0) {
+    const fullW = boxW / (fx1 - fx0);
+    const fullH = boxH / (fy1 - fy0);
+    art(map.map)
+      .then((href) => {
+        if (!href) return;
+        backdrop.append(svg("image", { href, x: -fx0 * fullW, y: -fy0 * fullH, width: fullW, height: fullH, preserveAspectRatio: "none", "data-map": map.map }));
+      })
+      .catch(() => {});
+  }
+  drawPath(root, map, { ox: 0, oy: 0, boxH, unit: 1, levels: (map.levels ?? []).map((frac) => ({ frac })), k });
   return root;
 }
 
@@ -545,6 +590,108 @@ export function sessionCard(r, { onOpen = null, who = true, chip = null, live = 
     card.append(row);
   }
   return card;
+}
+
+const levelText = ([from, to]) => (from === to ? String(from) : `${from} to ${to}`);
+const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
+const classDot = (cls) => {
+  const dot = el("i", "sb-dot");
+  dot.style.background = CLASS_COLOR[cls] ?? "var(--muted)";
+  return dot;
+};
+
+const rateText = (rate) => (rate.kind === "gold" ? `${money(rate.perHour)} an hour` : `${num(rate.perHour)} XP an hour`);
+
+function rateBlock(rate, bars) {
+  const box = el("div", "sb-rate");
+  if (!rate) return box;
+  box.append(el("b", "", rate.kind === "gold" ? moneyHtml(rate.perHour) : num(rate.perHour)), elText("span", "", rate.kind === "gold" ? "gold an hour" : "XP an hour"));
+  const top = Math.max(0, ...bars);
+  if (bars.length && top > 0) {
+    const w = 190;
+    const h = 30;
+    const step = w / bars.length;
+    const root = svg("svg", { viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: "none", class: "sb-cols" });
+    bars.forEach((v, i) => {
+      const bh = Math.max(1.5, (v / top) * h);
+      root.append(svg("rect", { class: `sb-col${rate.kind === "gold" ? " gold" : ""}${v ? "" : " zero"}`, x: (i * step).toFixed(1), y: (h - bh).toFixed(1), width: (step - 2).toFixed(1), height: bh.toFixed(1) }));
+    });
+    box.append(root);
+  }
+  return box;
+}
+
+/**
+ * A session card with the map of its route as a band: date line, title, the characters with their levels, one line of
+ * totals, the players grouped with them and the rate on the right. `card` is a row of `session_cards`; `extras` is its
+ * entry of `session_extras` (`null` draws the card without the route, the cast and the mates). `hero` makes it taller;
+ * `art` is as in `routeCard`; `who` shows the character names; `onOpen` makes the whole card a link.
+ */
+export function sessionBand(card, extras, { hero = false, who = true, onOpen = null, art = null } = {}) {
+  const r = card.recap;
+  const root = el(onOpen ? "a" : "div", `sb${hero ? " hero" : ""}`);
+  if (onOpen) {
+    root.href = "#";
+    root.onclick = (e) => {
+      e.preventDefault();
+      onOpen();
+    };
+  }
+  const zones = new Set((r.zones ?? []).map((z) => z.name));
+  const more = Math.max(0, zones.size - 1);
+  const map = el("div", "sb-map");
+  map.append(routeBand(extras?.map ?? null, { art, size: hero ? [350, 212] : [270, 108] }));
+  const zone = elText("span", "sb-zone", r.zone);
+  if (more) zone.append(elText("i", "", `+${more} ${more === 1 ? "zone" : "zones"}`));
+  map.append(zone);
+
+  const cast = extras?.cast?.length ? extras.cast : [{ name: r.character, class: r.class, level: r.level, played: r.played, rate: null }];
+  const lead = cast[0].rate ?? null;
+  const when = elText("p", "sb-when", `${dayHeading(r.start * 1000)} · ${clockOf(r.start)} to ${card.live ? "now" : clockOf(r.end)} · ${dur(r.played)}`);
+  const chars = el("div", "sb-chars");
+  cast.forEach((c, i) => {
+    const row = el("span");
+    row.append(classDot(c.class));
+    if (who || cast.length > 1) row.append(elText("b", "", displayName(c.name)), " ");
+    row.append(levelText(c.level));
+    if (cast.length > 1) row.append(` · ${dur(c.played)}`);
+    if (i > 0 && c.rate) row.append(" · ", elText("em", "", rateText(c.rate)));
+    chars.append(row);
+  });
+
+  const c = r.counters ?? {};
+  const deaths = (r.moments ?? []).filter((m) => m.kind === "death").length;
+  const parts = [];
+  if (c.kills) parts.push(plural(c.kills, "kill", "kills"));
+  if (c.quests) parts.push(plural(c.quests, "quest", "quests"));
+  if (r.runs) parts.push(plural(r.runs, "dungeon run", "dungeon runs"));
+  if (deaths) parts.push(plural(deaths, "death", "deaths"));
+  if (lead?.kind === "gold" && c.earned) parts.push(`${money(c.earned)} gained`);
+  const later = (r.sold_later?.auction ?? 0) + (r.sold_later?.vendor ?? 0);
+  if (later) parts.push(`${money(later)} sold later`);
+  const line = el("div", "sb-line");
+  line.append(chars);
+  if (parts.length) line.append(elText("p", "sb-totals", parts.join(" · ")));
+
+  const body = el("div", "sb-body");
+  body.append(when, elText("h3", "sb-title", r.title.text), line);
+  const mates = extras?.mates;
+  if (mates?.top?.length) {
+    const row = el("p", "sb-with");
+    row.append(elText("em", "", "With"));
+    for (const m of mates.top) {
+      const item = el("span");
+      item.append(classDot(m.class), displayName(m.name));
+      const tag = [m.friend ? "Friend" : "", m.guild ? "Guild" : ""].filter(Boolean).join(", ");
+      if (tag) item.title = tag;
+      row.append(item);
+    }
+    if (mates.more > 0) row.append(elText("em", "", `+${mates.more} more`));
+    body.append(row);
+  }
+  const bars = !hero ? [] : lead?.kind === "gold" ? (extras?.gold ?? []) : (r.buckets?.xp ?? []);
+  root.append(map, body, rateBlock(lead, bars));
+  return root;
 }
 
 /** One hairline row: a sentence and one quiet button. Never a modal. */

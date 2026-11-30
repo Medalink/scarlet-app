@@ -259,6 +259,78 @@ const sheetSession = (day, map, area, points) =>
 const longWalk = Array.from({ length: 30 }, (_, i) => [2000 + i * 180, 7500 - i * 130 + (i % 2) * 60, i % 16]);
 const shortWalk = (x, y) => Array.from({ length: 5 }, (_, i) => [x + i * 20, y + i * 15, i]);
 
+const BAND_START = new Date(2026, 10, 16, 12).getTime() / 1000;
+const BAND_XP_PER_KILL = 300;
+
+/** The players of the first band session: [name, class, joined at, friend, guild]. The last is the account's own character. */
+export const BAND_MATES = [
+  ["Ila-Sampler", "", 20, 0, 0],
+  ["Kesh-Dummer", "DRUID", 40, 0, 0],
+  ["Pell-Example", "SHAMAN", 60, 0, 0],
+  ["Juno-Stubbs", "HUNTER", 80, 0, 0],
+  ["Vexa-Fixton", "WARLOCK", 100, 0, 0],
+  ["Dorn-Mockley", "PALADIN", 120, 0, 0],
+  ["Arlo-Testwick", "ROGUE", 300, 1, 0],
+  ["Nima-Samplet", "PRIEST", 320, 0, 1],
+  ["Cap-Lane", "WARRIOR", 20, 0, 0],
+];
+
+const bandSession = (day, { offset = 0, run = GRIND_RUN, level = 20, kills = 0, route = false, coin = [], mates = [] }) => {
+  const rows = Array.from({ length: kills }, (_, k) => [100 * (k + 1), [["K", 6, 1], ["X", BAND_XP_PER_KILL, 360, 1400, "k", 6]]]).flatMap(([at, row]) => row.map((r) => [at, ...r]));
+  const lines = [
+    ...(route ? walk(2, ELWYNN, longWalk) : []),
+    ...(mates.length ? [[5, "GP", 1, 9]] : []),
+    ...mates.flatMap(([name, cls, at, friend, guild]) => [
+      [at - 1, "GL", "m", name, "d", 0, 0, "", guild, friend, level, cls, 1],
+      [at, "GM", 1, name],
+    ]),
+    ...rows,
+    ...(route && kills ? [[600, "L", level + 1]] : []),
+    ...coin.map(([at, delta], i) => [at, "M", delta, "", 100000 + coin.slice(0, i + 1).reduce((a, [, d]) => a + d, 0)]),
+  ].sort((a, b) => a[0] - b[0]);
+  return session(BAND_START + offset + day * GRIND_DAY, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", level, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 100000, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    ...lines,
+    [run, "ES"],
+  ]);
+};
+
+/**
+ * A character at level 20 with two sessions that earn experience: a long route on Elwynn with eight other players, one
+ * of them a friend, one a guild mate and one of the account's own characters, and a day shared with `CAP`.
+ */
+export const BAND = {
+  name: "Band-Lane",
+  account: "E2EBAND",
+  sessions: [bandSession(0, { kills: 10, route: true, mates: BAND_MATES }), bandSession(1, { kills: 10 })],
+};
+
+/**
+ * A character at the level cap with three sessions that earn money: 20 minutes on the day it shares with `BAND`, a
+ * gain with no route, and a loss.
+ */
+export const CAP = {
+  name: "Cap-Lane",
+  account: "E2ECAP",
+  sessions: [
+    bandSession(1, { offset: ALT_OFFSET, run: ALT_RUN, level: 60, coin: [[300, 24000]] }),
+    bandSession(2, { level: 60, coin: [[300, 40000], [700, 13700], [900, -12350]] }),
+    bandSession(3, { level: 60, route: true, coin: [[300, 5000], [900, -45000]] }),
+  ],
+};
+
+/** Writes a World of Warcraft folder that holds `BAND` and `CAP`. */
+export function writeBand(wow) {
+  for (const character of [BAND, CAP]) {
+    const file = savedVariablesPath(wow, character);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, savedVariables(character, null));
+  }
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
 /** A character with a long route on Elwynn, a short one there, a short one on a square continent map and a short one on a map that has no dark sheet. */
 export const SHEETS = {
   name: "Sheet-Lane",

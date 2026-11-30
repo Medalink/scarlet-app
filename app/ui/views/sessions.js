@@ -1,7 +1,7 @@
 // Sessions: one card for each session of the chosen kind, newest first. A card opens the recap of its time range.
 
-import { invoke, el, elText, state, sessionCard, wireTips, dayHeading, clockTime, dayTime } from "../lib.js";
-import { renderRecaps } from "./recap.js";
+import { invoke, el, elText, state, sessionBand, wireTips, dayHeading, clockTime, dayTime } from "../lib.js";
+import { renderRecaps, sheetAddress } from "./recap.js";
 import { linkPrompt } from "../link.js";
 
 const PAGE = 40;
@@ -73,9 +73,29 @@ function controls(prefs, redraw) {
   return bar;
 }
 
+const spanKey = (from, to) => `${from}-${to}`;
+
+async function extrasOf(page) {
+  const spans = page.filter((c) => c.recap).map((c) => [c.from, c.to]);
+  if (!spans.length) return new Map();
+  const found = await invoke("session_extras", { ch: state.ch, spans }).catch(() => []);
+  return new Map(found.map((x) => [spanKey(x.from, x.to), x]));
+}
+
+function mapArt() {
+  const sheets = new Map();
+  return (map) => {
+    if (!sheets.has(map)) sheets.set(map, sheetAddress(map).catch(() => null));
+    return sheets.get(map);
+  };
+}
+
 async function draw(body, hash) {
   const mine = ++drawn;
   const { prefs, cards } = await invoke("session_cards", { ch: state.ch });
+  if (mine !== drawn || hash !== location.hash || !body.isConnected) return;
+  const art = mapArt();
+  const first = await extrasOf(cards.slice(0, PAGE));
   if (mine !== drawn || hash !== location.hash || !body.isConnected) return;
   body.innerHTML = "";
   body.append(controls(prefs, () => draw(body, hash)));
@@ -87,17 +107,23 @@ async function draw(body, hash) {
   const more = elText("button", "sc-btn quiet small", "");
   more.type = "button";
   let count = 0;
-  const add = () => {
-    for (const c of cards.slice(count, count + PAGE)) {
+  const add = (extras) => {
+    for (const [i, c] of cards.slice(count, count + PAGE).entries()) {
       const onOpen = () => window.__nav(`sessions/${c.from}-${c.to}`);
-      list.append(c.recap ? sessionCard(c.recap, { who: !state.ch, others: c.chars.slice(1), live: c.live, onOpen }) : liveCard(c, onOpen));
+      list.append(c.recap ? sessionBand(c, extras.get(spanKey(c.from, c.to)) ?? null, { hero: count + i === 0, who: !state.ch, art, onOpen }) : liveCard(c, onOpen));
     }
     count = Math.min(cards.length, count + PAGE);
     more.textContent = `Show more (${cards.length - count} left)`;
     if (count >= cards.length) more.remove();
   };
-  more.onclick = add;
-  add();
+  more.onclick = async () => {
+    more.disabled = true;
+    const extras = await extrasOf(cards.slice(count, count + PAGE));
+    if (mine !== drawn || !body.isConnected) return;
+    more.disabled = false;
+    add(extras);
+  };
+  add(first);
   body.append(list);
   if (count < cards.length) body.append(more);
 }

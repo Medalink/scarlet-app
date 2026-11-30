@@ -1,6 +1,6 @@
 // #system: every component of DESIGN.md drawn from invented data. Reachable by its hash only.
 
-import { el, elText, num, money, moneyHtml, tile, tiles, progressRing, spark, stack, bars, compare, goal, pace, record, strip, routeCard, sessionCard, collectionRow, linkRow, wireTips } from "../lib.js";
+import { el, elText, num, money, moneyHtml, tile, tiles, progressRing, spark, stack, bars, compare, goal, pace, record, strip, routeCard, sessionCard, sessionBand, collectionRow, linkRow, wireTips } from "../lib.js";
 import { crest, card, tierChip } from "../featcard.js";
 import { TIER_NAMES } from "../glyphs.js";
 
@@ -214,6 +214,30 @@ export async function render(body) {
   const half = el("div", "recap-grid two");
   half.append(card1, routePanel);
   root.append(section("Session card and route card", half));
+
+  const route = { ...demoRoute().sheet, map: 0, frame: [0, 0, 1, 1], levels: [0.9] };
+  const cast = (rate) => [{ name: recap.character, class: recap.class, level: recap.level, played: recap.played, rate }];
+  const heroBand = sessionBand(
+    { recap, live: false },
+    { map: route, cast: cast({ kind: "xp", perHour: 23900 }), mates: { top: [], more: 0 }, gold: [] },
+    { hero: true, onOpen: () => {} },
+  );
+  const goldRecap = { ...demoRecap(), title: { rule: "gold", text: "112 gold in Tanaris" }, counters: { kills: 318, quests: 4, earned: 1124800, spent: 0 }, level: [60, 60], runs: 1 };
+  const mates = [
+    ["Arlo-Testwick", "ROGUE", true, false],
+    ["Nima-Samplet", "PRIEST", false, true],
+    ["Kesh-Dummer", "DRUID", false, false],
+    ["Pell-Example", "SHAMAN", false, false],
+    ["Juno-Stubbs", null, false, false],
+  ].map(([name, cls, friend, guild]) => ({ name, class: cls, friend, guild, secs: 3600 }));
+  const goldBand = sessionBand(
+    { recap: goldRecap, live: false },
+    { map: { ...route, levels: [] }, cast: [{ ...cast(null)[0], level: [60, 60], rate: { kind: "gold", perHour: 421800 } }], mates: { top: mates, more: 34 }, gold: [] },
+    { onOpen: () => {} },
+  );
+  const bands = el("div", "sc-sessions");
+  bands.append(heroBand, goldBand);
+  root.append(section("Session band", bands, caption("The first card of the sessions list is taller. A card with other players lists the first five, then how many more.")));
 
   const wall = collectionRow(
     "Journey",
