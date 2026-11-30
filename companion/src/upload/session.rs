@@ -568,6 +568,31 @@ impl Session {
             .json)
     }
 
+    /// `GET /installs/me/item-values?ids=...`, as the server answered: today's value of each item
+    /// it has one for, with the scan time and who the prices are credited to. At most 500 ids.
+    pub fn item_values(&mut self, ids: &[i64]) -> Result<Value> {
+        let list: Vec<String> = ids.iter().map(i64::to_string).collect();
+        Ok(self
+            .api(
+                "GET",
+                &format!("/installs/me/item-values?ids={}", list.join(",")),
+                None,
+            )?
+            .json)
+    }
+
+    /// `GET /installs/me/item-values/{item}/days`, as the server answered: the item's value on
+    /// each of the last 30 days.
+    pub fn item_value_days(&mut self, item: i64) -> Result<Value> {
+        Ok(self
+            .api(
+                "GET",
+                &format!("/installs/me/item-values/{item}/days"),
+                None,
+            )?
+            .json)
+    }
+
     /// `POST /installs/me/feats/seen`: the tier shown for each feat key of one character.
     pub fn feats_seen(&mut self, character: &str, shown: &BTreeMap<String, u8>) -> Result<()> {
         let body = json!({ "character": character, "feats": shown }).to_string();

@@ -24,6 +24,7 @@ mod mapart;
 mod openmap;
 mod ops;
 mod playtime;
+mod prices;
 mod recap;
 mod roster;
 mod run;
@@ -187,6 +188,10 @@ fn main() {
             classpage::class_icon,
             classpage::class_page_get,
             classpage::class_page_open,
+            prices::item_value_days,
+            prices::item_values_get,
+            prices::prices_info,
+            prices::prices_refresh,
             feats::feats_get,
             feats::feats_seen,
         ])

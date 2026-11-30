@@ -62,6 +62,7 @@ pub struct Store {
     goals: Mutex<HashMap<u32, Arc<Goals>>>,
     sales: Mutex<HashMap<u32, Arc<Sales>>>,
     worth: Mutex<HashMap<Option<u32>, crate::items::Worth>>,
+    local_prices: OnceLock<crate::prices::Local>,
     pub lifetimes: Vec<Lifetime>,
     /// Formatted timeline rows, built lazily on first Timeline access.
     lines: OnceLock<Vec<TLine>>,
@@ -337,6 +338,7 @@ impl Store {
             goals: Mutex::default(),
             sales: Mutex::default(),
             worth: Mutex::default(),
+            local_prices: OnceLock::new(),
             lifetimes,
             lines: OnceLock::new(),
             line_count,
@@ -388,6 +390,7 @@ impl Store {
             goals: Mutex::default(),
             sales: Mutex::default(),
             worth: Mutex::default(),
+            local_prices: OnceLock::new(),
             lifetimes: vec![],
             lines: OnceLock::new(),
             line_count: 0,
@@ -442,6 +445,12 @@ impl Store {
             .unwrap_or_else(|e| e.into_inner())
             .insert(ch, made.clone());
         made
+    }
+
+    /// The prices the player's own lines hold, built once.
+    pub fn local_prices(&self) -> &crate::prices::Local {
+        self.local_prices
+            .get_or_init(|| crate::prices::Local::build(self))
     }
 
     pub fn worth(&self) -> std::sync::MutexGuard<'_, HashMap<Option<u32>, crate::items::Worth>> {

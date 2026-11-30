@@ -87,6 +87,10 @@
     "allow-feats-seen",
     "allow-class-page-get",
     "allow-class-page-open",
+    "allow-prices-refresh",
+    "allow-prices-info",
+    "allow-item-values-get",
+    "allow-item-value-days",
     "allow-class-icon"
   ]
 }
