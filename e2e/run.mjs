@@ -45,6 +45,7 @@ const MOMENT = String.raw`(?:just now|\d+ (?:seconds?|minutes?|hours?|days?) ago
 const OLD_DATE_SHAPE = /\d{4}-\d\d-\d\d|\b\d{1,2}:\d\d(?::\d\d)?(?![:\d])(?! ?[AP]M)/;
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+const TILES = `[...document.querySelectorAll("#body .sc-tile")].map((t) => [t.querySelector(".sc-label")?.textContent ?? "", t.querySelector(".sc-num")?.dataset.count ?? "", t.querySelector(".sc-num")?.textContent ?? ""])`;
 const BODY = `document.querySelector("#body").innerText.replace(/\\s+/g, " ")`;
 
 const ACCOUNT_ROW = /(?=.*Account \d+ of \d+)(?!.*Account holds)/.source;
@@ -1351,6 +1352,7 @@ const CHECKS = [
       expectEqual("exporting the dungeons fixture", exportSite(ctx, s).code, 0);
       expectEqual("rows in tables/dungeon_runs.csv", csvRows(path.join(s.out, DELVE.name, "tables/dungeon_runs.csv")), 2);
       fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      let still = [];
       const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
       try {
         await booted(app);
@@ -1365,6 +1367,7 @@ const CHECKS = [
         for (const [tab, shows] of tabs) {
           await open(app, "dungeons", shows, null, `dungeons/${DEADMINES}/${tab}`);
           expectNoMatch(`the ${tab} tab`, await app.evaluate(BODY), /could not be drawn|undefined|NaN|No dungeon runs recorded yet/);
+          if (tab === "overview") still = await app.evaluate(TILES);
           await app.screenshot(path.join(ctx.dir, `dungeons-${tab}.png`));
         }
         const drawn = (index) =>
@@ -1397,8 +1400,31 @@ const CHECKS = [
         await open(app, "dungeons", /Shadowfang Keep/, null, "dungeons/33/map");
         await open(app, "dungeons", /No runs recorded yet|No kill places recorded yet/, null, "dungeons/33/overview");
         expectEqual("exceptions, console errors and failed requests", app.problems, []);
+        if (!still.some(([, to]) => to)) throw mismatch("dungeon tiles marked to count up", "one or more", JSON.stringify(still));
       } finally {
         if ((await app.close()) === 3) ctx.breach = true;
+      }
+      const moving = await launch({ exe: ctx.exe, home: s.home, reducedMotion: false });
+      try {
+        await booted(moving);
+        await selectCharacter(moving, DELVE.name);
+        await moving.evaluate(`location.hash = "data"`);
+        await moving.until(`document.querySelector("#nav .item.active")?.dataset.key === "data" && document.querySelector("#body.play, #body .play") === null`, "the page the app resumed on is left");
+        await moving.evaluate(`window.__sawPlay = false; window.__frames = new Set(); new MutationObserver(() => {
+          if (document.querySelector("#body .dg.play")) window.__sawPlay = true;
+          const counted = document.querySelector("#body .dg .sc-num[data-count]");
+          if (counted) window.__frames.add(counted.textContent);
+        }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"], childList: true, characterData: true })`);
+        await open(moving, "dungeons", /Run times/, null, `dungeons/${DEADMINES}/overview`);
+        await moving.until(`window.__sawPlay`, "the Dungeons overview starts its entrance", 1500);
+        await moving.until(`!document.querySelector("#body .play")`, "the Dungeons overview finishes its entrance", 6000);
+        const frames = await moving.evaluate(`[...window.__frames]`);
+        if (frames.length < 3) throw mismatch("values the first counted dungeon tile showed while counting up", "3 or more", JSON.stringify(frames));
+        expectEqual("the dungeon tiles after the entrance", await moving.evaluate(TILES), still);
+        await open(moving, "dungeons", /Defias Pillager/, null, `dungeons/${DEADMINES}/creatures`);
+        await moving.until(`document.querySelector("#body .play .dg-share i")?.getAnimations().length > 0`, "the creature share bars grow in", 1500);
+      } finally {
+        if ((await moving.close()) === 3) ctx.breach = true;
       }
     },
   },

@@ -3,7 +3,7 @@
 // the runs, kills and kill places come from the recorded lines, so every page also reads without OpenMap.
 
 import { invoke, el, elText, state, esc, num, dur, tile, tiles, fillRow, spark, tip, wireTips, openmapMissing, niceTicks, dayTime, shortDay } from "../lib.js";
-import { play } from "../motion.js";
+import { counted, play } from "../motion.js";
 import { C } from "./mapstyle.js";
 
 const TABS = [
@@ -17,6 +17,7 @@ const QUALITY = ["poor", "common", "uncommon", "rare", "epic", "legendary"];
 const RUN_LIST_LIMIT = 50;
 const SPARK_RUNS = 30;
 const CREATURE_LIMIT = 40;
+const COUNTED_ROWS = 12;
 const LOOT_CREATURES = 24;
 const BOSS_LOOT_ROWS = 8;
 const FLOOR_W = 1002;
@@ -92,13 +93,13 @@ function overview(e) {
   const bossKills = rec.bosses.reduce((n, b) => n + b.kills, 0);
   const perHour = secs >= 60 ? Math.round(kills / (secs / 3600)) : null;
   const list = [
-    tile("Runs", num(runs.length), `${num(runs.filter((r) => r.complete).length)} complete`),
-    tile("Time inside", dur(secs), `Average ${dur(secs / runs.length)}`),
-    tile("Fastest run", done.length ? dur(Math.min(...done)) : "None", done.length ? `Of ${plural(done.length, "complete run", "complete runs")}` : "No complete run yet"),
-    tile("Median run", done.length ? dur(median(done)) : "None", done.length ? `Of ${plural(done.length, "complete run", "complete runs")}` : "No complete run yet"),
-    tile("Bosses killed", num(bossKills), e.cat?.bosses.length ? `${num(e.cat.bosses.length)} in the dungeon` : ""),
-    tile("Deaths", num(rec.deaths), runs.length ? `${(rec.deaths / runs.length).toFixed(1)} a run` : ""),
-    tile("Kills an hour", perHour == null ? "None" : num(perHour), `${num(kills)} kills`),
+    tile("Runs", num(runs.length), `${num(runs.filter((r) => r.complete).length)} complete`, { count: [runs.length, num] }),
+    tile("Time inside", dur(secs), `Average ${dur(secs / runs.length)}`, { count: [Math.floor(secs), dur] }),
+    tile("Fastest run", done.length ? dur(Math.min(...done)) : "None", done.length ? `Of ${plural(done.length, "complete run", "complete runs")}` : "No complete run yet", done.length ? { count: [Math.floor(Math.min(...done)), dur] } : {}),
+    tile("Median run", done.length ? dur(median(done)) : "None", done.length ? `Of ${plural(done.length, "complete run", "complete runs")}` : "No complete run yet", done.length ? { count: [Math.floor(median(done)), dur] } : {}),
+    tile("Bosses killed", num(bossKills), e.cat?.bosses.length ? `${num(e.cat.bosses.length)} in the dungeon` : "", { count: [bossKills, num] }),
+    tile("Deaths", num(rec.deaths), runs.length ? `${(rec.deaths / runs.length).toFixed(1)} a run` : "", { count: [rec.deaths, num] }),
+    tile("Kills an hour", perHour == null ? "None" : num(perHour), `${num(kills)} kills`, perHour == null ? {} : { count: [perHour, num] }),
   ];
   const grid = tiles(fillRow(list, 4), 4);
   const out = [grid];
@@ -207,15 +208,18 @@ function creatures(e) {
   const head = el("div", "dg-creature dg-heads");
   for (const t of ["Creature", "Kills", "Share", "Level", "Kind"]) head.append(elText("span", "sc-label", t));
   const out = [head];
-  for (const c of list.slice(0, CREATURE_LIMIT)) {
+  for (const [n, c] of list.slice(0, CREATURE_LIMIT).entries()) {
     const row = el("div", "dg-creature");
     const share = (c.kills / total) * 100;
     const kind = [CLASSIFICATION[norm(c.classification).replace(/\s+/g, "")] ?? "", c.creature_type].filter(Boolean).join(" · ");
     const bar = el("span", "dg-share");
     const fill = el("i");
     fill.style.width = `${share.toFixed(1)}%`;
+    fill.style.setProperty("--n", String(n));
     bar.append(fill, elText("em", "", pct(share)));
-    row.append(elText("span", "dg-cname", c.name || `Creature ${c.npc}`), elText("b", "", num(c.kills)), bar, elText("span", "", c.level != null ? String(c.level) : ""), elText("span", "dg-dim-text", kind));
+    const kills = elText("b", "", num(c.kills));
+    if (n < COUNTED_ROWS) counted(kills, c.kills, num);
+    row.append(elText("span", "dg-cname", c.name || `Creature ${c.npc}`), kills, bar, elText("span", "", c.level != null ? String(c.level) : ""), elText("span", "dg-dim-text", kind));
     out.push(row);
   }
   if (list.length > CREATURE_LIMIT) out.push(elText("p", "dim", `Showing ${CREATURE_LIMIT} of ${num(list.length)}.`));

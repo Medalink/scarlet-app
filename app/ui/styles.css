@@ -1296,6 +1296,7 @@ main:has(.recap) #pagetitle { display: none; }
   .play .rt-level { animation: rc-fade 300ms linear calc(var(--at, 0) * 1200ms) both; }
   .play .rt-end { animation: rc-fade 300ms linear 1100ms both; }
   .play .sg-t > i { transform-origin: 0 50%; animation: rc-grow 700ms var(--ease-out) calc(120ms + var(--n, 0) * 50ms) both; }
+  .play .dg-share i { transform-origin: 0 50%; animation: rc-grow 700ms var(--ease-out) calc(120ms + min(var(--n, 0) * 30ms, 600ms)) both; }
 }
 @keyframes rc-grow { from { transform: scaleX(0); } }
 @keyframes rc-rise { from { transform: scaleY(0); } }
