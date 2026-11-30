@@ -10,6 +10,7 @@ import * as log from "./views/log.js";
 import * as sessions from "./views/sessions.js";
 import * as map from "./views/map.js";
 import * as loot from "./views/loot.js";
+import * as dungeons from "./views/dungeons.js";
 import * as character from "./views/character.js";
 import * as legacy from "./views/legacy.js";
 import * as items from "./views/items.js";
@@ -39,6 +40,7 @@ const VIEWS = {
   stats: ["Stats", stats],
   map: ["Map", map],
   loot: ["Loot", loot],
+  dungeons: ["Dungeons", dungeons],
   legacy: ["Legacy", legacy],
   characters: ["Characters", roster],
   items: ["Items", items],
@@ -51,7 +53,7 @@ const VIEWS = {
 
 const NAV_GROUPS = [
   ["Play", ["sessions", "feats"]],
-  ["Character", ["character", "legacy", "stats", "map", "loot"]],
+  ["Character", ["character", "legacy", "stats", "map", "loot", "dungeons"]],
   ["Account", ["characters", "items", "activity", "log"]],
   ["System", ["data", "settings"]],
 ];
@@ -67,6 +69,7 @@ const NAV_ICONS = {
   sessions: '<circle cx="12" cy="12" r="8.6"/><path d="M12 7v5.2l3.4 2"/>',
   map: '<circle cx="12" cy="12" r="8.6"/><path d="m15.6 8.4-2.1 5.1-5.1 2.1 2.1-5.1z"/>',
   loot: '<path d="M8 8.6h8l2.2 9.1a2 2 0 0 1-2 2.5H7.8a2 2 0 0 1-2-2.5z"/><path d="M9 8.6 7.9 4.8h8.2L15 8.6"/>',
+  dungeons: '<path d="M4.5 20.5v-9a7.5 7.5 0 0 1 15 0v9z"/><path d="M9.5 20.5v-5a2.5 2.5 0 0 1 5 0v5"/>',
   items: '<path d="M4.5 7.5 12 3.5l7.5 4v9L12 20.5l-7.5-4z"/><path d="M12 11.5v9M4.5 7.5 12 11.5l7.5-4"/>',
   data: '<path d="M12 4v11m0 0-3.5-3.5M12 15l3.5-3.5M4.5 19.5h15"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2m0 12.6v2.2M3.5 12h2.2m12.6 0h2.2m-14-6 1.6 1.6m9.8 9.8 1.6 1.6m0-13-1.6 1.6m-9.8 9.8-1.6 1.6"/>',
@@ -163,7 +166,8 @@ function setView() {
     const asked = (location.hash || "#sessions").slice(1);
     const route = resolveRoute(asked);
     if (route !== asked) history.replaceState(null, "", `#${route}`);
-    const [key, sub] = route.split("/");
+    const [key, ...rest] = route.split("/");
+    const sub = rest.length ? rest.join("/") : undefined;
     const next = known(key) ? key : "sessions";
     if (activeMod?.cleanup) activeMod.cleanup();
     current = next;

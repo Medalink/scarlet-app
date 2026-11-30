@@ -11,8 +11,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Bumped when the cutting or the look changes, so pictures made by an older one are not reused.
-const CUT: u32 = 1;
+const CUT_VERSION: u32 = 1;
 const CACHE: &str = "openmap-dungeons";
 const TILE: usize = 256;
 const COLS: usize = 4;
@@ -24,8 +23,6 @@ const DARK_HIGH: [f32; 3] = [196.0, 194.0, 204.0];
 const COLOUR_KEPT: f32 = 0.3;
 const GAMMA: f32 = 1.25;
 const MAX_DEPTH: usize = 12;
-
-// ---------------------------------------------------------------- Lua tables
 
 #[derive(Debug, Clone, Default)]
 enum Lua {
@@ -252,7 +249,6 @@ impl Parser<'_> {
     }
 }
 
-/// The table an addon file assigns to `marker`, e.g. `ns.MapPlaces`.
 fn table_after(text: &str, marker: &str) -> Option<Table> {
     let from = text.find(marker)? + marker.len();
     let open = text[from..].find('{')? + from;
@@ -262,8 +258,6 @@ fn table_after(text: &str, marker: &str) -> Option<Table> {
     }
     .table(0)
 }
-
-// ---------------------------------------------------------------- catalog
 
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct Catalog {
@@ -531,8 +525,6 @@ pub fn load(inst: &Install) -> Option<Catalog> {
     })
 }
 
-// ---------------------------------------------------------------- pictures
-
 fn decode_tga(file: &[u8]) -> Result<Image, String> {
     let bad = || "not an uncompressed 24 or 32-bit TGA".to_string();
     let head = file.get(..18).ok_or_else(bad)?;
@@ -601,8 +593,6 @@ fn darken(l: f32, c: [f32; 3], alpha: f32) -> [u8; 3] {
     out
 }
 
-/// A floor's 12 tiles joined, cropped to 1002 x 668 and put in the dark look. The second value says
-/// how many tiles loaded.
 fn cut(inst: &Install, floor: &Floor) -> (Vec<u8>, usize) {
     let mut sheet = vec![0u8; COLS * TILE * ROWS * TILE * 4];
     let mut loaded = 0;
@@ -654,7 +644,7 @@ fn cache_dir(inst: &Install, data: &Path) -> PathBuf {
             }
         })
         .collect();
-    data.join(CACHE).join(format!("{version}-{CUT}"))
+    data.join(CACHE).join(format!("{version}-{CUT_VERSION}"))
 }
 
 /// One floor's picture as WebP, from the cache when it is there, else cut now and cached. `None` when

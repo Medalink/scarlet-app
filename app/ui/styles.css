@@ -1604,3 +1604,49 @@ button.feat-row:hover .feat-row-name { color: var(--soft); }
 .feat-ladder .rung.next { color: var(--fg); }
 
 .recap-lead.solo > .sc-empty { padding: 2px 0 0; }
+
+.dg { display: flex; gap: 28px; align-items: flex-start; }
+.dg-list { width: 252px; flex: none; display: flex; flex-direction: column; border-top: 1px solid var(--line2); position: sticky; top: 0; max-height: calc(100vh - 120px); overflow-y: auto; }
+.dg-item { display: block; padding: 10px 12px 10px 14px; border-bottom: 1px solid var(--line); border-left: 2px solid transparent; color: var(--fg); text-decoration: none; }
+.dg-item:hover { border-left-color: var(--line2); }
+.dg-item.active { border-left-color: var(--accent); background: rgba(255, 45, 85, 0.1); }
+.dg-item.active .dg-name { font-weight: 700; }
+.dg-name { font: 400 15px/1.3 var(--body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg-sub { color: var(--muted); font-size: 13px; margin-top: 1px; }
+.dg-dim { opacity: 0.55; }
+.dg-dim:hover, .dg-item.active.dg-dim { opacity: 1; }
+.dg-main { flex: 1; min-width: 0; }
+.dg-title { font: 750 30px/1.05 var(--display); color: var(--fg); }
+.dg-meta { color: var(--muted); font-size: 14px; margin: 6px 0 18px; }
+.dg-body > * + * { margin-top: 22px; }
+.dg-spark { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin-top: 12px; }
+.dg-run { display: grid; grid-template-columns: minmax(140px, 1.4fr) 90px 70px 70px 70px minmax(90px, 1fr); column-gap: 14px; align-items: center; min-height: 36px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; color: var(--text); }
+.dg-run b { color: var(--fg); font-weight: 600; }
+.dg-run.dg-complete .dg-when::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 8px; background: var(--accent); }
+.dg-heads { min-height: 0; padding: 0 0 6px; border-top: 0; }
+.dg-dim-text { color: var(--muted); }
+.dg-boss.dg-dim .lt-head h4 { color: var(--muted); }
+.dg-creature { display: grid; grid-template-columns: minmax(160px, 2fr) 70px minmax(120px, 1.4fr) 56px minmax(120px, 1.4fr); column-gap: 14px; align-items: center; min-height: 36px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; color: var(--text); }
+.dg-creature b { color: var(--fg); font-weight: 600; }
+.dg-cname { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg-share { position: relative; display: flex; align-items: center; gap: 8px; }
+.dg-share i { display: block; height: 4px; background: var(--accent); min-width: 2px; }
+.dg-share em { font-style: normal; color: var(--muted); font-size: 12.5px; }
+.dg-bar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-bottom: 12px; }
+.dg-map { display: flex; gap: 20px; align-items: flex-start; }
+.dg-view { position: relative; flex: 1; min-width: 0; }
+.dg-canvas { width: 100%; aspect-ratio: 1002 / 668; display: block; background: #101012; border: 1px solid var(--line2); border-radius: 3px; cursor: crosshair; }
+.dg-credit { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+.dg-credit[hidden] { display: none; }
+.dg-side { width: 220px; flex: none; }
+.dg-pins { display: grid; gap: 1px; margin-top: 8px; }
+.dg-pins li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; color: var(--text); }
+.dg-pins b { color: var(--fg); font-weight: 600; font-size: 13px; }
+.dg-pin { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; font: 700 12px/1 var(--body); }
+.dg-pinname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.dg-legend { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 10px; }
+.dg-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 3px 9px; border: 1px solid var(--line2); border-left: 3px solid var(--c); border-radius: 3px; background: none; color: var(--text); font: 400 13px/1.3 var(--body); cursor: pointer; }
+.dg-chip:hover { border-color: var(--muted); border-left-color: var(--c); }
+.dg-chip b { color: var(--fg); font-weight: 600; }
+.dg-stage > p.dim { margin-top: 10px; }
+@media (max-width: 1100px) { .dg { flex-direction: column; } .dg-list { width: 100%; position: static; max-height: 240px; } .dg-map { flex-direction: column; } .dg-side { width: 100%; } }
