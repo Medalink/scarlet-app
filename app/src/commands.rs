@@ -873,6 +873,34 @@ pub async fn session_cards(
     .await
 }
 
+/// What the cards `session_cards` listed draw beyond their recaps, for the spans (`from`, `to`, ms, as the cards gave
+/// them) asked for and in that order. A span no listed session matches is left out; a session still open matches on
+/// its start alone, as its end moves.
+#[tauri::command]
+pub async fn session_extras(
+    app: AppHandle,
+    ch: Option<String>,
+    spans: Vec<(i64, i64)>,
+) -> Vec<crate::card_extras::CardExtras> {
+    blocking(move || {
+        let prefs = session_prefs(&app);
+        with_store(&app, |st| {
+            let c = ch.and_then(|n| st.char_index(&n));
+            let groups: Vec<_> = listed(st, &prefs, c, crate::run::now_ms()).collect();
+            spans
+                .iter()
+                .filter_map(|&(from, to)| {
+                    let group = groups
+                        .iter()
+                        .find(|g| g.from == from && (g.live || g.to == to))?;
+                    Some(crate::card_extras::extras_of(st, group, from, to))
+                })
+                .collect()
+        })
+    })
+    .await
+}
+
 #[derive(Serialize)]
 pub struct Poly {
     session: u32,

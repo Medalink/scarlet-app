@@ -22,6 +22,7 @@
     "allow-timeline",
     "allow-sessions",
     "allow-session-cards",
+    "allow-session-extras",
     "allow-goals",
     "allow-account-goals",
     "allow-session-list",

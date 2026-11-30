@@ -6,6 +6,7 @@ mod addon_sync;
 mod addons;
 mod agg;
 mod browse;
+mod card_extras;
 mod classpage;
 mod commands;
 mod discover;
@@ -126,6 +127,7 @@ fn main() {
             commands::timeline,
             commands::sessions,
             commands::session_cards,
+            commands::session_extras,
             commands::goals,
             commands::session_list,
             commands::map_list,

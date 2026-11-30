@@ -15,6 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "timeline",
             "sessions",
             "session_cards",
+            "session_extras",
             "session_list",
             "map_list",
             "map_data",

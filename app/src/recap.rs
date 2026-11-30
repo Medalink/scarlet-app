@@ -3,9 +3,11 @@
 
 use crate::session_groups::{SessionMode, groups};
 use crate::store::{Row, Store};
+pub use scarlet::goals::Rate;
 use scarlet::goals::{Goals, Pace, Row as Run};
 use scarlet::joins::Joins;
 use scarlet::recap::Tally;
+pub use scarlet::recap::{CardScan, Mate};
 use scarlet::recap::{Events, Facts, Rec};
 pub use scarlet::recap::{SessionRecap, Title};
 use std::iter::Peekable;
@@ -93,6 +95,24 @@ pub fn build_spans(st: &Store, ch: u32, spans: &[(i64, i64)]) -> Option<SessionR
 /// The recap a card of the sessions list draws, of character `ch` over `spans` (ms).
 pub fn lite_spans(st: &Store, ch: u32, spans: &[(i64, i64)]) -> Option<SessionRecap> {
     with_facts(st, ch, false, |f| scarlet::recap::lite(f, spans))
+}
+
+/// The route and the money that came in per bucket that a card of the sessions list draws, of character `ch` over
+/// `spans` (ms).
+pub fn card_scan(st: &Store, ch: u32, spans: &[(i64, i64)]) -> CardScan {
+    with_facts(st, ch, true, |f| scarlet::recap::card_scan(f, spans))
+}
+
+/// The players grouped with character `ch` over `spans` (ms).
+pub fn mates_of(st: &Store, ch: u32, spans: &[(i64, i64)]) -> Vec<Mate> {
+    with_facts(st, ch, false, |f| scarlet::recap::mates(f, spans))
+}
+
+/// The one rate the sessions list tells character `ch`'s run over `spans` (ms) by: the `xp_h` or `gold_h` pace of the
+/// session page.
+pub fn rate_of(st: &Store, ch: u32, spans: &[(i64, i64)]) -> Option<Rate> {
+    let run = with_facts(st, ch, false, |f| Run::of(f, spans))?;
+    goals(st, ch).rate(&run)
 }
 
 pub fn title_of(st: &Store, ch: u32, span: (i64, i64)) -> Title {
