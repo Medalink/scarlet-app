@@ -1,0 +1,170 @@
+// The Survey look: dark relief sheets drawn from a Ground (tools/terrain/ground.mjs).
+//
+// Light comes from the north-west with two fill lights. Land is a dark blue-grey that brightens with
+// height and shading, with contour lines every 10 and 50 yards; water is teal, deeper is darker, with a
+// bright shoreline. Where a building stands the roof is lifted a little, contour lines fade and the
+// walls get a light edge. A continent or the world (pixels of 8 yards or more) has no contour lines and no buildings.
+import { blur, gradient, percentile, roundHalfEven } from "./grid.mjs";
+import { isFar } from "./ground.mjs";
+
+export const OPEN_SEA = [5, 12, 19];
+
+const LAND = [0.95, 0.98, 1.07];
+const LINE = [0.86, 0.89, 0.96];
+const WALL = [0.78, 0.82, 0.92];
+const DEEP = [0.022, 0.044, 0.066];
+const SHALLOW = [0.05, 0.135, 0.175];
+const SHORE = [0.34, 0.6, 0.68];
+const FAR_DEEP = [0.02, 0.048, 0.076];
+const FAR_SHALLOW = [0.045, 0.15, 0.195];
+const FAR_SHORE = [0.38, 0.66, 0.74];
+
+const clip = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+function hillshade(gx, gy, zf, az, alt) {
+  const a = (az * Math.PI) / 180, e = (alt * Math.PI) / 180;
+  const sa = Math.sin(a), ca = Math.cos(a), se = Math.sin(e), ce = Math.cos(e);
+  return (x, y) => {
+    const nx = -x * zf, ny = -y * zf;
+    return (nx * sa * ce - ny * ca * ce + se) / Math.sqrt(nx * nx + ny * ny + 1);
+  };
+}
+
+function shading(h, w, ht, cell, zf) {
+  const gy = gradient(h, w, ht, cell, 0), gx = gradient(h, w, ht, cell, 1);
+  const main = hillshade(gx, gy, zf, 315, 45), fillA = hillshade(gx, gy, zf, 15, 50), fillB = hillshade(gx, gy, zf, 255, 50);
+  const base = 0.62 * Math.sin(Math.PI / 4) + 0.38 * Math.sin((50 * Math.PI) / 180);
+  const light = new Float32Array(h.length), slope = new Float32Array(h.length);
+  for (let i = 0; i < h.length; i++) {
+    light[i] = 0.62 * main(gx[i], gy[i]) + 0.19 * fillA(gx[i], gy[i]) + 0.19 * fillB(gx[i], gy[i]) - base;
+    slope[i] = Math.sqrt(gx[i] * gx[i] + gy[i] * gy[i]);
+  }
+  return { light, slope };
+}
+
+function contour(h, w, ht, cell, interval, width) {
+  const gy = gradient(h, w, ht, cell, 0), gx = gradient(h, w, ht, cell, 1);
+  const out = new Float32Array(h.length);
+  for (let i = 0; i < h.length; i++) {
+    const grad = (Math.sqrt(gx[i] * gx[i] + gy[i] * gy[i]) * cell) / interval + 1e-6;
+    const f = h[i] / interval;
+    const d = Math.abs(f - roundHalfEven(f)) / grad;
+    out[i] = clip(width / 2 + 0.5 - d, 0, 1) * clip(1.6 - grad * 1.3, 0, 1);
+  }
+  return out;
+}
+
+const edge = (mask, w, h) => {
+  const soft = blur(mask, w, h, 1);
+  const gy = gradient(soft, w, h, 1, 0), gx = gradient(soft, w, h, 1, 1);
+  return Float32Array.from(gx, (x, i) => clip(Math.sqrt(x * x + gy[i] * gy[i]) * 2.2, 0, 1));
+};
+
+const floatMask = (m) => Float32Array.from(m);
+
+const toBytes = (rgb) => {
+  const out = new Uint8Array((rgb.length / 3) * 4);
+  for (let i = 0, o = 0; i < rgb.length; i += 3, o += 4) {
+    out[o] = clip(rgb[i], 0, 1) * 255 + 0.5;
+    out[o + 1] = clip(rgb[i + 1], 0, 1) * 255 + 0.5;
+    out[o + 2] = clip(rgb[i + 2], 0, 1) * 255 + 0.5;
+    out[o + 3] = 255;
+  }
+  return out;
+};
+
+function wallLines(g, cover) {
+  const { width: w, height: h, raw } = g;
+  const wall = new Float32Array(w * h);
+  if (!raw) return wall;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!cover[i]) continue;
+      let lo = Infinity, hi = -Infinity;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const v = raw[clip(y + dy, 0, h - 1) * w + clip(x + dx, 0, w - 1)];
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
+      }
+      wall[i] = clip((hi - lo - 4) / 3, 0, 1) * cover[i];
+    }
+  }
+  return wall;
+}
+
+const landHeights = (g) => {
+  const land = [];
+  for (let i = 0; i < g.heights.length; i++) if (!g.water[i]) land.push(g.heights[i]);
+  return Float32Array.from(land);
+};
+
+/** RGBA bytes of the Survey look of a Ground. */
+export function survey(g) {
+  return isFar(g) ? surveyFar(g) : surveyTiles(g);
+}
+
+function surveyTiles(g) {
+  const { width: w, height: ht, cell, heights: h, water, depth } = g;
+  const n = w * ht;
+  const cover = blur(g.built, w, ht, 1);
+  const wall = wallLines(g, cover);
+  const built = g.raw !== null;
+  const { light, slope } = shading(h, w, ht, cell, 3.0);
+  const smooth = blur(h, w, ht, Math.max(2, roundHalfEven(40 / cell)));
+  const land = landHeights(g);
+  const lo = percentile(land, 1), hi = percentile(land, 99.7);
+  const calm = blur(h, w, ht, Math.max(1, roundHalfEven(4 / cell)));
+  const minor = contour(calm, w, ht, cell, 10, 0.9), major = contour(calm, w, ht, cell, 50, 1.5);
+  const shore = edge(floatMask(water), w, ht);
+  const soft = blur(floatMask(water), w, ht, 1);
+  const shelf = Float32Array.from(depth, (d) => -clip(d, 0, 30));
+  const bathy = contour(shelf, w, ht, cell, 5, 0.9);
+  const around = built ? blur(h, w, ht, roundHalfEven(60 / cell)) : null;
+  const rgb = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const e = clip((h[i] - lo) / (hi - lo), 0, 1);
+    const ridge = clip((h[i] - smooth[i]) / 14, -1, 1);
+    let lum = 0.15 + 0.13 * e ** 0.8 + 0.5 * clip(light[i], -0.34, 0.42) + 0.045 * ridge - 0.04 * clip(slope[i] * 1.2, 0, 1);
+    if (built) lum += cover[i] * (0.055 + 0.075 * clip((h[i] - around[i]) / 22, -1, 1));
+    lum = clip(lum, 0.03, 0.75);
+    const a = Math.max(minor[i] * (1 - 0.85 * cover[i]) * 0.2, major[i] * (1 - 0.6 * cover[i]) * 0.5) * (1 - soft[i]);
+    const wl = wall[i] * 0.42;
+    const d = clip(depth[i] / 26, 0, 1) ** 0.7;
+    const bath = bathy[i] * water[i] * (depth[i] < 29 ? 1 : 0) * (depth[i] > 1 ? 1 : 0);
+    const s = shore[i] * 0.85;
+    for (let k = 0; k < 3; k++) {
+      let v = lum * LAND[k];
+      v = v * (1 - a) + LINE[k] * a;
+      v = v * (1 - wl) + WALL[k] * wl;
+      const sea = SHALLOW[k] * (1 - d) + DEEP[k] * d + bath * 0.045;
+      v = v * (1 - soft[i]) + sea * soft[i];
+      rgb[i * 3 + k] = v * (1 - s) + SHORE[k] * s;
+    }
+  }
+  return toBytes(rgb);
+}
+
+function surveyFar(g) {
+  const { width: w, height: ht, cell, heights: h, water } = g;
+  const n = w * ht;
+  const { light } = shading(h, w, ht, cell, 4.0);
+  const peak = Math.max(percentile(landHeights(g), 99.8), 1e-6);
+  const soft = blur(floatMask(water), w, ht, 1);
+  const shore = edge(floatMask(water), w, ht);
+  const rgb = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const e = clip(h[i] / peak, 0, 1);
+    const lum = clip(0.24 + 0.16 * e ** 0.7 + 0.6 * clip(light[i], -0.3, 0.42), 0.05, 0.9);
+    const d = clip(-h[i] / 60, 0, 1);
+    const s = shore[i] * 0.7;
+    for (let k = 0; k < 3; k++) {
+      const sea = FAR_SHALLOW[k] * (1 - d) + FAR_DEEP[k] * d;
+      const v = lum * LAND[k] * (1 - soft[i]) + sea * soft[i];
+      rgb[i * 3 + k] = v * (1 - s) + FAR_SHORE[k] * s;
+    }
+  }
+  return toBytes(rgb);
+}
