@@ -525,7 +525,8 @@ fn overview_sync(app: AppHandle, ch: Option<String>) -> Option<CharOverview> {
             .get(c as usize)
             .into_iter()
             .flatten()
-            .find_map(|d| scarlet::import::read_view(d))
+            .filter_map(|d| scarlet::import::read_view(d))
+            .reduce(scarlet::import::View::merge)
             .or(ov.imported);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

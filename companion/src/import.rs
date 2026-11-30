@@ -475,6 +475,81 @@ pub struct View {
     pub days: Vec<Day>,
 }
 
+impl View {
+    /// One view of two folders' imported history, as `view_of` would build it from both: counts add up, the same
+    /// item or day adds up, and the newest rows win where the view keeps only some.
+    pub fn merge(mut self, other: View) -> View {
+        for s in other.sources {
+            if !self.sources.contains(&s) {
+                self.sources.push(s);
+            }
+        }
+        self.sources.sort();
+        self.first = match (self.first, other.first) {
+            (0, b) => b,
+            (a, 0) => a,
+            (a, b) => a.min(b),
+        };
+        self.last = self.last.max(other.last);
+        self.sales += other.sales;
+        self.sales_copper += other.sales_copper;
+        self.buys += other.buys;
+        self.buys_copper += other.buys_copper;
+        self.dropped.sales += other.dropped.sales;
+        self.dropped.buys += other.dropped.buys;
+        self.dropped.other += other.dropped.other;
+        self.dropped.gold += other.dropped.gold;
+        let mut gold: BTreeMap<i64, GoldPt> = BTreeMap::new();
+        for g in self.gold.into_iter().chain(other.gold) {
+            let day = g.t.div_euclid(86_400);
+            if gold.get(&day).is_none_or(|had| had.t <= g.t) {
+                gold.insert(day, g);
+            }
+        }
+        self.gold = gold.into_values().collect();
+        self.recent.extend(other.recent);
+        self.recent.sort_by_key(|r| std::cmp::Reverse(r.t));
+        self.recent.truncate(40);
+        let mut items: BTreeMap<i64, ItemPrice> = BTreeMap::new();
+        for i in self.items.into_iter().chain(other.items) {
+            match items.get_mut(&i.id) {
+                None => {
+                    items.insert(i.id, i);
+                }
+                Some(it) => {
+                    it.low = match (it.sold, i.sold) {
+                        (0, _) => i.low,
+                        (_, 0) => it.low,
+                        _ => it.low.min(i.low),
+                    };
+                    it.high = it.high.max(i.high);
+                    it.sold += i.sold;
+                    it.sold_copper += i.sold_copper;
+                    it.bought += i.bought;
+                    it.bought_copper += i.bought_copper;
+                }
+            }
+        }
+        let mut list: Vec<ItemPrice> = items.into_values().collect();
+        list.sort_by_key(|i| std::cmp::Reverse(i.sold_copper + i.bought_copper));
+        list.truncate(60);
+        self.items = list;
+        let mut days: BTreeMap<i64, Day> = BTreeMap::new();
+        for d in self.days.into_iter().chain(other.days) {
+            let day = days.entry(d.d).or_insert_with(|| Day {
+                d: d.d,
+                ..Day::default()
+            });
+            day.sold += d.sold;
+            day.sold_copper += d.sold_copper;
+            day.bought += d.bought;
+            day.bought_copper += d.bought_copper;
+        }
+        self.days = days.into_values().rev().take(90).collect();
+        self
+    }
+}
+
 pub struct Built {
     pub kept: Vec<Rec>,
     pub view: View,

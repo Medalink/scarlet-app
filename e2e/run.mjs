@@ -1453,6 +1453,10 @@ const CHECKS = [
       writeSplit(s.wow, "after", ctx.now, { guid: true });
       expectEqual("exit code of the export after the rename", exportSite(ctx, s).code, 0);
       expectEqual("the folders after the rename", characterFolders(s), [SPLIT.before, SPLIT.after]);
+      for (const [name, source, sales] of [[SPLIT.before, "OldSource", 11], [SPLIT.after, "NewSource", 22]]) {
+        fs.mkdirSync(path.join(s.out, name, "imports"), { recursive: true });
+        fs.writeFileSync(path.join(s.out, name, "imports", "view.json"), JSON.stringify({ sources: [source], sales, sales_copper: sales * 10000 }));
+      }
       fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "characters", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
       const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
       const roster = async () => JSON.parse(await app.evaluate(`(async () => { const r = await (await import("/bridge.js")).invoke("roster"); return JSON.stringify({ chars: r.chars.map((c) => ({ name: c.name, money: c.money, sessions: c.sessions.length, former: c.former ?? [] })), warband: r.warband }); })()`));
@@ -1469,6 +1473,8 @@ const CHECKS = [
         expectEqual("the characters after combining", one.chars.map((c) => [c.name, c.former]), [[SPLIT.after, [SPLIT.before]]]);
         expectEqual("the gold of every character after combining", one.chars.reduce((a, c) => a + (c.money ?? 0), 0), balance);
         expectEqual("the sessions of the combined character", one.chars[0].sessions, 3);
+        const imported = JSON.parse(await app.evaluate(`(async () => JSON.stringify((await (await import("/bridge.js")).invoke("overview", { ch: ${JSON.stringify(SPLIT.after)} }))?.ov?.imported ?? null))()`));
+        expectEqual("the imported history of both folders on the combined character", [imported?.sources, imported?.sales, imported?.sales_copper], [["NewSource", "OldSource"], 33, 330000]);
         expectEqual("the book of joined names", JSON.parse(read(path.join(s.out, "characters.json"))).joined, { [SPLIT.before]: SPLIT.after });
         expectEqual("the folders after combining", characterFolders(s), [SPLIT.before, SPLIT.after]);
         await open(app, "characters", new RegExp(SPLIT.after.split("-")[0]));
