@@ -2208,6 +2208,26 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the Co-Pilot's rested panel takes the newest of RX, RO and RS and is dated by the line it used, and a run left open is not live while no game runs",
+    async run(ctx) {
+      const app = await pilotApp(ctx);
+      await open(app, "copilot", /Run time/);
+      await app.until(`/Rested/.test(${BODY})`, "the rested panel");
+      const page = await app.evaluate(`(() => {
+        const panel = [...document.querySelectorAll("#body .panel")].find((p) => p.querySelector("h3")?.textContent === "Rested");
+        return { rested: panel.innerText.replace(/\\s+/g, " ").trim(), at: Number(panel.querySelector("time")?.dataset.ago), status: document.querySelector("#body .cp-status").innerText.replace(/\\s+/g, " ").trim(), live: document.querySelectorAll("#body .cp-status.live").length };
+      })()`);
+      expectMatch("the rested panel", page.rested, /^Rested Not resting 900 rested XP of 3,600 \(25%\) Recorded /);
+      expectNoMatch("the rested panel keeps no figure of an older logout", page.rested, /400/);
+      const newest = PILOT.sessions[PILOT.sessions.length - 1];
+      expectEqual("the rested panel is dated by the RX line", page.at, (newest.start + 300) * 1000);
+      expectMatch("a run left open", page.status, /^Last run ended /);
+      expectEqual("the live mark on a run left open", page.live, 0);
+      await app.screenshot(path.join(ctx.dir, "copilot-pilot-rested.png"));
+    },
+  },
+  {
+    lane: "app",
     name: "the run summary shows the run around a session",
     async run(ctx) {
       const app = running(ctx);

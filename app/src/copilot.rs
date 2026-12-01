@@ -4,7 +4,7 @@
 use crate::commands::{state, with_store};
 use crate::feats::LocalFeat;
 use crate::recap;
-use crate::session_groups::{RUN_GAP_MS, SessionMode, groups};
+use crate::session_groups::{SessionMode, groups};
 use crate::store::Store;
 use scarlet::agg::net_copper;
 use scarlet::featscore;
@@ -30,6 +30,7 @@ struct Run {
     from: i64,
     to: i64,
     seconds: i64,
+    since: Option<i64>,
 }
 
 #[derive(Serialize, Default)]
@@ -140,12 +141,17 @@ fn rest_of(st: &Store, ch: u32) -> (Option<Rest>, String) {
     let mut class_file = String::new();
     let mut found_class = false;
     for r in st.events.iter().rev().filter(|r| r.ch == ch) {
+        let before = (rest.resting, rest.rested_xp);
         match r.code.as_str() {
             "RS" if rest.resting.is_none() => {
                 rest.resting = Some(r.fields.first().is_some_and(|f| f == "1"))
             }
-            "RX" if rest.rested_xp.is_none() && r.fields.first().is_some_and(|f| f == "0") => {
-                rest.rested_xp = Some(0)
+            "RX" if rest.rested_xp.is_none() => {
+                rest.rested_xp = match r.fields.first().map(String::as_str) {
+                    Some("1") => field_i64(&r.fields, 1),
+                    Some("0") => Some(0),
+                    _ => None,
+                }
             }
             "RO" => {
                 if rest.rested_xp.is_none() {
@@ -169,7 +175,7 @@ fn rest_of(st: &Store, ch: u32) -> (Option<Rest>, String) {
             }
             _ => continue,
         }
-        if rest.at == 0 {
+        if rest.at == 0 && before != (rest.resting, rest.rested_xp) {
             rest.at = r.ms;
         }
         if found_class
@@ -204,6 +210,16 @@ fn wow_running(app: &AppHandle) -> bool {
         > 0
 }
 
+fn open_since(st: &Store, ch: u32) -> Option<i64> {
+    st.events
+        .iter()
+        .rev()
+        .filter(|r| r.ch == ch)
+        .find(|r| r.code == "S" || r.code == "ES")
+        .filter(|r| r.code == "S")
+        .map(|r| r.ms)
+}
+
 fn build(st: &Store, ch: u32, running: bool, now: i64) -> Option<Copilot> {
     let runs = groups(st, SessionMode::Auto, &[], Some(ch), 0);
     let (this, before) = runs.split_first()?;
@@ -216,15 +232,17 @@ fn build(st: &Store, ch: u32, running: bool, now: i64) -> Option<Copilot> {
     let curve = curve_of(st, ch, this.from, this.to);
     let (ghost, axis) = usual_run(&before, curve.len());
     let (rest, class_file) = rest_of(st, ch);
+    let since = open_since(st, ch).filter(|_| running);
     let scored = featscore::score(&recap::tallies(st, ch));
     Some(Copilot {
         character: st.chars.get(ch as usize)?.clone(),
         class_file,
-        live: running && now <= this.to + RUN_GAP_MS,
+        live: since.is_some(),
         run: Run {
             from: this.from,
             to: this.to,
             seconds: this.played(),
+            since,
         },
         paces: recap::paces(st, ch, &spans),
         curve,

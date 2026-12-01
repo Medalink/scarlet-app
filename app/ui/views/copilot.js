@@ -53,7 +53,7 @@ function head(m) {
   const who = el("div", "cp-who");
   who.append(elText("b", "", displayName(m.character)));
   const status = el("span", `cp-status${m.live ? " live" : ""}`);
-  status.innerHTML = m.live ? `<span class="sc-dot"></span>Live` : stampHtml(m.run.to, "Last run ended ");
+  status.innerHTML = m.live ? `<span class="sc-dot"></span>${stampHtml(m.run.to, "In progress, updated at your last reload, ")}` : stampHtml(m.run.to, "Last run ended ");
   who.append(status);
   row.append(who);
   if (SOLO) {
@@ -75,11 +75,13 @@ function head(m) {
 }
 
 function runSeconds(m) {
-  return m.live ? Math.max(m.run.seconds, (Date.now() - m.run.from) / 1000) : m.run.seconds;
+  if (!m.live) return m.run.seconds;
+  const closed = Math.max(0, m.run.seconds - (m.run.to - m.run.since) / 1000);
+  return closed + (Date.now() - m.run.since) / 1000;
 }
 
 function tileGrid(m) {
-  const time = tile("Run time", dur(runSeconds(m)), m.live ? "Running now" : stamp(m.run.from, "Started "), { size: "xl" });
+  const time = tile("Run time", dur(runSeconds(m)), stamp(m.live ? m.run.since : m.run.from, "Started "), { size: "xl" });
   time.classList.add("cp-time");
   const pace = paceTiles(m.paces, m.run.seconds, { keys: PACE_KEYS });
   return tiles([time, ...(pace ? [...pace.children] : [])].map((t) => {
