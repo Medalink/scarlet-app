@@ -10,10 +10,11 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { AROUND } from "../app/ui/around.js";
 import { launch } from "./cdp.mjs";
 import { impactChecks } from "./impact-checks.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, SHEETS, sheetSpan, writeSheets, DELVE, DEADMINES, writeDungeons } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, DELVE, DEADMINES, writeDungeons } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const debugDir = (crate) => path.join(path.resolve(process.env.CARGO_TARGET_DIR || path.join(REPO, crate, "target")), "debug");
@@ -2278,7 +2279,7 @@ const CHECKS = [
   },
   {
     lane: "app",
-    name: "a route card draws its map's art in proportion for a long route, a short one, a square map and a map with art in the maps folder only",
+    name: "a route card draws its map's art and the land around it in proportion for a long route, a short one, one in a corner, one as tall as its map, a square map, a city inside a building and a map with art in the maps folder only, and every card of the Sessions list fills its box with art",
     async run(ctx) {
       const s = ctx.site.sheets;
       fs.mkdirSync(s.home, { recursive: true });
@@ -2294,6 +2295,10 @@ const CHECKS = [
           [1, "short", ELWYNN, [0.421, 0.658]],
           [2, "square", 1463, [0.5, 0.5]],
           [3, "folder", FOLDER_MAP, [0.3, 0.4]],
+          [4, "corner", ELWYNN, [0.01, 0.01]],
+          [5, "tall", ELWYNN, null],
+          [6, "tall-square", 1463, null],
+          [7, "indoor", IRONFORGE, null],
         ];
         for (const [n, label, map, start] of cards) {
           const [from, to] = sheetSpan(n);
@@ -2316,11 +2321,63 @@ const CHECKS = [
             const miss = start && Math.hypot(drawn.left + start[0] * drawn.width - (ring.left + ring.width / 2), drawn.top + start[1] * drawn.height - (ring.top + ring.height / 2));
             return { map: node.dataset.map, widths: drawn.width / frame.width, shape: drawn.width / drawn.height / (img.naturalWidth / img.naturalHeight), miss };
           })()`);
+          const near = await app.evaluate(`(async () => {
+            const card = document.querySelector("#body .recap-route svg.sc-svg");
+            const node = card.querySelector("image[data-around]");
+            if (!node) return null;
+            const img = new Image();
+            img.src = node.getAttribute("href");
+            await img.decode();
+            const a = node.getBoundingClientRect();
+            const m = card.querySelector("image[data-map]").getBoundingClientRect();
+            const frame = card.getBoundingClientRect();
+            return {
+              covers: a.left <= frame.left + 1 && a.top <= frame.top + 1 && a.right >= frame.right - 1 && a.bottom >= frame.bottom - 1,
+              under: a.left < m.left && a.top < m.top && a.right > m.right && a.bottom > m.bottom,
+              wide: a.width / a.height,
+              down: a.height / m.height,
+              shape: a.width / a.height / (img.naturalWidth / img.naturalHeight),
+            };
+          })()`);
+          if (map === FOLDER_MAP) expectEqual(`the land around the ${label} route's art, a map without a dark sheet`, near, null);
+          else {
+            if (!near) throw mismatch(`the land around the ${label} route's art`, "drawn under the map's art", "no image of it");
+            expectEqual(`the land around the ${label} route's art covers the whole card`, near.covers && near.under, true);
+            if (Math.abs(near.down - AROUND.down) > 0.01 || Math.abs(near.wide - AROUND.shape) > 0.01) throw mismatch(`how many times the height of the ${label} route's art the land around it is drawn, and its width over its height`, `${AROUND.down} and ${AROUND.shape}`, `${near.down.toFixed(2)} and ${near.wide.toFixed(2)}`);
+            if (Math.abs(near.shape - 1) > 0.02) throw mismatch(`the land around the ${label} route's art against the shape of its picture`, "the same shape", near.shape.toFixed(3));
+          }
           expectEqual(`the map of the ${label} route's art`, art.map, String(map));
           if (start && art.miss > 2) throw mismatch(`how far in pixels the ${label} route's start sits from its place on the map's art`, "2 or fewer", art.miss.toFixed(1));
           if (art.widths > 9) throw mismatch(`how many card widths wide the ${label} route's art is drawn`, "9 or fewer", art.widths.toFixed(1));
           if (Math.abs(art.shape - 1) > 0.02) throw mismatch(`the ${label} route's art against the shape of its picture`, "the same shape", art.shape.toFixed(3));
           await app.screenshot(path.join(ctx.dir, `route-${label}.png`));
+        }
+        await app.evaluate(`location.hash = "sessions"`);
+        await app.until(`document.querySelectorAll("#body .sb .sb-route image[data-map]").length === ${cards.length}`, "the Sessions list draws the art of every card's route", 15000);
+        await app.screenshot(path.join(ctx.dir, "sessions-list.png"));
+        const bands = await app.evaluate(`[...document.querySelectorAll("#body .sb")].map((card) => {
+          const box = card.querySelector(".sb-map").getBoundingClientRect();
+          const art = card.querySelector(".sb-route image[data-map]");
+          const images = [...card.querySelectorAll(".sb-route image")].map((n) => n.getBoundingClientRect());
+          const route = [...card.querySelectorAll(".sb-route .rt-line polyline, .sb-route .rt-end")].map((n) => n.getBoundingClientRect());
+          return {
+            map: art?.dataset.map ?? null,
+            hero: card.classList.contains("hero"),
+            size: [Math.round(box.width), Math.round(box.height)],
+            blank: { left: Math.min(...images.map((r) => r.left)) - box.left, top: Math.min(...images.map((r) => r.top)) - box.top, right: box.right - Math.max(...images.map((r) => r.right)), bottom: box.bottom - Math.max(...images.map((r) => r.bottom)) },
+            whole: route.length > 0 && route.every((r) => r.left >= box.left && r.right <= box.right && r.top >= box.top),
+            clear: box.bottom - Math.max(...route.map((r) => r.bottom)),
+          };
+        })`);
+        expectEqual("cards in the Sessions list", bands.length, cards.length);
+        for (const band of bands) {
+          const what = `the ${band.hero ? "hero" : "small"} card of map ${band.map}`;
+          const [wide, high] = band.hero ? [350, 212] : [270, 108];
+          if (band.size[0] !== wide || Math.abs(band.size[1] - high) > 4) throw mismatch(`the size of ${what}`, `${wide} by ${high} give or take 4`, band.size.join(" by "));
+          if (band.map === String(FOLDER_MAP)) continue;
+          for (const [side, gap] of Object.entries(band.blank)) if (gap > 0.5) throw mismatch(`how many pixels of ${what} are blank on its ${side}`, "none", gap.toFixed(1));
+          expectEqual(`the route of ${what} is whole inside its box`, band.whole, true);
+          if (band.clear < 20) throw mismatch(`how many pixels the route of ${what} stays above the bottom of its box`, "20 or more, for the zone label", band.clear.toFixed(1));
         }
         expectEqual("exceptions, console errors and failed requests", app.problems, []);
       } finally {
@@ -2457,6 +2514,32 @@ const CHECKS = [
       })()`;
       await app.until(`${covered} > 0.5`, "the Map view draws art over most of its canvas", 15000);
       await app.screenshot(path.join(ctx.dir, "map-art.png"));
+      await app.evaluate(`(() => {
+        window.__drawn = [];
+        const real = CanvasRenderingContext2D.prototype.drawImage;
+        CanvasRenderingContext2D.prototype.drawImage = function (img, x, y, w, h) {
+          if (this.canvas.id === "map-canvas" && img.width > 100) window.__drawn.push([x, y, w, h, img.width / img.height]);
+          return real.apply(this, arguments);
+        };
+      })()`);
+      const frames = `(async () => {
+        window.__drawn = [];
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const c = document.querySelector("#map-canvas");
+        const covers = (d) => d[0] <= 1 && d[1] <= 1 && d[0] + d[2] >= c.width - 1 && d[1] + d[3] >= c.height - 1;
+        const last = window.__drawn.slice(-2);
+        return { count: window.__drawn.length, main: last.at(-1), under: last.length > 1 ? last[0] : null, mainCovers: last.length ? covers(last.at(-1)) : null, underCovers: last.length > 1 ? covers(last[0]) : null };
+      })()`;
+      let seen = null;
+      for (let i = 0; i < 10; i++) {
+        await app.evaluate(`document.querySelector('#body .map-zoom button[aria-label="Zoom out"]').click()`);
+        seen = await app.evaluate(frames);
+        if (seen.mainCovers === false) break;
+      }
+      if (seen.mainCovers !== false) throw mismatch("zooming out of the Map view", "the map's art ends inside the canvas", JSON.stringify(seen));
+      if (!seen.under) throw mismatch("the land around the map's art in the Map view", "drawn under the map's art", "no image of it");
+      if (!seen.underCovers) throw mismatch("the canvas past the map's art in the Map view", "covered by the land around it", JSON.stringify(seen.under));
+      await app.screenshot(path.join(ctx.dir, "map-around.png"));
     },
   },
   {

@@ -1,7 +1,7 @@
 // Sessions: one card for each session of the chosen kind, newest first. A card opens the recap of its time range.
 
 import { invoke, el, elText, state, sessionBand, wireTips, dayHeading, clockTime, dayTime } from "../lib.js";
-import { renderRecaps, sheetAddress } from "./recap.js";
+import { renderRecaps, sheetArt } from "./recap.js";
 import { linkPrompt } from "../link.js";
 
 const PAGE = 40;
@@ -85,7 +85,7 @@ async function extrasOf(page) {
 function mapArt() {
   const sheets = new Map();
   return (map) => {
-    if (!sheets.has(map)) sheets.set(map, sheetAddress(map).catch(() => null));
+    if (!sheets.has(map)) sheets.set(map, sheetArt(map).catch(() => null));
     return sheets.get(map);
   };
 }
@@ -110,7 +110,7 @@ async function draw(body, hash) {
   const add = (extras) => {
     for (const [i, c] of cards.slice(count, count + PAGE).entries()) {
       const onOpen = () => window.__nav(`sessions/${c.from}-${c.to}`);
-      list.append(c.recap ? sessionBand(c, extras.get(spanKey(c.from, c.to)) ?? null, { hero: count + i === 0, who: !state.ch, art, onOpen }) : liveCard(c, onOpen));
+      list.append(c.recap ? sessionBand(c, extras.get(spanKey(c.from, c.to)) ?? null, { hero: count + i === 0, who: !state.ch, art, around: true, onOpen }) : liveCard(c, onOpen));
     }
     count = Math.min(cards.length, count + PAGE);
     more.textContent = `Show more (${cards.length - count} left)`;

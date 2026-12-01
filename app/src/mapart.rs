@@ -93,14 +93,20 @@ pub fn dark_sheets(app: &AppHandle) -> std::collections::HashSet<u32> {
 }
 
 /// A map's pre-rendered dark sheet from the app's `dark` resource folder; empty when the folder has
-/// none, and the view then draws the sheet itself from whichever art it has.
+/// none, and the view then draws the sheet itself from whichever art it has. With `around` it is the
+/// sheet of the land around the map (`<map>-around.webp`), empty for a map without one.
 #[tauri::command(async)]
-pub fn map_image_dark(app: AppHandle, map: u32) -> tauri::ipc::Response {
+pub fn map_image_dark(app: AppHandle, map: u32, around: Option<bool>) -> tauri::ipc::Response {
+    let name = if around.unwrap_or(false) {
+        format!("{map}-around.webp")
+    } else {
+        format!("{map}.webp")
+    };
     let bytes = app
         .path()
         .resource_dir()
         .ok()
-        .map(|d| d.join("dark").join(format!("{map}.webp")))
+        .map(|d| d.join("dark").join(name))
         .and_then(|p| std::fs::read(p).ok());
     tauri::ipc::Response::new(bytes.unwrap_or_default())
 }

@@ -8,6 +8,7 @@ import { BY_KEY } from "./feats-catalog.js";
 import { counted } from "./motion.js";
 import { CLASS_COLOR } from "./tiers.js";
 import { clockTime, dayHeading, hourName, shortDay } from "./dates.js";
+import { aroundRect } from "./around.js";
 
 const HALF_MILE_YD = 880;
 const YARDS_PER_MILE = 1760;
@@ -394,10 +395,12 @@ let routes = 0;
  * and a diamond at each level. With `reveal` the path draws itself start to end when the page plays. `route.sheet` is
  * the shape the addon reads: x, y pairs with the long side at 1000 and y up, `aspect` (width over height), `breaks`
  * (the 1-based point where each leg after the first starts) and `air` (true at a point reached by a flight). With
- * `art` (`map => Promise<image address | null>`) and `sheet.map` and `sheet.frame` (the part of the map's picture the
- * sheet shows, as fractions of it), the map's picture is drawn behind the path.
+ * `art` (`map => Promise<{ href, around, dark } | null>`: the address of the map's picture, of the picture of the land
+ * around it or null, and whether it is the shipped dark sheet) and `sheet.map` and `sheet.frame` (the part of the map's
+ * picture the sheet shows, as fractions of it), the map's picture is drawn behind the path. With `around` the land
+ * around the picture is drawn under it, wherever the card reaches past it.
  */
-export function routeCard(route, { levels = [], height = 356, reveal = false, art = null } = {}) {
+export function routeCard(route, { levels = [], height = 356, reveal = false, art = null, around = false } = {}) {
   const W = 640;
   const H = height;
   const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", class: "sc-svg", preserveAspectRatio: "xMidYMid slice" });
@@ -420,15 +423,22 @@ export function routeCard(route, { levels = [], height = 356, reveal = false, ar
     const fullW = boxW / (fx1 - fx0);
     const fullH = boxH / (fy1 - fy0);
     art(sheet.map)
-      .then((href) => {
-        if (!href) return;
-        const image = svg("image", { href, x: ox - fx0 * fullW, y: oy - fy0 * fullH, width: fullW, height: fullH, preserveAspectRatio: "none", "data-map": sheet.map });
-        backdrop.append(image);
+      .then((found) => {
+        if (!found) return;
+        placeArt(backdrop, found, { x: ox - fx0 * fullW, y: oy - fy0 * fullH, width: fullW, height: fullH }, sheet.map, around);
       })
       .catch(() => {});
   }
   drawPath(root, sheet, { ox, oy, boxH, unit, levels, mask: reveal ? [W, H] : null });
   return root;
+}
+
+function placeArt(backdrop, found, rect, map, around) {
+  if (around && found.around) {
+    const a = aroundRect(rect);
+    backdrop.append(svg("image", { href: found.around, x: a.x, y: a.y, width: a.width, height: a.height, preserveAspectRatio: "none", "data-around": map }));
+  }
+  backdrop.append(svg("image", { href: found.href, ...rect, preserveAspectRatio: "none", "data-map": map }));
 }
 
 function drawPath(root, sheet, { ox, oy, boxH, unit, levels, k = 1, mask = null }) {
@@ -501,12 +511,61 @@ const ZONE_LABEL_STRIP = 26;
  * cover the band, with no route on it. `map` is what
  * `session_extras` answers (`sheet` fields plus `levels`, each level-up as a fraction of the session); `art` is as in
  * `routeCard`. `size` is the width and height the card shows it at, to keep the marks at their size on screen.
+ * With `around` and a shipped dark sheet that has a sheet of the land around it, the view has the card's own shape, is
+ * centred on the route and stays inside that land, so the card has no blank side; it is drawn once both pictures are
+ * in, so it does not jump. Other art, and a card with no art, are cropped to the route as before.
  */
-export function routeBand(map, { art = null, size = [270, 120] } = {}) {
+export function routeBand(map, { art = null, around = false, size = [270, 120] } = {}) {
   const root = svg("svg", { preserveAspectRatio: "xMidYMid meet", class: "sb-route" });
   const backdrop = svg("g", { class: "rt-art" });
   root.append(backdrop);
   if (!map?.points) return root;
+  const [fx0, fy0, fx1, fy1] = map.frame ?? [];
+  if (around && art && map.map && fx1 > fx0 && fy1 > fy0 && map.points.length >= 4) {
+    art(map.map)
+      .catch(() => null)
+      .then((found) => (found?.dark && found.around ? filledBand(root, backdrop, map, found, size) : plainBand(root, backdrop, map, { art: found ? async () => found : null, size })));
+    return root;
+  }
+  plainBand(root, backdrop, map, { art, size });
+  return root;
+}
+
+function filledBand(root, backdrop, map, found, size) {
+  const aspect = map.aspect || 1;
+  const boxW = aspect >= 1 ? 1000 : 1000 * aspect;
+  const boxH = boxW / aspect;
+  const [fx0, fy0, fx1, fy1] = map.frame;
+  const sheet = { x: (-fx0 * boxW) / (fx1 - fx0), y: (-fy0 * boxH) / (fy1 - fy0), width: boxW / (fx1 - fx0), height: boxH / (fy1 - fy0) };
+  const reach = aroundRect(sheet);
+  const xs = [];
+  const ys = [];
+  for (let i = 0; i + 1 < map.points.length; i += 2) {
+    xs.push(map.points[i]);
+    ys.push(boxH - map.points[i + 1]);
+  }
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const pad = 46;
+  const [cw, ch] = size;
+  const rim = 9;
+  const room = ch - ZONE_LABEL_STRIP;
+  const k = Math.max((x1 - x0 + 2 * pad) / cw, (y1 - y0 + 2 * pad) / room, (x1 - x0) / (cw - 2 * rim), (y1 - y0) / (room - 2 * rim));
+  const vw = k * cw;
+  const vh = k * ch;
+  const within = (at, len, lo, span) => (len >= span ? lo + (span - len) / 2 : Math.min(Math.max(at, lo), lo + span - len));
+  const vx = within((x0 + x1) / 2 - vw / 2, vw, reach.x, reach.width);
+  const aboveStrip = vh - ZONE_LABEL_STRIP * k;
+  const routeMeetsStrip = y1 - aboveStrip;
+  const lowestInsideArt = reach.y + reach.height - vh;
+  const centred = within((y0 + y1) / 2 - aboveStrip / 2, vh, reach.y, reach.height);
+  const vy = Math.max(centred, Math.min(routeMeetsStrip + rim * k, Math.max(lowestInsideArt, routeMeetsStrip)));
+  root.setAttribute("preserveAspectRatio", "xMidYMid slice");
+  root.setAttribute("viewBox", `${vx.toFixed(1)} ${vy.toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
+  placeArt(backdrop, found, sheet, map.map, true);
+  drawPath(root, map, { ox: 0, oy: 0, boxH, unit: 1, levels: (map.levels ?? []).map((frac) => ({ frac })), k });
+}
+
+function plainBand(root, backdrop, map, { art, size }) {
   const aspect = map.aspect || 1;
   const boxW = aspect >= 1 ? 1000 : 1000 * aspect;
   const boxH = boxW / aspect;
@@ -515,7 +574,7 @@ export function routeBand(map, { art = null, size = [270, 120] } = {}) {
     root.setAttribute("preserveAspectRatio", "xMidYMid slice");
     root.setAttribute("viewBox", `0 0 ${boxW.toFixed(1)} ${boxH.toFixed(1)}`);
   } else if (map.points.length < 4) {
-    return root;
+    return;
   } else {
     const pad = 46;
     const xs = [];
@@ -537,14 +596,12 @@ export function routeBand(map, { art = null, size = [270, 120] } = {}) {
     const fullW = boxW / (fx1 - fx0);
     const fullH = boxH / (fy1 - fy0);
     art(map.map)
-      .then((href) => {
-        if (!href) return;
-        backdrop.append(svg("image", { href, x: -fx0 * fullW, y: -fy0 * fullH, width: fullW, height: fullH, preserveAspectRatio: "none", "data-map": map.map }));
+      .then((found) => {
+        if (found) placeArt(backdrop, found, { x: -fx0 * fullW, y: -fy0 * fullH, width: fullW, height: fullH }, map.map, false);
       })
       .catch(() => {});
   }
   if (map.points.length) drawPath(root, map, { ox: 0, oy: 0, boxH, unit: 1, levels: (map.levels ?? []).map((frac) => ({ frac })), k });
-  return root;
 }
 
 /**
@@ -652,7 +709,7 @@ function rateBlock(rate, bars) {
  * entry of `session_extras` (`null` draws the card without the route, the cast and the mates). `hero` makes it taller;
  * `art` is as in `routeCard`; `who` shows the character names; `onOpen` makes the whole card a link.
  */
-export function sessionBand(card, extras, { hero = false, who = true, onOpen = null, art = null } = {}) {
+export function sessionBand(card, extras, { hero = false, who = true, onOpen = null, art = null, around = false } = {}) {
   const r = card.recap;
   const root = el(onOpen ? "a" : "div", `sb${hero ? " hero" : ""}`);
   if (onOpen) {
@@ -665,7 +722,7 @@ export function sessionBand(card, extras, { hero = false, who = true, onOpen = n
   const zones = new Set((r.zones ?? []).map((z) => z.name));
   const more = Math.max(0, zones.size - 1);
   const map = el("div", "sb-map");
-  map.append(routeBand(extras?.map ?? null, { art, size: hero ? [350, 212] : [270, 108] }));
+  map.append(routeBand(extras?.map ?? null, { art, around, size: hero ? [350, 212] : [270, 108] }));
   const zone = elText("span", "sb-zone", r.zone);
   if (more) zone.append(elText("i", "", `+${more} ${more === 1 ? "zone" : "zones"}`));
   map.append(zone);

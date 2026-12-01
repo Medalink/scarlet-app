@@ -8,6 +8,7 @@
 import { invoke, el, dur, esc, PALETTE, state, openmapMissing } from "../lib.js";
 import { mergeLabels, drawLabels, drawLayers, drawMark, LAYERS } from "./mapstyle.js";
 import { surveyArt, restyle } from "./mapart.js";
+import { aroundRect } from "../around.js";
 import { placesScope } from "./professions.js";
 
 const CREDIT = "Map art © Blizzard Entertainment, read from your OpenMap install";
@@ -217,11 +218,12 @@ export async function render(body, sub) {
         bmp.close();
         return keep(key, { img: await createImageBitmap(img), asp, source: "openmap" });
       }
-      const found = await surveyArt(map, openmap);
+      const found = await surveyArt(map, openmap, { around: true });
       if (!found) return null;
       if (found.source === "dark") {
         const bmp = await createImageBitmap(new Blob([found.raw]));
-        return keep(key, { img: bmp, asp: bmp.height / bmp.width, source: "dark" });
+        const around = found.around ? await createImageBitmap(new Blob([found.around])).catch(() => null) : null;
+        return keep(key, { img: bmp, around, asp: bmp.height / bmp.width, source: "dark" });
       }
       const { sheet, asp } = await restyle(found.raw, found.source, map);
       // A bitmap stays on the GPU, so redraws while moving do not upload the pixels again.
@@ -236,6 +238,7 @@ export async function render(body, sub) {
     while (styled.size > KEEP) {
       const [old, gone] = styled.entries().next().value;
       gone.img.close();
+      gone.around?.close();
       styled.delete(old);
     }
     return found;
@@ -344,6 +347,10 @@ export async function render(body, sub) {
     const Y = (y) => (y - view.y) * sy;
     if (art) {
       ctx.imageSmoothingQuality = moving ? "low" : "high";
+      if (art.around) {
+        const a = aroundRect({ x: 0, y: 0, width: 100, height: 100 * art.asp });
+        ctx.drawImage(art.around, X(a.x), Y(a.y), X(a.x + a.width) - X(a.x), Y(a.y + a.height) - Y(a.y));
+      }
       ctx.drawImage(art.img, X(0), Y(0), X(100) - X(0), Y(100 * art.asp) - Y(0));
     }
     if (look === "survey" && art) {

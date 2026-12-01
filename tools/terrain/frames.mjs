@@ -50,3 +50,10 @@ export function sheetFor(table, id, width = 0) {
   const [w, h] = sheetSize(frame.xNorth - frame.xSouth, frame.yWest - frame.yEast, width);
   return { id, width: w, height: h, frames: [frame] };
 }
+
+/** A frame grown `across` times in width (west to east) and `down` times in height (north to south) about its centre, with no zone of its own. */
+export function grownFrame(frame, { across, down }) {
+  const x = (frame.xNorth + frame.xSouth) / 2, y = (frame.yWest + frame.yEast) / 2;
+  const hx = ((frame.xNorth - frame.xSouth) / 2) * down, hy = ((frame.yWest - frame.yEast) / 2) * across;
+  return { ...frame, zone: 0, xNorth: x + hx, xSouth: x - hx, yWest: y + hy, yEast: y - hy };
+}

@@ -13,11 +13,12 @@ async function fetchArt(cmd, map, extra) {
 /**
  * The bytes of the art the survey look draws a map from, and where they came from, or null when no source has the
  * map. The shipped dark sheet comes first, then OpenMap (when it is the chosen art and installed) and the `maps`
- * folder in that order, or the `maps` folder and then OpenMap.
+ * folder in that order, or the `maps` folder and then OpenMap. With `around`, a shipped dark sheet also carries
+ * `around`, the bytes of the sheet of the land around the map, or null when the map has none.
  */
-export async function surveyArt(map, openmap) {
+export async function surveyArt(map, openmap, { around = false } = {}) {
   const dark = await fetchArt("map_image_dark", map);
-  if (dark) return { raw: dark, source: "dark" };
+  if (dark) return { raw: dark, source: "dark", around: around ? await fetchArt("map_image_dark", map, { around: true }) : null };
   for (const source of openmap ? ["openmap", "legacy"] : ["legacy", "openmap"]) {
     const raw = source === "openmap" ? await fetchArt("map_image_openmap", map, { land: true }) : await fetchArt("map_image", map);
     if (raw) return { raw, source };

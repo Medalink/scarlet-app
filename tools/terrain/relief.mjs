@@ -112,14 +112,25 @@ const landKeep = (g, keep, i) => {
 };
 
 /**
- * RGBA bytes of the Survey look of a Ground. Land outside the zone (Ground.own) keeps `keep` (0 to 1) of
- * its contrast against one flat land tone; with `keep` 1 or no zone the whole sheet is drawn at full strength.
+ * The land tone range of a Ground: { lo, hi } in yards for the tile look, { peak } for the far look. A Ground
+ * drawn next to another passes the other's range to `survey` to share its tones.
  */
-export function survey(g, keep = 1) {
-  return isFar(g) ? surveyFar(g, keep) : surveyTiles(g, keep);
+export function toneOf(g) {
+  if (isFar(g)) return { peak: Math.max(percentile(landHeights(g), 99.8), 1e-6) };
+  const land = landHeights(g);
+  return { lo: percentile(land, 1), hi: percentile(land, 99.7) };
 }
 
-function surveyTiles(g, keep) {
+/**
+ * RGBA bytes of the Survey look of a Ground. Land outside the zone (Ground.own) keeps `keep` (0 to 1) of
+ * its contrast against one flat land tone; with `keep` 1 or no zone the whole sheet is drawn at full strength.
+ * `tone` (from `toneOf`) replaces the Ground's own land tone range.
+ */
+export function survey(g, keep = 1, tone = toneOf(g)) {
+  return isFar(g) ? surveyFar(g, keep, tone) : surveyTiles(g, keep, tone);
+}
+
+function surveyTiles(g, keep, tone) {
   const { width: w, height: ht, cell, heights: h, water, depth } = g;
   const n = w * ht;
   const cover = blur(g.built, w, ht, 1);
@@ -127,8 +138,7 @@ function surveyTiles(g, keep) {
   const built = g.raw !== null;
   const { light, slope } = shading(h, w, ht, cell, 3.0);
   const smooth = blur(h, w, ht, Math.max(2, roundHalfEven(40 / cell)));
-  const land = landHeights(g);
-  const lo = percentile(land, 1), hi = percentile(land, 99.7);
+  const { lo, hi } = tone;
   const calm = blur(h, w, ht, Math.max(1, roundHalfEven(4 / cell)));
   const minor = contour(calm, w, ht, cell, 10, 0.9), major = contour(calm, w, ht, cell, 50, 1.5);
   const shore = edge(floatMask(water), w, ht);
@@ -162,11 +172,11 @@ function surveyTiles(g, keep) {
   return toBytes(rgb);
 }
 
-function surveyFar(g, keep) {
+function surveyFar(g, keep, tone) {
   const { width: w, height: ht, cell, heights: h, water } = g;
   const n = w * ht;
   const { light } = shading(h, w, ht, cell, 4.0);
-  const peak = Math.max(percentile(landHeights(g), 99.8), 1e-6);
+  const { peak } = tone;
   const soft = blur(floatMask(water), w, ht, 1);
   const shore = edge(floatMask(water), w, ht);
   const rgb = new Float32Array(n * 3);

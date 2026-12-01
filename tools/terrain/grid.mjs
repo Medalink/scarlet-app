@@ -2,7 +2,7 @@
 //
 // A grid is a Float32Array of width * height values, row by row. Nothing here knows about the game:
 // box and Gaussian-like blurs, binary opening, central differences, an image-style resampler with a source box, NaN
-// filling and percentiles.
+// filling, percentiles and an area-averaging shrink of RGBA pixels.
 
 export const roundHalfEven = (x) => {
   const f = Math.floor(x);
@@ -178,4 +178,41 @@ export function percentile(values, p) {
   const lo = Math.floor(at);
   const hi = Math.min(lo + 1, sorted.length - 1);
   return sorted[lo] + (sorted[hi] - sorted[lo]) * (at - lo);
+}
+
+/** RGBA pixels of sw x sh averaged down to ow x oh, each output pixel the area-weighted mean of the source it covers. */
+export function shrink(rgba, sw, sh, ow, oh) {
+  const spans = (from, to) =>
+    Array.from({ length: to }, (_, o) => {
+      const a = (o * from) / to, b = ((o + 1) * from) / to;
+      const first = Math.floor(a), last = Math.min(from - 1, Math.ceil(b) - 1);
+      const weights = [];
+      for (let i = first; i <= last; i++) weights.push(Math.min(b, i + 1) - Math.max(a, i));
+      return { first, weights, total: b - a };
+    });
+  const across = spans(sw, ow), down = spans(sh, oh);
+  const wide = new Float32Array(ow * sh * 3);
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < ow; x++) {
+      const { first, weights, total } = across[x];
+      for (let k = 0; k < 3; k++) {
+        let sum = 0;
+        for (let i = 0; i < weights.length; i++) sum += weights[i] * rgba[(y * sw + first + i) * 4 + k];
+        wide[(y * ow + x) * 3 + k] = sum / total;
+      }
+    }
+  }
+  const out = new Uint8Array(ow * oh * 4);
+  for (let y = 0; y < oh; y++) {
+    const { first, weights, total } = down[y];
+    for (let x = 0; x < ow; x++) {
+      for (let k = 0; k < 3; k++) {
+        let sum = 0;
+        for (let i = 0; i < weights.length; i++) sum += weights[i] * wide[((first + i) * ow + x) * 3 + k];
+        out[(y * ow + x) * 4 + k] = Math.round(sum / total);
+      }
+      out[(y * ow + x) * 4 + 3] = 255;
+    }
+  }
+  return out;
 }

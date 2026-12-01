@@ -81,7 +81,7 @@ Game map look, read from the player's own copy of the OpenMap addon
 Nothing of OpenMap's is copied into this repository or written back to its folder.
 
 The Survey look's base sheets ship with the app: `app/maps-dark/` holds 55 sheets (zones, continents, the
-world and the six capital cities), drawn from the game's terrain heights (`app/maps-dark/README.md`) and carried as `dark\` beside the exe by the installer, the release build and a
+world and the six capital cities), drawn from the game's terrain heights, each with an `-around` sheet of the land beyond it (`app/maps-dark/README.md`), and carried as `dark\` beside the exe by the installer, the release build and a
 plain `cargo build --release`. A map the pack lacks is drawn from the `maps` folder in the data folder, then
 from OpenMap's art.
 

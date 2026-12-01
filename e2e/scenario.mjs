@@ -295,6 +295,7 @@ export function writePilot(wow) {
 }
 
 const SQUARE_MAP = 1463;
+export const IRONFORGE = 1455;
 export const FOLDER_MAP = 7777;
 const SHEET_START = 1795600000;
 const SHEET_RUN = 170;
@@ -308,6 +309,7 @@ const sheetSession = (day, map, area, points) =>
   ]);
 
 const longWalk = Array.from({ length: 30 }, (_, i) => [2000 + i * 180, 7500 - i * 130 + (i % 2) * 60, i % 16]);
+const tallWalk = Array.from({ length: 30 }, (_, i) => [4800 + (i % 2) * 400, 300 + i * 324, i % 16]);
 const shortWalk = (x, y) => Array.from({ length: 5 }, (_, i) => [x + i * 20, y + i * 15, i]);
 
 const BAND_START = new Date(2026, 10, 16, 12).getTime() / 1000;
@@ -383,7 +385,11 @@ export function writeBand(wow) {
   return wow;
 }
 
-/** A character with a long route on Elwynn, a short one there, a short one on a square continent map and a short one on a map that has no dark sheet. */
+/**
+ * A character with a long route on Elwynn, a short one there, a short one on a square continent map, a short one on a
+ * map that has no dark sheet, one in the corner of Elwynn, and one as tall as its map on Elwynn, on the square map and
+ * in Ironforge, whose sheet has no land drawn around it.
+ */
 export const SHEETS = {
   name: "Sheet-Lane",
   account: "E2ESHEET",
@@ -392,6 +398,10 @@ export const SHEETS = {
     sheetSession(1, ELWYNN, "Elwynn Forest", shortWalk(4210, 6580)),
     sheetSession(2, SQUARE_MAP, "Square Land", shortWalk(5000, 5000)),
     sheetSession(3, FOLDER_MAP, "Folder Land", shortWalk(3000, 4000)),
+    sheetSession(4, ELWYNN, "Elwynn Forest", shortWalk(100, 100)),
+    sheetSession(5, ELWYNN, "Elwynn Forest", tallWalk),
+    sheetSession(6, SQUARE_MAP, "Square Land", tallWalk),
+    sheetSession(7, IRONFORGE, "Ironforge", tallWalk),
   ],
 };
 

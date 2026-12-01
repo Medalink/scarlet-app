@@ -136,19 +136,31 @@ const dataAddress = (blob) =>
 const SHEETS_KEPT = 4;
 const sheets = new Map();
 
-export async function sheetAddress(map) {
+/**
+ * What a route card draws a map from: `{ href, around, dark }`, the address of the map's sheet, the address of the sheet
+ * of the land around it (null when the map has none) and whether the sheet is the shipped dark one; or null when no
+ * source has the map.
+ */
+export async function sheetArt(map) {
   const status = await invoke("map_art_status").catch(() => ({ art: "dark", installed: false }));
-  const found = await surveyArt(map, status.art === "openmap" && status.installed);
+  const found = await surveyArt(map, status.art === "openmap" && status.installed, { around: true });
   if (!found) return null;
-  if (found.source === "dark") return dataAddress(new Blob([found.raw], { type: "image/webp" }));
+  if (found.source === "dark") {
+    const [href, around] = await Promise.all([
+      dataAddress(new Blob([found.raw], { type: "image/webp" })),
+      found.around ? dataAddress(new Blob([found.around], { type: "image/webp" })) : null,
+    ]);
+    return href ? { href, around, dark: true } : null;
+  }
   const { sheet } = await restyle(found.raw, found.source, map);
   const blob = await new Promise((done) => sheet.toBlob(done, "image/webp", 0.9));
-  return blob ? dataAddress(blob) : null;
+  const href = blob ? await dataAddress(blob) : null;
+  return href ? { href, around: null, dark: false } : null;
 }
 
 const routeArt = (map) => {
   if (!sheets.has(map)) {
-    sheets.set(map, sheetAddress(map).catch(() => null));
+    sheets.set(map, sheetArt(map).catch(() => null));
     while (sheets.size > SHEETS_KEPT) sheets.delete(sheets.keys().next().value);
   }
   return sheets.get(map);
@@ -160,7 +172,7 @@ function routePanel(recap) {
   box.style.height = "356px";
   const span = Math.max(1, recap.end - recap.start);
   const levels = recap.levels.map((l) => ({ frac: Math.min(1, l.at / span) }));
-  box.append(routeCard(recap.route, { levels, reveal: true, art: routeArt }));
+  box.append(routeCard(recap.route, { levels, reveal: true, art: routeArt, around: true }));
   const flown = recap.route.sheet.air?.includes(true);
   box.append(legend([["Walked, newest brightest", "var(--s-1)"], ...(flown ? [["Teleported", "var(--m-flight)"]] : [])]));
   return box;
