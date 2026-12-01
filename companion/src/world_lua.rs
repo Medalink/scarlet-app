@@ -5,7 +5,7 @@
 use crate::intel::{Creature, Death, Intel};
 use crate::site;
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const LIMIT: usize = 200_000;
 const CELLS: usize = 8;
@@ -56,30 +56,29 @@ fn npc(n: i64, spell: i64) -> Value {
     Value::Object(o)
 }
 
-fn from_site(world: &site::World) -> Map<String, Value> {
-    let mut brackets = Map::new();
-    for b in &world.brackets {
-        let mut zones = Map::new();
-        for z in b.zones.iter().filter(|z| z.map > 0) {
-            zones.insert(
-                z.map.to_string(),
-                zone(
-                    z.deaths.max(0),
-                    z.cells.iter().map(|[c, n]| (*c, *n)).collect(),
-                    z.killers.iter().map(|[k, n]| (*k, *n)).collect(),
-                ),
-            );
-        }
-        let mut npcs = Map::new();
-        for n in b.npcs.iter().filter(|n| n.npc > 0) {
-            npcs.insert(n.npc.to_string(), npc(n.n.max(0), n.spell.max(0)));
-        }
-        let mut one = Map::new();
-        one.insert("zones".into(), Value::Object(zones));
-        one.insert("npcs".into(), Value::Object(npcs));
-        brackets.insert(b.bracket.to_string(), Value::Object(one));
+fn bracket_value(b: &site::Bracket, local: bool) -> Value {
+    let mut zones = Map::new();
+    for z in b.zones.iter().filter(|z| z.map > 0) {
+        zones.insert(
+            z.map.to_string(),
+            zone(
+                z.deaths.max(0),
+                z.cells.iter().map(|[c, n]| (*c, *n)).collect(),
+                z.killers.iter().map(|[k, n]| (*k, *n)).collect(),
+            ),
+        );
     }
-    brackets
+    let mut npcs = Map::new();
+    for n in b.npcs.iter().filter(|n| n.npc > 0) {
+        npcs.insert(n.npc.to_string(), npc(n.n.max(0), n.spell.max(0)));
+    }
+    let mut one = Map::new();
+    one.insert("zones".into(), Value::Object(zones));
+    one.insert("npcs".into(), Value::Object(npcs));
+    if local {
+        one.insert("from".into(), Value::from("local"));
+    }
+    Value::Object(one)
 }
 
 type Kills = (i64, BTreeMap<i64, i64>);
@@ -91,7 +90,7 @@ struct Spot {
     killers: BTreeMap<i64, i64>,
 }
 
-fn from_local(deaths: &[(&str, &Death)], levels: &[i64]) -> Map<String, Value> {
+fn from_local(deaths: &[(&str, &Death)], levels: &[i64]) -> Vec<site::Bracket> {
     let mut zones: BTreeMap<i64, BTreeMap<i64, Spot>> = BTreeMap::new();
     let mut npcs: BTreeMap<i64, BTreeMap<i64, Kills>> = BTreeMap::new();
     for bracket in levels.iter().map(|l| bracket_of(*l)) {
@@ -113,31 +112,36 @@ fn from_local(deaths: &[(&str, &Death)], levels: &[i64]) -> Map<String, Value> {
             *spells.entry(d.spell).or_default() += 1;
         }
     }
-    let mut brackets = Map::new();
-    for (bracket, by_map) in zones {
-        let zones: Map<String, Value> = by_map
-            .into_iter()
-            .map(|(map, s)| (map.to_string(), zone(s.deaths, s.cells, s.killers)))
-            .collect();
-        let npcs: Map<String, Value> = npcs
-            .remove(&bracket)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(id, (n, spells))| {
-                let spell = spells
-                    .into_iter()
-                    .filter(|(spell, _)| *spell > 0)
-                    .max_by_key(|(spell, n)| (*n, std::cmp::Reverse(*spell)))
-                    .map_or(0, |(spell, _)| spell);
-                (id.to_string(), npc(n, spell))
-            })
-            .collect();
-        let mut one = Map::new();
-        one.insert("zones".into(), Value::Object(zones));
-        one.insert("npcs".into(), Value::Object(npcs));
-        brackets.insert(bracket.to_string(), Value::Object(one));
-    }
-    brackets
+    let pairs = |m: BTreeMap<i64, i64>| m.into_iter().map(<[i64; 2]>::from).collect();
+    zones
+        .into_iter()
+        .map(|(bracket, by_map)| site::Bracket {
+            bracket,
+            zones: by_map
+                .into_iter()
+                .map(|(map, s)| site::Zone {
+                    map,
+                    deaths: s.deaths,
+                    cells: pairs(s.cells),
+                    killers: pairs(s.killers),
+                })
+                .collect(),
+            npcs: npcs
+                .remove(&bracket)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(id, (n, spells))| site::Npc {
+                    npc: id,
+                    n,
+                    spell: spells
+                        .into_iter()
+                        .filter(|(spell, _)| *spell > 0)
+                        .max_by_key(|(spell, n)| (*n, std::cmp::Reverse(*spell)))
+                        .map_or(0, |(spell, _)| spell),
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 fn mine(deaths: &[(&str, &Death)]) -> Vec<Value> {
@@ -212,10 +216,68 @@ fn creature_value(rows: &[(i64, i64, i64, Vec<[i64; 2]>)]) -> Value {
     )
 }
 
+struct Picked {
+    bracket: site::Bracket,
+    local: bool,
+}
+
+fn pick(
+    site: Option<&site::World>,
+    local: Vec<site::Bracket>,
+    levels: &[i64],
+) -> (Vec<Picked>, bool) {
+    let wanted: BTreeSet<i64> = levels.iter().map(|l| bracket_of(*l)).collect();
+    let mut picked: BTreeMap<i64, Picked> = BTreeMap::new();
+    for b in site.into_iter().flat_map(|w| &w.brackets) {
+        if b.zones.iter().any(|z| z.map > 0) || !wanted.contains(&b.bracket) {
+            picked.insert(
+                b.bracket,
+                Picked {
+                    bracket: b.clone(),
+                    local: false,
+                },
+            );
+        }
+    }
+    let has_site = !picked.is_empty();
+    for b in local {
+        picked.entry(b.bracket).or_insert(Picked {
+            bracket: b,
+            local: has_site,
+        });
+    }
+    (picked.into_values().collect(), has_site)
+}
+
+fn shrink(picked: &mut [Picked]) -> bool {
+    let mut cut = false;
+    for p in picked.iter_mut().filter(|p| !p.local) {
+        let b = &mut p.bracket;
+        if !b.npcs.is_empty() {
+            b.npcs.sort_by_key(|n| (std::cmp::Reverse(n.n), n.npc));
+            b.npcs.truncate(b.npcs.len() * 3 / 4);
+            cut = true;
+        }
+    }
+    if cut {
+        return true;
+    }
+    for p in picked.iter_mut().filter(|p| !p.local) {
+        let b = &mut p.bracket;
+        if !b.zones.is_empty() {
+            b.zones
+                .sort_by_key(|z| (std::cmp::Reverse(z.deaths), z.map));
+            b.zones.truncate(b.zones.len() * 3 / 4);
+            cut = true;
+        }
+    }
+    cut
+}
+
 fn render(
     made: i64,
-    site: Option<&site::World>,
-    brackets: &Map<String, Value>,
+    days: Option<i64>,
+    picked: &[Picked],
     mine: &[Value],
     creatures: &Value,
 ) -> String {
@@ -224,12 +286,21 @@ fn render(
     root.insert("made".into(), Value::from(made));
     root.insert(
         "from".into(),
-        Value::from(if site.is_some() { "site" } else { "local" }),
+        Value::from(if days.is_some() { "site" } else { "local" }),
     );
-    if let Some(world) = site {
-        root.insert("days".into(), Value::from(world.days));
+    if let Some(days) = days {
+        root.insert("days".into(), Value::from(days));
     }
-    root.insert("brackets".into(), Value::Object(brackets.clone()));
+    let brackets: Map<String, Value> = picked
+        .iter()
+        .map(|p| {
+            (
+                p.bracket.bracket.to_string(),
+                bracket_value(&p.bracket, p.local),
+            )
+        })
+        .collect();
+    root.insert("brackets".into(), Value::Object(brackets));
     root.insert("mine".into(), Value::Array(mine.to_vec()));
     root.insert("creatures".into(), creatures.clone());
     let mut out = String::from("ScarletWorld = ");
@@ -238,8 +309,10 @@ fn render(
     out
 }
 
-/// The text of World.lua. `chars` holds each character with its level; the file is cut to 200 KB by dropping the
-/// least killed creatures first, then the oldest deaths.
+/// The text of World.lua. `chars` holds each character with its level. `from` is "site" when a bracket carries the
+/// website's figures; a bracket of a character's that the website gave no zones for holds the player's own counts and
+/// `from="local"`. The file is cut to 200 KB by dropping the website's least killing npcs and quietest zones first, then
+/// the least killed creatures, then the oldest deaths.
 pub fn world_lua(made: i64, site: Option<&site::World>, chars: &[(String, Intel, i64)]) -> String {
     let mut deaths: Vec<(&str, &Death)> = chars
         .iter()
@@ -252,21 +325,24 @@ pub fn world_lua(made: i64, site: Option<&site::World>, chars: &[(String, Intel,
         .iter()
         .flat_map(|(name, intel, _)| intel.deaths.iter().map(move |d| (name.as_str(), d)))
         .collect();
-    let brackets = match site {
-        Some(world) => from_site(world),
-        None => from_local(&all, &levels),
-    };
+    let (mut picked, has_site) = pick(site, from_local(&all, &levels), &levels);
+    let days = site.filter(|_| has_site).map(|w| w.days);
     let mut rows = creatures(chars);
     let mut mine = mine(&deaths);
     loop {
-        let text = render(made, site, &brackets, &mine, &creature_value(&rows));
-        if text.len() <= LIMIT || (rows.is_empty() && mine.is_empty()) {
+        let text = render(made, days, &picked, &mine, &creature_value(&rows));
+        if text.len() <= LIMIT {
             return text;
         }
-        if rows.is_empty() {
+        if shrink(&mut picked) {
+            continue;
+        }
+        if !rows.is_empty() {
+            rows.truncate(rows.len() / 2);
+        } else if !mine.is_empty() {
             mine.truncate(mine.len() / 2);
         } else {
-            rows.truncate(rows.len() / 2);
+            return text;
         }
     }
 }

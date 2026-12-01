@@ -112,11 +112,23 @@ fn web_digest(s: &Settings) -> scarlet::overview::WebDigest {
 
 /// Tells the digest what uploading is, before the first export of a launch.
 pub fn init_web() {
-    scarlet::overview::set_web(Some(web_digest(&settings::load())));
+    let s = settings::load();
+    let web = web_digest(&s);
+    use_site_cache(&s, web.upload);
+    scarlet::overview::set_web(Some(web));
 }
 
 fn publish_web(s: &Settings) {
-    scarlet::export::set_web(&s.folders(), &s.data, Some(web_digest(s)));
+    let web = web_digest(s);
+    use_site_cache(s, web.upload);
+    scarlet::export::set_web(&s.folders(), &s.data, Some(web));
+}
+
+fn use_site_cache(s: &Settings, on: bool) {
+    scarlet::site::set_use_cache(on);
+    if !on {
+        scarlet::site::clear(&s.data);
+    }
 }
 
 fn view() -> UploadView {

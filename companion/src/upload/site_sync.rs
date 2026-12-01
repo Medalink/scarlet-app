@@ -26,8 +26,13 @@ fn refresh_market(session: &mut Session, out: &Path) -> bool {
     } else {
         None
     };
-    let Ok(Fetched::Fresh(json, tag)) = session.market(etag.as_deref()) else {
-        return false;
+    let (json, tag) = match session.market(etag.as_deref()) {
+        Ok(Fetched::Fresh(json, tag)) => (json, tag),
+        Ok(Fetched::Unchanged) => {
+            site::touch(&path);
+            return false;
+        }
+        Err(_) => return false,
     };
     if !is_market(&json) {
         return false;
@@ -35,7 +40,9 @@ fn refresh_market(session: &mut Session, out: &Path) -> bool {
     let Ok(bytes) = serde_json::to_vec(&json) else {
         return false;
     };
-    let changed = site::write_cache(&path, &bytes).unwrap_or(false);
+    let Ok(changed) = site::write_cache(&path, &bytes) else {
+        return false;
+    };
     match tag {
         Some(tag) => {
             let _ = site::write_cache(&etag_path, tag.as_bytes());
@@ -48,7 +55,7 @@ fn refresh_market(session: &mut Session, out: &Path) -> bool {
 }
 
 fn refresh_world(session: &mut Session, out: &Path) -> bool {
-    let brackets = site::brackets(out);
+    let brackets = site::brackets(out, |name| session.cfg.character_on(name));
     if brackets.is_empty() {
         return false;
     }
@@ -65,7 +72,8 @@ fn refresh_world(session: &mut Session, out: &Path) -> bool {
 }
 
 /// Asks the website for its market and world answers and caches them under `out`. True when a cached file changed,
-/// so the caller rewrites the digest. Makes no change on a 404, a refusal or no answer.
+/// so the caller rewrites the digest. Makes no change on a 404, a refusal or no answer. The world request names only
+/// the level brackets of characters whose uploading is on, and is not made when none is.
 pub fn refresh(session: &mut Session, out: &Path) -> bool {
     let market = refresh_market(session, out);
     let world = refresh_world(session, out);

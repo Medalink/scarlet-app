@@ -123,7 +123,19 @@ const scarlet = (ctx, ...args) => {
   return { code: run.status, out: run.stdout ?? "", err: run.stderr ?? "" };
 };
 
-const exportSite = (ctx, site) => scarlet(ctx, "export", "--wow", site.wow, "--out", site.out);
+const exportSite = (ctx, site, settings = path.join(site.home, "no-settings.json")) => scarlet(ctx, "export", "--wow", site.wow, "--out", site.out, "--settings", settings);
+
+const uploadSettings = (site, enabled) => {
+  const file = path.join(site.home, enabled ? "uploading-on.json" : "uploading-off.json");
+  fs.mkdirSync(site.home, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ upload: { enabled, server: "http://127.0.0.1:9" } }));
+  return file;
+};
+
+const ageFile = (file, days) => {
+  const when = new Date(Date.now() - days * 86_400_000);
+  fs.utimesSync(file, when, when);
+};
 
 const site = (root) => ({ wow: path.join(root, "wow"), out: path.join(root, "out"), home: path.join(root, "home") });
 
@@ -925,7 +937,8 @@ const CHECKS = [
           ],
         }),
       );
-      const second = exportSite(ctx, s);
+      const on = uploadSettings(s, true);
+      const second = exportSite(ctx, s, on);
       expectEqual("exit code", second.code, 0);
       const market = read(path.join(dir, "Market.lua"));
       const world = read(path.join(dir, "World.lua"));
@@ -941,12 +954,69 @@ const CHECKS = [
       expectMatch("World.lua is the website's when it has answered", world, /from="site"/);
       expectMatch("World.lua carries the days", world, /\bdays=7,/);
       expectMatch("World.lua keeps the eight busiest cells of a zone", world, /\[1436\]=\{cells=\{0,40,1,39,2,38,3,37,4,36,5,35,6,34,7,33,\},deaths=90,killers=\{200,30,201,29,202,28,203,27,204,26,\},\}/);
-      expectNoMatch("World.lua keeps the player's own bracket when the website has answered", world, /\[1429\]/);
+      expectNoMatch("World.lua gives the website's counts for a bracket the website has zones for, not the player's own", world, /deaths=2,killers=\{115,1,\}/);
+      expectNoMatch("World.lua marks no bracket local when the website covers every bracket", world, /from="local"/);
       expectMatch("World.lua still lists the player's own deaths", world, /killer="Harvest Reaper"/);
       expectNoMatch("World.lua names no player", world, new RegExp(INTEL.rival));
-      fs.rmSync(path.join(s.out, "site", "market.json"));
-      fs.rmSync(path.join(s.out, "site", "world.json"));
-      exportSite(ctx, s);
+
+      const marketFile = path.join(s.out, "site", "market.json");
+      const worldFile = path.join(s.out, "site", "world.json");
+      exportSite(ctx, s, uploadSettings(s, false));
+      expectNoMatch("Market.lua ignores the cached market while uploading is off", read(path.join(dir, "Market.lua")), /\bcredit=/);
+      expectMatch("World.lua ignores the cached world while uploading is off", read(path.join(dir, "World.lua")), /from="local"/);
+      expectNoMatch("World.lua says no days while uploading is off", read(path.join(dir, "World.lua")), /\bdays=/);
+      exportSite(ctx, s, on);
+      expectMatch("Market.lua uses the cached market again once uploading is on", read(path.join(dir, "Market.lua")), /\bcredit=/);
+
+      ageFile(marketFile, 8);
+      ageFile(worldFile, 15);
+      exportSite(ctx, s, on);
+      expectNoMatch("Market.lua ignores a market answer confirmed 8 days ago", read(path.join(dir, "Market.lua")), /\bcredit=/);
+      expectMatch("World.lua ignores a world answer of 7 days confirmed 15 days ago", read(path.join(dir, "World.lua")), /from="local"/);
+      ageFile(marketFile, 6);
+      ageFile(worldFile, 13);
+      exportSite(ctx, s, on);
+      expectMatch("Market.lua keeps a market answer confirmed 6 days ago", read(path.join(dir, "Market.lua")), /\bcredit=/);
+      expectMatch("World.lua keeps a world answer of 7 days confirmed 13 days ago", read(path.join(dir, "World.lua")), /from="site"/);
+
+      const zone = (deaths) => ({ map: WESTFALL, deaths, cells: [[0, deaths]], killers: [[200, deaths]] });
+      const localTen = /\[10\]=\{from="local",npcs=\{\[115\]=\{n=1,spell=5101,\},\},zones=\{\[1436\]=\{cells=\{[\d,]+\},deaths=2,killers=\{115,1,\},\},\},\}/;
+      for (const [what, brackets] of [
+        ["gives no zones for the character's bracket", [{ bracket: 10, zones: [], npcs: [] }, { bracket: 20, zones: [zone(5)], npcs: [] }]],
+        ["does not give the character's bracket", [{ bracket: 20, zones: [zone(5)], npcs: [] }]],
+      ]) {
+        fs.writeFileSync(worldFile, JSON.stringify({ days: 7, brackets }));
+        exportSite(ctx, s, on);
+        const thin = read(path.join(dir, "World.lua"));
+        expectMatch(`World.lua keeps the player's counts, marked local, when the website ${what}`, thin, localTen);
+        expectMatch(`World.lua still says the figures are the website's when the website ${what}`, thin, /\bfrom="site",/);
+        expectMatch(`World.lua gives the website's other bracket as it is when the website ${what}`, thin, /\[20\]=\{(?!from=)[^]*?deaths=5,/);
+      }
+      fs.writeFileSync(worldFile, JSON.stringify({ days: 7, brackets: [{ bracket: 10, zones: [], npcs: [] }] }));
+      exportSite(ctx, s, on);
+      const hollow = read(path.join(dir, "World.lua"));
+      expectMatch("World.lua is the player's own when the website's answer holds no zones at all", hollow, /\bfrom="local",/);
+      expectMatch("World.lua gives the player's bracket unmarked then", hollow, /\[10\]=\{npcs=\{\[115\]=/);
+      expectNoMatch("World.lua says no days then", hollow, /\bdays=/);
+
+      const crowd = 30_000;
+      fs.writeFileSync(
+        worldFile,
+        JSON.stringify({ days: 7, brackets: [{ bracket: 10, zones: [zone(90)], npcs: Array.from({ length: crowd }, (_, i) => ({ npc: 1000 + i, n: i + 1, spell: 9001 })) }] }),
+      );
+      exportSite(ctx, s, on);
+      const full = read(path.join(dir, "World.lua"));
+      console.log(`      World.lua ${bytes(full)} bytes from a website answer of ${crowd} creatures`);
+      if (bytes(full) > 200_000) throw mismatch("World.lua size", "at most 200000 bytes", String(bytes(full)));
+      if (bytes(full) < 100_000) throw mismatch("World.lua size", "trimmed to just under 200000 bytes, not emptied", String(bytes(full)));
+      expectMatch("World.lua keeps the player's own deaths when the website's answer is cut to fit", full, /killer="Harvest Reaper"/);
+      expectMatch("World.lua keeps the website's zone when its npcs are cut", full, /\[1436\]=\{cells=\{0,90,\},deaths=90,killers=\{200,90,\},\}/);
+      expectMatch("World.lua keeps the website's most killing creature", full, new RegExp(`\\[${1000 + crowd - 1}\\]=\\{n=${crowd},spell=9001,\\}`));
+      expectNoMatch("World.lua cuts the website's least killing creature", full, /\[1000\]=\{n=1,/);
+
+      fs.rmSync(marketFile);
+      fs.rmSync(worldFile);
+      exportSite(ctx, s, on);
       expectEqual("World.lua after the cache is gone", /from="local"/.test(read(path.join(dir, "World.lua"))), true);
       expectNoMatch("Market.lua after the cache is gone", read(path.join(dir, "Market.lua")), /\bcredit=/);
     },
@@ -982,7 +1052,7 @@ const CHECKS = [
       const dir = path.join(s.wow, "_forever_", "Interface", "AddOns", "ScarletData");
       try {
         writeIntel(s.wow, ctx.now);
-        expectEqual("exit code of the export", exportSite(ctx, s).code, 0);
+        expectEqual("exit code of the export", exportSite(ctx, s, cli.settings).code, 0);
         expectMatch("World.lua before the website has answered", read(path.join(dir, "World.lua")), /from="local"/);
         expectEqual("exit code of turning uploading on", (await cli.run("set", "--enable", "--server", uploads.url)).code, 0);
         const first = await cli.run("sync");
@@ -994,12 +1064,14 @@ const CHECKS = [
         expectEqual("the cached market", JSON.parse(read(cached("market.json"))).items.length, 2);
         expectEqual("the cached world", JSON.parse(read(cached("world.json"))).brackets[0].bracket, 10);
         expectEqual("the market's ETag kept beside it", read(cached("market.etag")), intel.etag);
-        expectEqual("exit code of the export after the sync", exportSite(ctx, s).code, 0);
+        expectEqual("exit code of the export after the sync", exportSite(ctx, s, cli.settings).code, 0);
         expectMatch("Market.lua carries the website's price", read(path.join(dir, "Market.lua")), /\[2589\]=\{150,420,13,0,\}/);
         expectMatch("World.lua carries the website's counts", read(path.join(dir, "World.lua")), /\[1436\]=\{cells=\{191,7,210,5,\},deaths=12,killers=\{115,9,\},\}[\s\S]*from="site"/);
         const before = hashOf(path.join(s.out, "site"));
         const second = await cli.run("sync");
         expectEqual(`exit code of the second sync (${second.err})`, second.code, 0);
+        const requests = (said) => ({ all: Number(/all: (\d+) requests/.exec(said.out)?.[1]), characters: [...said.out.matchAll(/; (\d+) requests, sent/g)].reduce((n, m) => n + Number(m[1]), 0) });
+        expectEqual("the second sync's total counts the market and world requests beside the characters'", requests(second).all - requests(second).characters, 2);
         expectEqual("the second market request carries the ETag", intel.calls.filter((c) => c.route === "/installs/me/market").map((c) => c.tag), [null, intel.etag]);
         expectEqual("the cache after a 304", hashOf(path.join(s.out, "site")), before);
         intel.market = null;
@@ -1008,6 +1080,19 @@ const CHECKS = [
         expectEqual(`exit code of a sync the website answers 404 to (${third.err})`, third.code, 0);
         expectEqual("the cache after a 404", hashOf(path.join(s.out, "site")), before);
         expectNoMatch("the output after a 404", third.out + third.err, /could not reach|refused|error/i);
+        const answers = intelAnswers();
+        intel.market = answers.market;
+        intel.world = answers.world;
+        expectEqual("exit code of switching the character off", (await cli.run("set", "--set-character", `${INTEL.character}=off`)).code, 0);
+        const asked = intel.calls.length;
+        const fourth = await cli.run("sync");
+        expectEqual(`exit code of a sync with the only character off (${fourth.err})`, fourth.code, 0);
+        expectEqual("the requests of a sync with the only character off", intel.calls.slice(asked).map((c) => [c.route, c.query]), [["/installs/me/market", ""]]);
+        expectEqual("exit code of switching uploading off", (await cli.run("set", "--disable")).code, 0);
+        expectEqual("the cached files after uploading is switched off", fs.readdirSync(path.join(s.out, "site")), []);
+        expectEqual("exit code of the export with uploading off", exportSite(ctx, s, cli.settings).code, 0);
+        expectMatch("World.lua after uploading is switched off", read(path.join(dir, "World.lua")), /from="local"/);
+        expectNoMatch("Market.lua after uploading is switched off", read(path.join(dir, "Market.lua")), /\bcredit=/);
       } finally {
         await cli.run("forget-identity");
         uploads.server.close();

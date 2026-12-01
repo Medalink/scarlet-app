@@ -230,6 +230,7 @@ fn sync(a: &Args) -> Result<()> {
         return Err(Error::local("no install key"));
     };
     let reports = s.sync_all(a.character.as_deref());
+    let site_changed = a.character.is_none() && site_sync::refresh(&mut s, &a.out);
     for h in s.hits() {
         print_hit(h);
     }
@@ -262,7 +263,7 @@ fn sync(a: &Args) -> Result<()> {
             }
         })?;
     }
-    if a.character.is_none() && site_sync::refresh(&mut s, &a.out) {
+    if site_changed {
         out!("site: market or world figures changed; the next export writes them to ScarletData");
     }
     if reports.iter().any(|r| r.failed) {
@@ -401,6 +402,9 @@ fn set(a: &Args) -> Result<()> {
             c.characters.insert(k, on);
         }
     })?;
+    if !cfg.enabled {
+        crate::site::clear(&a.out);
+    }
     out!(
         "uploading is {}; server {}",
         if cfg.enabled { "on" } else { "off" },

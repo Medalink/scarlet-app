@@ -45,14 +45,19 @@ fn run() -> Result<(), Box<dyn Error>> {
     let out = out
         .or_else(|| std::env::var("SCARLET_OUT").ok().map(PathBuf::from))
         .unwrap_or_else(default_out);
+    let settings = settings
+        .or_else(|| std::env::var("SCARLET_SETTINGS").ok().map(PathBuf::from))
+        .unwrap_or_else(default_settings);
     if cmd == "upload" {
         up.words = words[1..].to_vec();
         up.out = out;
-        up.settings = settings
-            .or_else(|| std::env::var("SCARLET_SETTINGS").ok().map(PathBuf::from))
-            .unwrap_or_else(default_settings);
+        up.settings = settings;
         return Ok(cli::run(up)?);
     }
+    scarlet::site::set_use_cache(
+        scarlet::upload::config::load(&settings)
+            .is_ok_and(|c| c.enabled && c.server_problem().is_none()),
+    );
     if cmd == "join" || cmd == "separate" {
         let rest = &words[1..];
         return match (cmd.as_str(), rest) {
