@@ -546,6 +546,9 @@ const noonDaysAgo = (now, days) => {
   return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate() - days, 12).getTime() / 1000);
 };
 
+const utcNoonDaysAgo = (now, days) =>
+  Math.floor(Date.parse(new Date(now).toISOString().slice(0, 10)) / 1000) + 12 * 3600 - days * 86400;
+
 const FULL_TALENTS = [
   [9001, 7001, "Improved Heroic Strike", 3, 161, 1020, 2130, "9002:0"],
   [9002, 7002, "Deflection", 2, 161, 1020, 2730, ""],
@@ -1404,16 +1407,17 @@ const startToday = (now) => {
 };
 
 /**
- * A herbalist who gathers at two places, counted back from `now`: 8 herbs at noon six days ago, 6 herbs and 6 blooms
- * at noon two days ago, 3 of the herbs sold to a vendor for 100 each after the blooms, and 4 herbs and 4 blooms in a
- * session that starts twenty minutes ago, on today's UTC day.
+ * A herbalist who gathers at two places, counted back from `now`: 8 herbs at noon UTC six days ago, 6 herbs and 6
+ * blooms at noon UTC two days ago, 3 of the herbs sold to a vendor for 100 each after the blooms, and 4 herbs and 4
+ * blooms in a session that starts twenty minutes ago, on today's UTC day. The sessions are dated by UTC day, the same
+ * clock the day-price check in e2e/run.mjs counts on, so the check holds in the evening west of UTC too.
  */
 export const pricer = (now = Date.now()) => ({
   name: "Pricer-Fixture",
   account: "E2EPRICER",
   sessions: [
-    pricerRun(noonDaysAgo(now, 6), herbsAt(8)),
-    pricerRun(noonDaysAgo(now, 2), [...herbsAt(6), ...bloomsAt(6), [700, "I", GOODS.herb, -3, "v", 54, 100]]),
+    pricerRun(utcNoonDaysAgo(now, 6), herbsAt(8)),
+    pricerRun(utcNoonDaysAgo(now, 2), [...herbsAt(6), ...bloomsAt(6), [700, "I", GOODS.herb, -3, "v", 54, 100]]),
     pricerRun(startToday(now), [...herbsAt(4), ...bloomsAt(4)]),
   ],
 });
