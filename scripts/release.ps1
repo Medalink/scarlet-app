@@ -4,7 +4,10 @@
 Builds, signs and publishes Scarlet (the Windows app and the addon zip) to GitHub releases on Medalink/scarlet-app.
 
 .DESCRIPTION
-  release.ps1 -Lane beta [-AppSha <40-hex>]   build remote main of both repos as <next>-beta.<N>, publish a prerelease;
+  release.ps1 -Lane beta [-AppSha <40-hex>] [-Version x.y.z]
+                                              build remote main of both repos as <next>-beta.<N>, publish a prerelease;
+                                              <next> is the highest x.y.z of any tag plus one patch (1.1.7 -> 1.1.8);
+                                              -Version sets <next>, N is then one more than the highest beta used for it;
                                               -AppSha builds that app commit (an ancestor of main, e.g. one the edge
                                               ring passed) instead of main, the addon stays at main
   release.ps1 -Lane release [-From v0.4.0-beta.2]
@@ -12,11 +15,13 @@ Builds, signs and publishes Scarlet (the Windows app and the addon zip) to GitHu
                                               for the next version) at <x> and publish the latest release v<x>
   -DryRun                                     build and sign into <Root>\<version>; publish nothing
   -Stores auto|yes|no                         after publishing, upload the addon zip to CurseForge and Wago with
-                                              publish-stores.ps1: auto does it for the release lane only (default)
+                                              publish-stores.ps1: auto does it for both lanes (default), yes
+                                              the same, no skips it; a -beta.N version goes up as a beta file
 
 Versions come from tags only; no committed file holds one. The app version is passed to tauri with --config at
-build time and the addon version is stamped into the TOC inside the zip. The next version is the latest stable tag
-plus one minor (the first is 0.4.0); -Version x.y.z sets it by hand for the beta lane.
+build time and the addon version is stamped into the TOC inside the zip. The next version is the highest x.y.z over
+every version tag (releases, betas, drafts, bare tags) plus one patch, so betas keep counting 1.1.X upward (the first
+is 0.4.0); -Version x.y.z sets it by hand for the beta lane.
 
 The installer and the app exe are signed with the Azure Artifact Signing setup that signs the owner's other
 products: the sign command comes from -SignCommand (default: the file the Whisper release lane uses) and
@@ -112,10 +117,16 @@ function Get-NextVersion([object[]]$Releases) {
         if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "-Version must look like 0.5.0, not '$Version'" }
         return $Version
     }
-    $latest = Get-LatestStable $Releases
-    if (-not $latest) { return $FirstVersion }
-    $v = ConvertTo-VersionKey ($latest.tagName.TrimStart('v'))
-    return "$($v.Major).$($v.Minor + 1).0"
+    $names = @($Releases | ForEach-Object { $_.tagName })
+    $names += @(Get-Gh @('api', "repos/$AppRepo/git/matching-refs/tags/v", '--paginate', '--jq', '.[].ref') | ForEach-Object { "$_" -replace '^refs/tags/', '' })
+    $top = $null
+    foreach ($name in $names) {
+        if ($name -notmatch '^v(\d+\.\d+\.\d+)(?:-beta\.\d+)?$') { continue }
+        $v = ConvertTo-VersionKey $Matches[1]
+        if (-not $top -or $v -gt $top) { $top = $v }
+    }
+    if (-not $top) { return $FirstVersion }
+    return "$($top.Major).$($top.Minor).$($top.Build + 1)"
 }
 
 # The highest beta number already used for a version, from releases (drafts too) and from bare tags.
@@ -630,7 +641,7 @@ try {
     Write-Host "https://github.com/$AppRepo/releases/tag/$($plan.Tag)"
     if ($Lane -eq 'beta') { Write-Host "Promote: pwsh scripts/release.ps1 -Lane release -From $($plan.Tag)" }
 
-    if ($Stores -eq 'yes' -or ($Stores -eq 'auto' -and $Lane -eq 'release')) {
+    if ($Stores -ne 'no') {
         Write-Step 'Publishing the addon to CurseForge and Wago'
         & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'publish-stores.ps1') -Version $plan.Version -Root $Root -AppRepo $AppRepo -AddonRepo $AddonRepo
         if ($LASTEXITCODE -ne 0) { throw "$($plan.Tag) is published, but the store upload failed. Fix the cause and run: pwsh scripts/publish-stores.ps1 -Version $($plan.Version)" }
