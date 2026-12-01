@@ -147,7 +147,7 @@ let rebuilt = false;
 function updateFoot() {
   const st = state.store;
   if (!st || SOLO) return;
-  const ev =`${num(st.events)} ${st.events === 1 ? "event" : "events"}`;
+  const ev = `${num(st.events)} ${st.events === 1 ? "event" : "events"}`;
   const ch = `${st.chars.length} ${st.chars.length === 1 ? "character" : "characters"}`;
   const running = wowClients > 0 ? `<br><span class="foot-live" aria-hidden="true"></span>${wowClients} WoW ${wowClients === 1 ? "client" : "clients"} running` : "";
   const web = webLine ? `<button type="button" class="weblink" title="Settings, Website"><span class="sc-dot${webLine.linked ? "" : " off"}"></span> ${esc(webLine.text)}</button>` : "";
@@ -292,6 +292,15 @@ async function boot() {
     }
   });
 
+  $("#upd").onclick = () => (rebuilt ? invoke("restart_rebuilt") : (location.hash = "settings/updates"));
+  await listen("update-changed", (e) => showVersion(e.payload));
+  await listen("store-changed", async () => {
+    await loadState();
+    headStats();
+    await refreshCharSelector();
+    if (!location.hash.startsWith("#settings")) await setView();
+  });
+
   if (!SOLO) await wireSpotlight();
 
   const openRun = async () => {
@@ -314,17 +323,6 @@ async function boot() {
   askClients();
   setInterval(askClients, 5000);
   setInterval(() => refreshStamps(), 1000);
-
-  $("#upd").onclick = () => (rebuilt ? invoke("restart_rebuilt") : (location.hash = "settings/updates"));
-  await listen("update-changed", (e) => showVersion(e.payload));
-  await listen("store-changed", async () => {
-    await loadState();
-    headStats();
-    await refreshCharSelector();
-    // Settings draws itself after a save; redrawing it here would wipe "Saved." and whatever
-    // the player is typing when an export lands.
-    if (!location.hash.startsWith("#settings")) await setView();
-  });
 }
 
 boot().catch((e) => {
