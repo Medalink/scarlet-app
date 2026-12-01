@@ -2103,8 +2103,6 @@ a.dg-step:hover { color: var(--fg); text-decoration: underline; }
 .dg-val { color: var(--accent); font-variant-numeric: tabular-nums; }
 .dg-leg { display: block; line-height: 1.2; }
 
-/* Play journey ------------------------------------------------------------ */
-
 .jy-open { margin-top: 12px; }
 .jy {
   --jy-speed: 1;

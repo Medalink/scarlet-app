@@ -420,7 +420,6 @@ pub async fn moments(
     .await
 }
 
-/// Every screenshot and pin of `character`, matched as `moments` matches them, for a caller that holds the store.
 pub(crate) fn moments_in(app: &AppHandle, st: &Store, character: &str) -> Vec<Moment> {
     let cfg = settings_now(app);
     let index = Index::read(&folders(&cfg, Some(character)), &cfg.data.join(THUMB_DIR));
