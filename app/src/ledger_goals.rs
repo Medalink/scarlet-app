@@ -10,6 +10,7 @@ use scarlet::overview::Ev;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::Arc;
 use tauri::AppHandle;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -46,7 +47,7 @@ pub enum GoalState {
 
 /// A goal with where it stands. For a dungeon clear `current` is the best complete run in seconds, 0 for none yet.
 /// `goal` is None for a goal this build cannot read; `id` and `title` are what the file says.
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct GoalProgress {
     id: String,
     title: String,
@@ -90,32 +91,49 @@ fn judged(counts: &Counts, instance: i64) -> Option<&HashMap<i64, usize>> {
         .filter(|c| c.get(&instance).is_some_and(|n| *n > 0))
 }
 
-fn book(st: &Store, scope: Option<u32>, counts: &HashMap<i64, usize>) -> DungeonBook {
-    let books = st
-        .chars
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| scope.is_none_or(|c| c as usize == *i))
-        .map(|(i, name)| {
-            let events = st
-                .events
-                .iter()
-                .filter(|r| r.ch as usize == i)
-                .map(|r| -> Ev<'_> { (r.ms, r.code.as_str(), r.fields.as_slice()) });
-            dungeons::build(name, events, &st.names, counts)
-        })
-        .collect();
-    DungeonBook::merge(books)
+/// Every character's dungeons, and the characters together, read once per store and per set of boss counts.
+pub struct DungeonBooks {
+    counts: Vec<(i64, usize)>,
+    per_char: Vec<DungeonBook>,
+    all: DungeonBook,
 }
 
-fn clear_progress(
-    st: &Store,
-    scope: Option<u32>,
-    counts: &HashMap<i64, usize>,
-    instance: i64,
-    under_secs: i64,
-) -> (i64, bool, Option<i64>) {
-    let book = book(st, scope, counts);
+impl DungeonBooks {
+    fn of(&self, scope: Option<u32>) -> &DungeonBook {
+        scope
+            .and_then(|c| self.per_char.get(c as usize))
+            .unwrap_or(&self.all)
+    }
+}
+
+fn books(st: &Store, counts: &HashMap<i64, usize>) -> Arc<DungeonBooks> {
+    let mut key: Vec<(i64, usize)> = counts.iter().map(|(i, n)| (*i, *n)).collect();
+    key.sort_unstable();
+    let mut cached = st.dungeon_books();
+    if let Some(have) = cached.as_ref().filter(|b| b.counts == key) {
+        return Arc::clone(have);
+    }
+    let mut lines: Vec<Vec<Ev<'_>>> = vec![Vec::new(); st.chars.len()];
+    for r in &st.events {
+        if let Some(list) = lines.get_mut(r.ch as usize) {
+            list.push((r.ms, r.code.as_str(), r.fields.as_slice()));
+        }
+    }
+    let per_char: Vec<DungeonBook> = lines
+        .into_iter()
+        .zip(&st.chars)
+        .map(|(events, name)| dungeons::build(name, events, &st.names, counts))
+        .collect();
+    let made = Arc::new(DungeonBooks {
+        counts: key,
+        all: DungeonBook::merge(per_char.clone()),
+        per_char,
+    });
+    *cached = Some(Arc::clone(&made));
+    made
+}
+
+fn clear_progress(book: &DungeonBook, instance: i64, under_secs: i64) -> (i64, bool, Option<i64>) {
     let Some(dungeon) = book.dungeons.iter().find(|d| d.instance == instance) else {
         return (0, false, None);
     };
@@ -146,23 +164,38 @@ fn withheld(goal: &CustomGoal, state: GoalState) -> GoalProgress {
     }
 }
 
-fn progress_of(st: &Store, goal: &CustomGoal, counts: &Counts) -> GoalProgress {
-    let scope = match goal.ch.as_deref() {
-        None => None,
-        Some(name) => match st.char_index(name) {
-            Some(c) => Some(c),
-            None => return withheld(goal, GoalState::NoCharacter),
-        },
+fn scope_of(st: &Store, goal: &CustomGoal) -> Option<Option<u32>> {
+    match goal.ch.as_deref() {
+        None => Some(None),
+        Some(name) => st.char_index(name).map(Some),
+    }
+}
+
+fn tally_of(goal: &CustomGoal) -> Option<(Query, bool, i64)> {
+    let (query, by_value, target) = match &goal.kind {
+        GoalKind::Count { query, target } => (query, false, *target),
+        GoalKind::Sum { query, target } => (query, true, *target),
+        _ => return None,
     };
-    let counted = |query: &Query, by_value: bool, target: i64| {
-        let mut q = query.clone();
-        q.ch.clone_from(&goal.ch);
-        let (current, done_at) = ledger::progress(st, &q, by_value, target);
-        (current, target, current >= target, done_at)
+    let mut q = query.clone();
+    q.ch.clone_from(&goal.ch);
+    Some((q, by_value, target))
+}
+
+fn progress_of(
+    st: &Store,
+    goal: &CustomGoal,
+    counts: &Counts,
+    tallied: Option<(i64, Option<i64>)>,
+) -> GoalProgress {
+    let Some(scope) = scope_of(st, goal) else {
+        return withheld(goal, GoalState::NoCharacter);
     };
     let (current, target, done, done_at) = match &goal.kind {
-        GoalKind::Count { query, target } => counted(query, false, *target),
-        GoalKind::Sum { query, target } => counted(query, true, *target),
+        GoalKind::Count { target, .. } | GoalKind::Sum { target, .. } => {
+            let (current, done_at) = tallied.unwrap_or_default();
+            (current, *target, current >= *target, done_at)
+        }
         GoalKind::NetWorth { target_copper } => {
             let worth = items::worth_of(st, scope);
             let reached = worth.first_reaching(*target_copper);
@@ -180,7 +213,8 @@ fn progress_of(st: &Store, goal: &CustomGoal, counts: &Counts) -> GoalProgress {
             let Some(counts) = judged(counts, *instance) else {
                 return withheld(goal, GoalState::NoCatalog);
             };
-            let (best, done, at) = clear_progress(st, scope, counts, *instance, *under_secs);
+            let (best, done, at) =
+                clear_progress(books(st, counts).of(scope), *instance, *under_secs);
             (best, *under_secs, done, at)
         }
     };
@@ -244,23 +278,67 @@ pub async fn ledger_goals(app: AppHandle, ch: Option<String>) -> Vec<GoalProgres
         } else {
             None
         };
-        with_store(&app, |st| {
-            goals
-                .iter()
-                .filter(|raw| {
-                    let own = raw.get("ch").and_then(Value::as_str);
-                    ch.is_none() || own.is_none() || own == ch.as_deref()
-                })
-                .map(
-                    |raw| match serde_json::from_value::<CustomGoal>(raw.clone()) {
-                        Ok(goal) => progress_of(st, &goal, &counts),
-                        Err(_) => GoalProgress::unreadable(raw),
-                    },
-                )
-                .collect()
-        })
+        let shown: Vec<&Value> = goals
+            .iter()
+            .filter(|raw| {
+                let own = raw.get("ch").and_then(Value::as_str);
+                ch.is_none() || own.is_none() || own == ch.as_deref()
+            })
+            .collect();
+        with_store(&app, |st| progress_all(st, &shown, &counts))
     })
     .await
+}
+
+fn progress_all(st: &Store, raws: &[&Value], counts: &Counts) -> Vec<GoalProgress> {
+    let parsed: Vec<Option<CustomGoal>> = raws
+        .iter()
+        .map(|raw| serde_json::from_value((*raw).clone()).ok())
+        .collect();
+    let keys: Vec<String> = raws
+        .iter()
+        .zip(&parsed)
+        .map(|(raw, goal)| {
+            let bosses = goal.as_ref().and_then(|g| match &g.kind {
+                GoalKind::DungeonClear { instance, .. } => counts.as_ref()?.get(instance).copied(),
+                _ => None,
+            });
+            format!("{raw}|{bosses:?}")
+        })
+        .collect();
+    let mut cache = st.goal_progress();
+    let mut jobs = Vec::new();
+    let mut job_of: HashMap<usize, usize> = HashMap::new();
+    for (i, goal) in parsed.iter().enumerate() {
+        if cache.contains_key(&keys[i]) {
+            continue;
+        }
+        let Some(goal) = goal.as_ref().filter(|g| scope_of(st, g).is_some()) else {
+            continue;
+        };
+        if let Some(job) = tally_of(goal) {
+            job_of.insert(i, jobs.len());
+            jobs.push(job);
+        }
+    }
+    let tallied = ledger::progress_many(st, &jobs);
+    raws.iter()
+        .enumerate()
+        .map(|(i, raw)| {
+            if let Some(have) = cache.get(&keys[i]) {
+                return have.clone();
+            }
+            let made = match &parsed[i] {
+                Some(goal) => {
+                    let done = job_of.get(&i).and_then(|j| tallied.get(*j)).copied();
+                    progress_of(st, goal, counts, done)
+                }
+                None => GoalProgress::unreadable(raw),
+            };
+            cache.insert(keys[i].clone(), made.clone());
+            made
+        })
+        .collect()
 }
 
 /// Adds the goal, or replaces the one with its id; a goal without an id gets one. Returns the id.
@@ -300,12 +378,13 @@ pub async fn ledger_dungeons(app: AppHandle, ch: Option<String>) -> Vec<DungeonC
         with_store(&app, |st| {
             let scope = ch.as_deref().and_then(|n| st.char_index(n));
             let all = counts.clone().unwrap_or_default();
-            book(st, scope, &all)
+            books(st, &all)
+                .of(scope)
                 .dungeons
-                .into_iter()
+                .iter()
                 .map(|d| DungeonChoice {
                     instance: d.instance,
-                    name: d.name,
+                    name: d.name.clone(),
                     runs: d.runs.len(),
                     best_secs: judged(&counts, d.instance)
                         .and_then(|_| d.runs.iter().filter(|r| r.complete).map(|r| r.secs).min()),

@@ -72,6 +72,8 @@ pub struct Store {
     sales: Mutex<HashMap<u32, Arc<Sales>>>,
     professions: Mutex<HashMap<u32, Arc<Decoded>>>,
     worth: Mutex<HashMap<Option<u32>, crate::items::Worth>>,
+    dungeon_books: Mutex<Option<Arc<crate::ledger_goals::DungeonBooks>>>,
+    goal_progress: Mutex<HashMap<String, crate::ledger_goals::GoalProgress>>,
     local_prices: OnceLock<crate::prices::Local>,
     spotlight: OnceLock<crate::spotlight::Index>,
     pub lifetimes: Vec<Lifetime>,
@@ -381,6 +383,8 @@ impl Store {
             sales: Mutex::default(),
             professions: Mutex::default(),
             worth: Mutex::default(),
+            dungeon_books: Mutex::default(),
+            goal_progress: Mutex::default(),
             local_prices: OnceLock::new(),
             spotlight: OnceLock::new(),
             lifetimes,
@@ -438,6 +442,8 @@ impl Store {
             sales: Mutex::default(),
             professions: Mutex::default(),
             worth: Mutex::default(),
+            dungeon_books: Mutex::default(),
+            goal_progress: Mutex::default(),
             local_prices: OnceLock::new(),
             spotlight: OnceLock::new(),
             lifetimes: vec![],
@@ -547,6 +553,18 @@ impl Store {
 
     pub fn worth(&self) -> std::sync::MutexGuard<'_, HashMap<Option<u32>, crate::items::Worth>> {
         self.worth.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn dungeon_books(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Option<Arc<crate::ledger_goals::DungeonBooks>>> {
+        self.dungeon_books.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn goal_progress(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<String, crate::ledger_goals::GoalProgress>> {
+        self.goal_progress.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Every name the player's own characters go by: the shown names and the names folded into them.

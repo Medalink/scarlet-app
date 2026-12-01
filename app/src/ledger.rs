@@ -521,7 +521,6 @@ struct Pass<'a> {
     st: &'a Store,
     spec: &'static SubjectSpec,
     scope: Option<u32>,
-    dates: (i64, i64),
     strings: Interner,
     names: NameBook<'a>,
     raws: Vec<Raw>,
@@ -535,16 +534,11 @@ struct Pass<'a> {
 }
 
 impl<'a> Pass<'a> {
-    fn new(st: &'a Store, subject: Subject, ch: Option<&str>) -> Option<Pass<'a>> {
-        let scope = match ch {
-            Some(name) => Some(st.char_index(name)?),
-            None => None,
-        };
-        Some(Pass {
+    fn new(st: &'a Store, subject: Subject, scope: Option<u32>) -> Pass<'a> {
+        Pass {
             st,
             spec: subject.spec(),
             scope,
-            dates: (i64::MIN, i64::MAX),
             strings: Interner::new(),
             names: NameBook {
                 st,
@@ -558,22 +552,30 @@ impl<'a> Pass<'a> {
             seen: Vec::new(),
             joined: Vec::new(),
             runs: Vec::new(),
-        })
+        }
+    }
+
+    fn begin(&mut self) {
+        match self.spec.key {
+            Subject::Deaths => self.gates.resize_with(self.st.chars.len(), Deaths::default),
+            Subject::Money => self.find_transfers(),
+            _ => {}
+        }
+    }
+
+    fn finish(&mut self) {
+        if self.spec.key == Subject::Runs {
+            self.read_runs();
+        }
     }
 
     fn walk(&mut self) {
         let st = self.st;
-        match self.spec.key {
-            Subject::Deaths => self.gates.resize_with(st.chars.len(), Deaths::default),
-            Subject::Money => self.find_transfers(),
-            _ => {}
-        }
+        self.begin();
         for event in &st.events {
             self.read(event);
         }
-        if self.spec.key == Subject::Runs {
-            self.read_runs();
-        }
+        self.finish();
     }
 
     fn find_transfers(&mut self) {
@@ -597,9 +599,6 @@ impl<'a> Pass<'a> {
     }
 
     fn push(&mut self, event: &Event, mut raw: Raw) -> Option<usize> {
-        if event.ms < self.dates.0 || event.ms > self.dates.1 {
-            return None;
-        }
         let state = self.state.get(event.ch as usize)?;
         raw.ms = event.ms;
         raw.ch = event.ch;
@@ -823,9 +822,6 @@ impl<'a> Pass<'a> {
                 .and_then(|z| z.first())
                 .map_or(0, |z| self.strings.intern(z));
             self.runs.push((g.from, g.to));
-            if g.from < self.dates.0 || g.from > self.dates.1 {
-                continue;
-            }
             self.raws.push(Raw {
                 ms: g.from,
                 ch: first.map_or(0, |p| p.ch),
@@ -872,12 +868,17 @@ impl<'a> Pass<'a> {
     }
 
     fn keeps(&mut self, raw: &Raw, plan: &Plan) -> bool {
+        if raw.ms < plan.dates.0 || raw.ms > plan.dates.1 {
+            return false;
+        }
         if raw.level < plan.level.0 || raw.level > plan.level.1 {
             return false;
         }
-        let zone = self.strings.get(raw.zone).to_lowercase();
-        if plan.zones.iter().any(|z| *z != zone) {
-            return false;
+        if !plan.zones.is_empty() {
+            let zone = self.strings.get(raw.zone).to_lowercase();
+            if plan.zones.iter().any(|z| *z != zone) {
+                return false;
+            }
         }
         if !plan.qualities.is_empty() {
             let have = self.quality.get(&raw.id);
@@ -909,9 +910,14 @@ impl<'a> Pass<'a> {
         if !plan.members.iter().all(any_member) {
             return false;
         }
-        let env = strings.get(raw.env).to_lowercase();
-        if plan.environmental.iter().any(|k| *k != env) {
-            return false;
+        if !plan.environmental.is_empty() {
+            let env = strings.get(raw.env).to_lowercase();
+            if plan.environmental.iter().any(|k| *k != env) {
+                return false;
+            }
+        }
+        if plan.meters.is_empty() {
+            return true;
         }
         let meter = strings.get(raw.tag).to_lowercase();
         plan.meters.iter().all(|m| *m == meter)
@@ -1093,9 +1099,12 @@ impl Pass<'_> {
 }
 
 fn select<'a>(st: &'a Store, q: &Query) -> Option<(Pass<'a>, Vec<usize>, Plan)> {
-    let mut pass = Pass::new(st, q.subject, q.ch.as_deref())?;
+    let scope = match q.ch.as_deref() {
+        Some(name) => Some(st.char_index(name)?),
+        None => None,
+    };
+    let mut pass = Pass::new(st, q.subject, scope);
     let plan = Plan::of(pass.spec, &q.filters);
-    pass.dates = plan.dates;
     pass.walk();
     let kept = pass.matching(&plan);
     Some((pass, kept, plan))
@@ -1251,22 +1260,63 @@ fn grouped(
     }
 }
 
-/// What `q` adds up to and when the running total first reached `target`; groupings and limits are ignored.
-pub fn progress(st: &Store, q: &Query, by_value: bool, target: i64) -> (i64, Option<i64>) {
-    let Some((pass, kept, _)) = select(st, q) else {
-        return (0, None);
-    };
-    let mut chosen: Vec<&Raw> = kept.iter().filter_map(|i| pass.raws.get(*i)).collect();
-    chosen.sort_by_key(|r| r.ms);
-    let mut total = 0;
-    let mut done_at = None;
-    for raw in chosen {
-        total += if by_value { raw.value } else { raw.count };
-        if done_at.is_none() && target > 0 && total >= target {
-            done_at = Some(raw.ms);
+/// What each query adds up to (its count, or its value) and when the running total first reached its target, read
+/// from one walk over the store's lines shared by the queries of one subject and character; groupings and limits
+/// are ignored. A query for a character the store does not have adds up to nothing.
+pub fn progress_many(st: &Store, jobs: &[(Query, bool, i64)]) -> Vec<(i64, Option<i64>)> {
+    let mut passes: Vec<Pass<'_>> = Vec::new();
+    let mut picked: Vec<Option<usize>> = Vec::with_capacity(jobs.len());
+    for (q, _, _) in jobs {
+        let scope = match q.ch.as_deref() {
+            Some(name) => match st.char_index(name) {
+                Some(c) => Some(c),
+                None => {
+                    picked.push(None);
+                    continue;
+                }
+            },
+            None => None,
+        };
+        let at = passes
+            .iter()
+            .position(|p| p.spec.key == q.subject && p.scope == scope)
+            .unwrap_or_else(|| {
+                passes.push(Pass::new(st, q.subject, scope));
+                passes.len() - 1
+            });
+        picked.push(Some(at));
+    }
+    for pass in &mut passes {
+        pass.begin();
+    }
+    for event in &st.events {
+        for pass in &mut passes {
+            pass.read(event);
         }
     }
-    (total, done_at)
+    for pass in &mut passes {
+        pass.finish();
+    }
+    jobs.iter()
+        .zip(picked)
+        .map(|((q, by_value, target), at)| {
+            let Some(pass) = at.and_then(|i| passes.get_mut(i)) else {
+                return (0, None);
+            };
+            let kept = pass.matching(&Plan::of(pass.spec, &q.filters));
+            let mut chosen: Vec<&Raw> = kept.iter().filter_map(|i| pass.raws.get(*i)).collect();
+            chosen.sort_by_key(|r| r.ms);
+            let mut total = 0;
+            let mut done_at = None;
+            for raw in chosen {
+                total += if *by_value { raw.value } else { raw.count };
+                if done_at.is_none() && *target > 0 && total >= *target {
+                    done_at = Some(raw.ms);
+                }
+            }
+            (total, done_at)
+        })
+        .collect()
 }
 
 fn top(counts: HashMap<String, i64>) -> Vec<String> {
@@ -1279,9 +1329,14 @@ fn top(counts: HashMap<String, i64>) -> Vec<String> {
 }
 
 fn options_of(st: &Store, ch: Option<&str>, subject: Subject) -> Options {
-    let Some(mut pass) = Pass::new(st, subject, ch) else {
-        return Options::default();
+    let scope = match ch {
+        Some(name) => match st.char_index(name) {
+            Some(c) => Some(c),
+            None => return Options::default(),
+        },
+        None => None,
     };
+    let mut pass = Pass::new(st, subject, scope);
     pass.walk();
     let raws = std::mem::take(&mut pass.raws);
     let mut zones: HashMap<String, i64> = HashMap::new();

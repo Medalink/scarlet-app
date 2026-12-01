@@ -9,11 +9,11 @@ use chrono::{Datelike, Local, TimeZone, Timelike};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering;
-use std::sync::{Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use tauri::{AppHandle, Emitter};
 
 pub struct State {
-    pub store: RwLock<Store>,
+    pub store: RwLock<Arc<Store>>,
     pub settings: Mutex<Settings>,
 }
 
@@ -26,7 +26,7 @@ pub fn preload() -> &'static State {
         let settings = settings::load();
         let store = Store::load(&settings.data);
         State {
-            store: RwLock::new(store),
+            store: RwLock::new(Arc::new(store)),
             settings: Mutex::new(settings),
         }
     })
@@ -38,8 +38,8 @@ pub fn state(_app: &AppHandle) -> &'static State {
 
 pub fn with_store<T>(app: &AppHandle, f: impl FnOnce(&Store) -> T) -> T {
     let s = state(app);
-    let guard = s.store.read().unwrap_or_else(|e| e.into_inner());
-    f(&guard)
+    let store = s.store.read().unwrap_or_else(|e| e.into_inner()).clone();
+    f(&store)
 }
 
 /// Run a blocking read or computation on Tokio's blocking pool so async workers are never starved.
@@ -63,7 +63,7 @@ pub fn reload(app: &AppHandle) {
         .data
         .clone();
     let store = Store::load(&dir);
-    *s.store.write().unwrap_or_else(|e| e.into_inner()) = store;
+    *s.store.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(store);
     let _ = app.emit("store-changed", ());
     crate::backup::maybe_auto(app);
 }
