@@ -1797,7 +1797,7 @@ const CHECKS = [
         `(() => { const [level, gold] = [...document.querySelectorAll("#body .chart-wrap")]; return { lines: level.querySelectorAll("svg path[stroke-width]").length, pins: level.querySelectorAll(".race-pin").length, goldLines: gold.querySelectorAll("svg path[stroke-width]").length, bars: document.querySelectorAll("#body .race-xp").length, key: document.querySelector("#body .race-key").innerText.replace(/\\s+/g, " ") }; })()`,
       );
       expectEqual("lines in the level chart", drawn.lines, 2);
-      expectEqual("death pins in the level chart", drawn.pins, 4);
+      expectEqual("death pins in the level chart, a death written twice within 3 seconds as one", drawn.pins, 3);
       expectEqual("lines in the gold chart", drawn.goldLines, 2);
       expectEqual("experience bars", drawn.bars, 2);
       expectNoMatch("the key says no played time is estimated", drawn.key, /estimated|Hardcore/);

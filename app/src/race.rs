@@ -3,6 +3,7 @@
 
 use crate::commands::{blocking, with_store};
 use crate::store::{Row, Store};
+use scarlet::events::Deaths;
 use scarlet::overview::{Ev, balances};
 use serde::Serialize;
 use tauri::AppHandle;
@@ -109,12 +110,8 @@ fn sampled<'a>(rows: &[&'a Row]) -> Vec<Sample<'a>> {
 }
 
 fn played_at(anchors: &[Anchor], ms: i64, recorded: i64) -> i64 {
-    let anchor = anchors
-        .iter()
-        .rev()
-        .find(|a| a.ms <= ms)
-        .or_else(|| anchors.first());
-    match anchor {
+    let before = anchors.partition_point(|a| a.ms <= ms);
+    match anchors.get(before.saturating_sub(1)) {
         Some(a) => (a.total + recorded - a.recorded).max(0),
         None => recorded,
     }
@@ -160,6 +157,7 @@ fn line_of(st: &Store, ch: u32) -> RaceLine {
         .collect();
     let balance = balances(&evs);
     let mut level = 0i64;
+    let mut same_death = Deaths::default();
     let mut dings = Vec::new();
     let mut deaths = Vec::new();
     let mut gold = Vec::new();
@@ -178,7 +176,7 @@ fn line_of(st: &Store, ch: u32) -> RaceLine {
                 level = num(&r.fields, 0).unwrap_or(level);
                 dings.push((played, level, r.ms));
             }
-            "D" => deaths.push((played, level, r.ms)),
+            "D" if same_death.died(r.ms) => deaths.push((played, level, r.ms)),
             "X" => {
                 let at = source_at(r.fields.get(3).map_or("", String::as_str));
                 by_source[at] += num(&r.fields, 0).unwrap_or(0);
