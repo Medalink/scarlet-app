@@ -224,13 +224,14 @@ pub async fn browse_wow(app: AppHandle) -> Result<Option<String>, String> {
     .await
 }
 
-const FOLDER_HEADINGS: [(&str, &str); 2] = [
+const FOLDER_HEADINGS: [(&str, &str); 3] = [
     ("backup", "Choose the backup folder"),
     ("diagnostic", "Choose where to save the diagnostic file"),
+    ("share", "Choose where to save the share card"),
 ];
 
-/// Opens the folder picker, headed "Choose the data folder" unless `purpose` is `"backup"` or
-/// `"diagnostic"`. None: closed without a choice.
+/// Opens the folder picker, headed "Choose the data folder" unless `purpose` is `"backup"`,
+/// `"diagnostic"` or `"share"`. None: closed without a choice.
 #[tauri::command]
 pub async fn browse_data(app: AppHandle, purpose: Option<String>) -> Option<String> {
     let owner = app

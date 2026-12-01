@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-share-card-copy"
+description = "Enables the share_card_copy command without any pre-configured scope."
+commands.allow = ["share_card_copy"]
+
+[[permission]]
+identifier = "deny-share-card-copy"
+description = "Denies the share_card_copy command without any pre-configured scope."
+commands.deny = ["share_card_copy"]

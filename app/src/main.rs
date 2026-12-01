@@ -48,6 +48,7 @@ mod roster;
 mod run;
 mod session_groups;
 mod settings;
+mod share;
 mod shots;
 mod spotlight;
 mod store;
@@ -240,6 +241,9 @@ fn main() {
             shots::screenshot_image,
             digest::digest_week,
             digest::digest_journey,
+            share::share_route,
+            share::share_card_copy,
+            share::share_card_save,
             feats::feats_get,
             feats::feats_seen,
             copilot::copilot,

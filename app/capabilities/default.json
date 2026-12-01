@@ -132,6 +132,9 @@
     "allow-digest-journey",
     "allow-class-icon",
     "allow-moments",
-    "allow-screenshot-image"
+    "allow-screenshot-image",
+    "allow-share-route",
+    "allow-share-card-copy",
+    "allow-share-card-save"
   ]
 }
