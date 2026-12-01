@@ -304,7 +304,6 @@ function play(root, data) {
     if (seg >= 0 && !mq.matches && now - switchedAt >= GHOST_GAP_MS) ghost();
     switchedAt = now;
     seg = si;
-    zoneEl.textContent = data.segments[si].zone;
     fitView();
     if (si + 1 < data.segments.length) artFor(mapOf(si + 1));
   }
@@ -524,9 +523,9 @@ function play(root, data) {
     ctx.lineWidth = 3;
     ctx.stroke();
     stops.forEach((s, i) => {
-      if (D.seg[s.at] !== seg || !seen.includes(i)) return;
-      const px = X(D.x[s.at]);
-      const py = Y(D.y[s.at] * asp);
+      if (s.map !== mapOf(seg) || s.x === null || !seen.includes(i)) return;
+      const px = X(s.x / 100);
+      const py = Y((s.y / 100) * asp);
       ctx.beginPath();
       ctx.arc(px, py, 4.5, 0, Math.PI * 2);
       ctx.fillStyle = MARKS[s.moment] ?? TRAIL;
@@ -565,6 +564,9 @@ function play(root, data) {
     }
     const level = `Level ${lv}`;
     if (levelEl.textContent !== level) levelEl.textContent = level;
+    const zone = (mode === "stop" ? stops[shown]?.zone : null) ?? data.segments[seg].zone;
+    if (zoneEl.textContent !== zone) zoneEl.textContent = zone;
+    put("zone", zone);
     const when = dayTime(ms);
     if (whenEl.textContent !== when) whenEl.textContent = when;
     put("level", String(lv));
@@ -575,7 +577,6 @@ function play(root, data) {
     put("stop", mode === "stop" ? String(shown) : "");
     put("seen", seen.join(" "));
     put("pictured", pictured.join(" "));
-    put("zone", seg >= 0 ? data.segments[seg].zone : "");
     put("speed", String(SPEEDS[speed]));
     put("shot", stopEl.classList.contains("has-shot") && stopEl.classList.contains("on") ? "1" : "0");
     put("stops", String(stops.length));

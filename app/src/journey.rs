@@ -5,7 +5,7 @@ use crate::commands::{blocking, map_name, with_store};
 use crate::digest::field;
 use crate::digest_book::killer;
 use crate::shots::{Moment, moments_in};
-use crate::store::{Row, Store};
+use crate::store::Store;
 use scarlet::events::name_key;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -34,13 +34,15 @@ pub struct Segment {
     breaks: Vec<u32>,
 }
 
-/// A moment the journey pauses on. `moment` is the screenshot code (`lv`, `de`, `bk`, `ep`, `pn`); `map`, `x` and
-/// `y` are null when the line gave no place and none was recorded just before it; `file` when no picture matched.
+/// A moment the journey pauses on. `moment` is the screenshot code (`lv`, `de`, `bk`, `ep`, `pn`); `zone` is the
+/// zone the character was in (null before any zone line); `map`, `x` and `y` are null when the moment has no place
+/// of its own on a map the trail was on; `file` is null when no picture matched.
 #[derive(Serialize)]
 pub struct Stop {
     ms: i64,
     moment: &'static str,
     label: String,
+    zone: Option<String>,
     map: Option<u32>,
     x: Option<u16>,
     y: Option<u16>,
@@ -49,8 +51,6 @@ pub struct Stop {
 
 #[derive(Serialize)]
 pub struct Journey {
-    name: String,
-    class_file: String,
     segments: Vec<Segment>,
     stops: Vec<Stop>,
     /// The level the character had from each time on, from its session starts and level-ups.
@@ -197,25 +197,13 @@ struct Walker<'a> {
 }
 
 impl Walker<'_> {
-    fn at(&mut self, ms: i64) -> Option<&Point> {
+    fn at(&mut self, ms: i64, map: Option<u32>) -> Option<&Point> {
         while self.points.get(self.seen).is_some_and(|p| p.ms <= ms) {
             self.seen += 1;
         }
-        self.points
-            .get(self.seen.checked_sub(1)?)
-            .filter(|p| p.ms >= self.floor && ms - p.ms <= HERE_MS)
-    }
-}
-
-fn stop(ms: i64, moment: &'static str, label: String, at: Option<&Point>) -> Stop {
-    Stop {
-        ms,
-        moment,
-        label,
-        map: at.map(|p| p.map),
-        x: at.map(|p| p.x),
-        y: at.map(|p| p.y),
-        file: None,
+        self.points.get(self.seen.checked_sub(1)?).filter(|p| {
+            p.ms >= self.floor && ms - p.ms <= HERE_MS && map.is_none_or(|m| p.map == m)
+        })
     }
 }
 
@@ -227,6 +215,8 @@ fn item_name(st: &Store, id: i64) -> String {
 }
 
 struct Cursor {
+    map: Option<u32>,
+    zone: Option<String>,
     stops: Vec<Stop>,
     levels: Vec<(i64, u32)>,
     quality: HashMap<i64, u8>,
@@ -235,6 +225,20 @@ struct Cursor {
 }
 
 impl Cursor {
+    fn stop(&self, walker: &mut Walker, ms: i64, moment: &'static str, label: String) -> Stop {
+        let at = walker.at(ms, self.map);
+        Stop {
+            ms,
+            moment,
+            label,
+            zone: self.zone.clone(),
+            map: at.map(|p| p.map),
+            x: at.map(|p| p.x),
+            y: at.map(|p| p.y),
+            file: None,
+        }
+    }
+
     fn level(&mut self, ms: i64, level: Option<i64>) {
         if let Some(l) = level.and_then(|l| u32::try_from(l).ok())
             && self.levels.last().is_none_or(|last| last.1 != l)
@@ -252,6 +256,8 @@ impl Cursor {
 
 fn events(st: &Store, ch: u32, points: &[Point]) -> Cursor {
     let mut cur = Cursor {
+        map: None,
+        zone: None,
         stops: Vec::new(),
         levels: Vec::new(),
         quality: HashMap::new(),
@@ -268,24 +274,31 @@ fn events(st: &Store, ch: u32, points: &[Point]) -> Cursor {
         match r.code.as_str() {
             "S" => {
                 walker.floor = r.ms;
+                cur.map = None;
+                cur.zone = None;
                 cur.level(r.ms, int(&r.fields, 3));
+            }
+            "Z" => {
+                cur.map = int(&r.fields, 0).and_then(|m| u32::try_from(m).ok());
+                cur.zone = Some(field(&r.fields, 4).to_string()).filter(|z| !z.is_empty());
             }
             "L" => {
                 cur.level(r.ms, int(&r.fields, 0));
                 let label = int(&r.fields, 0).map_or("Level up".into(), |l| format!("Level {l}"));
-                cur.stops.push(stop(r.ms, "lv", label, walker.at(r.ms)));
+                let stop = cur.stop(&mut walker, r.ms, "lv", label);
+                cur.stops.push(stop);
             }
             "B" => {
                 let label = field(&r.fields, 1);
                 let label = if label.is_empty() { "Boss" } else { label };
-                cur.stops
-                    .push(stop(r.ms, "bk", label.to_string(), walker.at(r.ms)));
+                let stop = cur.stop(&mut walker, r.ms, "bk", label.to_string());
+                cur.stops.push(stop);
             }
             "D" if last_death_ms.is_none_or(|d| r.ms - d > SAME_DEATH_MS) => {
                 last_death_ms = Some(r.ms);
                 cur.last_death = Some(cur.stops.len());
-                cur.stops
-                    .push(stop(r.ms, "de", "Died".into(), walker.at(r.ms)));
+                let stop = cur.stop(&mut walker, r.ms, "de", "Died".into());
+                cur.stops.push(stop);
             }
             "DL" => {
                 if let (Some(map), Some(x), Some(y)) = (
@@ -297,6 +310,7 @@ fn events(st: &Store, ch: u32, points: &[Point]) -> Cursor {
                     s.map = Some(map);
                     s.x = Some(coord(x));
                     s.y = Some(coord(y));
+                    s.zone = Some(map_name(st, map));
                 }
             }
             "DR" if field(&r.fields, 4) == "1" => {
@@ -316,12 +330,12 @@ fn events(st: &Store, ch: u32, points: &[Point]) -> Cursor {
                 };
                 match cur.quality.get(&id) {
                     Some(&q) if q >= EPIC => {
-                        cur.stops
-                            .push(stop(r.ms, "ep", item_name(st, id), walker.at(r.ms)));
+                        let stop = cur.stop(&mut walker, r.ms, "ep", item_name(st, id));
+                        cur.stops.push(stop);
                     }
                     Some(_) => {}
                     None => {
-                        let held = stop(r.ms, "ep", String::new(), walker.at(r.ms));
+                        let held = cur.stop(&mut walker, r.ms, "ep", String::new());
                         cur.unsure.push((id, held));
                     }
                 }
@@ -355,24 +369,17 @@ fn claim(stops: &mut [Stop], shots: &[Moment]) {
     }
 }
 
-fn pins(shots: &[Moment]) -> impl Iterator<Item = Stop> + '_ {
+fn pins<'a>(st: &'a Store, shots: &'a [Moment]) -> impl Iterator<Item = Stop> + 'a {
     shots.iter().filter(|m| m.kind == "pin").map(|m| Stop {
         ms: m.ms,
         moment: "pn",
         label: m.note.clone().unwrap_or_else(|| "Pinned moment".into()),
+        zone: m.map.map(|id| map_name(st, id)),
         map: m.map,
         x: m.x.map(coord),
         y: m.y.map(coord),
         file: m.file.clone(),
     })
-}
-
-fn class_file(st: &Store, ch: u32) -> String {
-    st.events
-        .iter()
-        .find(|r: &&Row| r.ch == ch && r.code == "S")
-        .map(|r| field(&r.fields, 1).to_string())
-        .unwrap_or_default()
 }
 
 fn build(app: &AppHandle, st: &Store, character: &str) -> Option<Journey> {
@@ -389,15 +396,13 @@ fn build(app: &AppHandle, st: &Store, character: &str) -> Option<Journey> {
         }
     }
     let shots = moments_in(app, st, character);
-    cur.stops.extend(pins(&shots));
+    cur.stops.extend(pins(st, &shots));
     cur.stops.sort_by_key(|s| s.ms);
     claim(&mut cur.stops, &shots);
     if cur.levels.is_empty() {
         cur.levels.push((points.first().map_or(0, |p| p.ms), 1));
     }
     Some(Journey {
-        name: st.chars.get(ch as usize)?.clone(),
-        class_file: class_file(st, ch),
         segments: decimate(segments_of(st, &points)),
         stops: cur.stops,
         levels: cur.levels,
