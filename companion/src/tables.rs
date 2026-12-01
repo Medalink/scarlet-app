@@ -194,6 +194,7 @@ pub fn write_char_tables(events: &[Event], me: &str, dir: &Path) -> std::io::Res
 
     let (mut combat, mut group, mut resting) = (false, false, false);
     let (mut afk, mut dead, mut camp) = (false, false, false);
+    let (mut dnd, mut night, mut follow) = (false, false, false);
     let mut ghost = false;
     let (mut profession, mut taxi, mut instance, mut boss) = (false, false, false, false);
     let (mut saved, mut trading) = (false, false);
@@ -223,6 +224,9 @@ pub fn write_char_tables(events: &[Event], me: &str, dir: &Path) -> std::io::Res
                 group = false;
                 resting = false;
                 afk = false;
+                dnd = false;
+                night = false;
+                follow = false;
                 dead = false;
                 ghost = false;
                 camp = false;
@@ -245,6 +249,9 @@ pub fn write_char_tables(events: &[Event], me: &str, dir: &Path) -> std::io::Res
             "GP" => group = field(e, 0) == "1",
             "RS" => resting = field(e, 0) == "1",
             "AFK" => afk = field(e, 0) == "1",
+            "DND" => dnd = field(e, 0) == "1",
+            "DLN" => night = field(e, 0) == "0",
+            "FW" => follow = field(e, 0) == "1",
             "D" => {
                 dead = true;
                 ghost = false;
@@ -303,6 +310,15 @@ pub fn write_char_tables(events: &[Event], me: &str, dir: &Path) -> std::io::Res
         }
         if afk {
             tags.push("afk");
+        }
+        if dnd {
+            tags.push("dnd");
+        }
+        if night {
+            tags.push("night");
+        }
+        if follow {
+            tags.push("follow");
         }
         if dead {
             tags.push("dead");

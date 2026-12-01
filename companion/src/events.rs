@@ -290,6 +290,19 @@ pub fn word(code: &str) -> &str {
         "WH" => "who",
         "BO" => "scorerow",
         "IG" => "inspectgear",
+        "CF" => "fightstats",
+        "DX" => "groupdeath",
+        "IH" => "inspecthonor",
+        "PRK" => "pvprenown",
+        "DLN" => "daynight",
+        "SHD" => "shard",
+        "FW" => "follow",
+        "DND" => "dnd",
+        "LU" => "loottoast",
+        "PF" => "performance",
+        "HW" => "hardware",
+        "INP" => "input",
+        "GPX" => "groupactivity",
         other => other,
     }
 }
@@ -1038,6 +1051,31 @@ fn details(code: &str, f: &[String], names: &HashMap<String, String>) -> String 
             if !g(4).is_empty() {
                 s.push_str(&format!(" (at {}s)", g(4).replace(',', "s, ")));
             }
+            let mut extra = Vec::new();
+            if !g(5).is_empty() {
+                extra.push(format!("peak {} yd/s", g(5)));
+            }
+            if !g(6).is_empty() {
+                let falls = if g(7).is_empty() {
+                    String::new()
+                } else {
+                    format!(" in {} falls", g(7))
+                };
+                extra.push(format!("falling {}s{falls}", g(6)));
+            }
+            for (i, what) in [
+                (8, "snared"),
+                (9, "stealthed"),
+                (10, "submerged"),
+                (11, "indoors"),
+            ] {
+                if !g(i).is_empty() {
+                    extra.push(format!("{what} {}s", g(i)));
+                }
+            }
+            if !extra.is_empty() {
+                s.push_str(&format!(", {}", extra.join(", ")));
+            }
             s
         }
         "T" => {
@@ -1102,11 +1140,72 @@ fn details(code: &str, f: &[String], names: &HashMap<String, String>) -> String 
                 "a" => "absorbs",
                 "i" => "interrupts",
                 "x" => "dispels",
+                "v" => "avoidable damage taken",
+                "e" if code != "DP" => "enemy damage taken",
                 other => other,
             };
             match code {
-                "DM" => format!("{what} {} ({}/s over {}s)", g(1), g(2), g(3)),
-                "DS" => format!("{what} {} from {}", g(2), spell(1)),
+                "DM" => {
+                    let mut s = format!("{what} {} ({}/s over {}s)", g(1), g(2), g(3));
+                    if !g(4).is_empty() {
+                        s.push_str(&format!(", {}", g(4)));
+                    }
+                    let enemies: Vec<String> = g(5)
+                        .split(',')
+                        .filter(|e| !e.is_empty())
+                        .map(|e| match e.split_once(':') {
+                            Some((id, n)) if id.bytes().all(|b| b.is_ascii_digit()) => {
+                                format!("{} {n}", label('n', id, names, "npc"))
+                            }
+                            Some(("p", n)) => format!("a player {n}"),
+                            Some((class, n)) => format!("{} {n}", class.to_lowercase()),
+                            None => e.to_string(),
+                        })
+                        .collect();
+                    if !enemies.is_empty() {
+                        s.push_str(&format!(", enemies: {}", enemies.join(", ")));
+                    }
+                    s
+                }
+                "DS" => {
+                    let mut s = format!("{what} {} from {}", g(2), spell(1));
+                    if !g(3).is_empty() && g(3) != "0" {
+                        s.push_str(&format!(" ({} overkill)", g(3)));
+                    }
+                    for (letter, word) in [('a', "avoidable"), ('d', "deadly")] {
+                        if g(4).contains(letter) {
+                            s.push_str(&format!(", {word}"));
+                        }
+                    }
+                    if !g(5).is_empty() {
+                        let role = match g(0) {
+                            "t" | "v" => "attacker",
+                            _ => "pet",
+                        };
+                        s.push_str(&format!(", {role} {}", g(5)));
+                    }
+                    if !g(6).is_empty() {
+                        let kind = match g(7) {
+                            "p" => "player",
+                            "c" => "creature",
+                            _ => "",
+                        };
+                        let mut bits = Vec::new();
+                        if !kind.is_empty() {
+                            bits.push(kind.to_string());
+                        }
+                        if !g(8).is_empty() {
+                            bits.push(g(8).to_lowercase());
+                        }
+                        let tail = if bits.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" ({})", bits.join(" "))
+                        };
+                        s.push_str(&format!(", target {}{tail}", g(6)));
+                    }
+                    s
+                }
                 _ => format!("{what} {} by {} ({})", g(3), g(1), g(2).to_lowercase()),
             }
         }
@@ -1201,7 +1300,20 @@ fn details(code: &str, f: &[String], names: &HashMap<String, String>) -> String 
                 format!("bound to {}", g(0))
             }
         }
-        "HK" => format!("{} total (+{})", g(0), g(1)),
+        "HK" => {
+            let mut s = if g(1) == "0" {
+                format!("{} total", g(0))
+            } else {
+                format!("{} total (+{})", g(0), g(1))
+            };
+            if !g(2).is_empty() {
+                s.push_str(&format!(", {} dishonorable", g(2)));
+            }
+            if !g(3).is_empty() {
+                s.push_str(&format!(", highest rank {}", g(3)));
+            }
+            s
+        }
         "HN" => {
             let mut s = format!("+{}", g(0));
             if !g(1).is_empty() {
@@ -1371,7 +1483,15 @@ fn details(code: &str, f: &[String], names: &HashMap<String, String>) -> String 
                     s.push_str(&format!(", {} {word}", g(i)));
                 }
             }
-            for (letter, word) in [('a', "avoidable"), ('d', "deadly"), ('h', "caster hidden")] {
+            for (letter, word) in [
+                ('a', "avoidable"),
+                ('d', "deadly"),
+                ('h', "caster hidden"),
+                ('c', "critical"),
+                ('r', "crushing"),
+                ('g', "glancing"),
+                ('o', "off-hand"),
+            ] {
                 if g(21).contains(letter) {
                     s.push_str(&format!(", {word}"));
                 }
@@ -2821,7 +2941,13 @@ fn details(code: &str, f: &[String], names: &HashMap<String, String>) -> String 
             match g(0) {
                 "1" => format!("accepted {quest}"),
                 "3" => format!("abandoned or failed {quest}"),
-                _ => format!("turned in {quest} ({} xp, {})", g(2), money(g(3))),
+                _ => {
+                    let mut s = format!("turned in {quest} ({} xp, {})", g(2), money(g(3)));
+                    if !g(4).is_empty() {
+                        s.push_str(&format!(", {}s left on its timer", g(4)));
+                    }
+                    s
+                }
             }
         }
         "G" => {
@@ -4247,6 +4373,503 @@ fn details(code: &str, f: &[String], names: &HashMap<String, String>) -> String 
                 .collect();
             format!("{} wears {} items: {}", g(0), worn.len(), worn.join(", "))
         }
+        "CF" => {
+            let counts = |pairs: &[(usize, &str)]| -> Vec<String> {
+                pairs
+                    .iter()
+                    .filter(|(i, _)| !g(*i).is_empty() && g(*i) != "0")
+                    .map(|(i, what)| format!("{} {what}", g(*i)))
+                    .collect()
+            };
+            let bits = match g(0) {
+                "a" => {
+                    let mut v = counts(&[
+                        (1, "dodged"),
+                        (2, "parried"),
+                        (3, "blocked"),
+                        (4, "missed"),
+                        (5, "resisted"),
+                        (6, "immune"),
+                        (7, "absorbed"),
+                        (8, "reflected"),
+                        (9, "evaded"),
+                        (10, "crits taken"),
+                        (11, "crushing blows"),
+                        (12, "glancing blows"),
+                        (13, "crit heals received"),
+                    ]);
+                    if !g(14).is_empty() {
+                        v.push(format!("schools {}", g(14)));
+                    }
+                    v
+                }
+                "p" => counts(&[
+                    (1, "dodged"),
+                    (2, "parried"),
+                    (3, "blocked"),
+                    (4, "missed"),
+                    (5, "resisted"),
+                    (6, "crits taken"),
+                    (7, "hits taken"),
+                ]),
+                "s" => {
+                    let mut v = counts(&[
+                        (1, "main-hand swings"),
+                        (2, "off-hand swings"),
+                        (3, "ranged swings"),
+                    ]);
+                    for (i, what) in [(4, "main-hand"), (5, "off-hand"), (6, "ranged")] {
+                        if !g(i).is_empty() && g(i) != "0" {
+                            v.push(format!("{what} swing {}s", g(i)));
+                        }
+                    }
+                    v.extend(counts(&[(9, "weapon swaps")]));
+                    if !g(7).is_empty() && g(7) != "0" {
+                        v.push(format!("{}s in range", g(7)));
+                    }
+                    if !g(8).is_empty() && g(8) != "0" {
+                        v.push(format!("{}s out of range", g(8)));
+                    }
+                    v
+                }
+                "c" => {
+                    let mut v = counts(&[
+                        (1, "pushbacks"),
+                        (2, "failed casts"),
+                        (3, "interrupted casts"),
+                    ]);
+                    if !g(4).is_empty() && g(4) != "0" {
+                        v.push(format!("{}ms average latency", g(4)));
+                    }
+                    if !g(5).is_empty() && g(5) != "0" {
+                        v.push(format!("{}ms worst latency", g(5)));
+                    }
+                    v.extend(counts(&[(6, "ammo used"), (7, "spell procs")]));
+                    v
+                }
+                "i" => counts(&[
+                    (1, "left clicks"),
+                    (2, "right clicks"),
+                    (3, "other clicks"),
+                    (4, "modifier presses"),
+                ]),
+                _ => Vec::new(),
+            };
+            let who = match g(0) {
+                "a" => "you",
+                "p" => "pet",
+                "s" => "swings",
+                "c" => "casting",
+                "i" => "input",
+                other => other,
+            };
+            if bits.is_empty() {
+                who.to_string()
+            } else {
+                format!("{who}: {}", bits.join(", "))
+            }
+        }
+        "DX" => {
+            let mut s = if g(1).is_empty() {
+                format!("{} died", g(0))
+            } else {
+                format!("{} ({}) died", g(0), g(1).to_lowercase())
+            };
+            if !g(2).is_empty() {
+                s.push_str(&format!(" at {}s", g(2)));
+            }
+            if !g(3).is_empty() || !g(4).is_empty() {
+                let blow = if g(3).is_empty() || g(3) == "?" {
+                    "a hit".to_string()
+                } else {
+                    spell(3)
+                };
+                s.push_str(&format!(" to {blow}"));
+                if !g(4).is_empty() {
+                    s.push_str(&format!(" for {}", g(4)));
+                }
+                if !g(6).is_empty() && g(6) != "?" {
+                    s.push_str(&format!(" from {}", g(6)));
+                }
+                if !g(5).is_empty() && g(5) != "0" && g(5) != "-1" {
+                    s.push_str(&format!(" ({} overkill)", g(5)));
+                }
+            }
+            for (letter, word) in [
+                ('a', "avoidable"),
+                ('d', "deadly"),
+                ('h', "caster hidden"),
+                ('c', "critical"),
+                ('r', "crushing"),
+                ('g', "glancing"),
+                ('o', "off-hand"),
+            ] {
+                if g(7).contains(letter) {
+                    s.push_str(&format!(", {word}"));
+                }
+            }
+            s
+        }
+        "IH" => {
+            let mut bits = Vec::new();
+            if !g(1).is_empty() {
+                bits.push(format!("{} lifetime honorable kills", g(1)));
+            }
+            if !g(2).is_empty() {
+                bits.push(format!("{} today", g(2)));
+            }
+            if !g(3).is_empty() {
+                let mut r = format!("rank {}", g(3));
+                if !g(4).is_empty() && !g(5).is_empty() {
+                    r.push_str(&format!(" ({}/{} points)", g(4), g(5)));
+                } else if !g(4).is_empty() {
+                    r.push_str(&format!(" ({} points)", g(4)));
+                }
+                bits.push(r);
+            }
+            if !g(6).is_empty() {
+                bits.push(format!("guild of {} members", g(6)));
+            }
+            if !g(7).is_empty() {
+                bits.push(format!("{} guild achievement points", g(7)));
+            }
+            if bits.is_empty() {
+                g(0).to_string()
+            } else {
+                format!("{}: {}", g(0), bits.join(", "))
+            }
+        }
+        "PRK" => {
+            let mut s = format!("rank {}", g(0));
+            if !g(1).is_empty() && !g(2).is_empty() {
+                s.push_str(&format!(" ({}/{} points)", g(1), g(2)));
+            } else if !g(1).is_empty() {
+                s.push_str(&format!(" ({} points)", g(1)));
+            }
+            for (i, what) in [
+                (3, "highest this week"),
+                (4, "highest last week"),
+                (5, "highest this season"),
+            ] {
+                if !g(i).is_empty() {
+                    s.push_str(&format!(", {what} {}", g(i)));
+                }
+            }
+            if !g(6).is_empty() {
+                s.push_str(&format!(", {} total reputation", g(6)));
+            }
+            if !g(7).is_empty() {
+                s.push_str(&format!(", season {}", g(7)));
+                if let Ok(left) = g(8).parse::<i64>() {
+                    s.push_str(&format!(
+                        " ({}d {}h left)",
+                        left / 86_400,
+                        left % 86_400 / 3_600
+                    ));
+                }
+            }
+            match g(9) {
+                "s" => s.push_str(" (baseline)"),
+                "c" => s.push_str(" (changed)"),
+                _ => {}
+            }
+            s
+        }
+        "DLN" => {
+            let mut s = match g(0) {
+                "1" => "day",
+                "0" => "night",
+                other => other,
+            }
+            .to_string();
+            match g(1) {
+                "s" => s.push_str(" (at login)"),
+                "c" => s.push_str(" (the cycle changed)"),
+                _ => {}
+            }
+            s
+        }
+        "SHD" => match g(0) {
+            "i" => "shard transfer imminent".into(),
+            "t" => "transferred to another shard".into(),
+            "x" => "shard transfer cancelled".into(),
+            other => format!("shard {other}"),
+        },
+        "FW" => {
+            if g(0) == "1" {
+                format!("started following {}", g(1))
+            } else {
+                let mut s = format!("stopped following {}", g(1));
+                if !g(2).is_empty() {
+                    s.push_str(&format!(" after {}s", g(2)));
+                }
+                if !g(3).is_empty() {
+                    s.push_str(&format!(", {} yd", g(3)));
+                }
+                s
+            }
+        }
+        "DND" => if g(0) == "1" { "busy" } else { "available" }.into(),
+        "LU" => match g(0) {
+            "h" => format!(
+                "rolled the 100 tier in encounter {} (loot list {})",
+                g(1),
+                g(2)
+            ),
+            "u" => {
+                let mut s = if g(2).is_empty() {
+                    format!("{} upgraded", item(1))
+                } else {
+                    format!("{} upgraded from {}", item(1), quality_word(g(2)))
+                };
+                if !g(3).is_empty() && g(3) != "1" {
+                    s.push_str(&format!(" x{}", g(3)));
+                }
+                s
+            }
+            _ => f.join("\t"),
+        },
+        "PF" => match g(0) {
+            "s" => {
+                let why = match g(1) {
+                    "s" => "login",
+                    "d" => "death",
+                    "b" => "boss fight ended",
+                    "z" => "zone change",
+                    "e" => "logout",
+                    other => other,
+                };
+                let mut bits = Vec::new();
+                for (i, what) in [(2, "fps"), (3, "ms home"), (4, "ms world")] {
+                    if !g(i).is_empty() {
+                        bits.push(format!("{} {what}", g(i)));
+                    }
+                }
+                if !g(5).is_empty() || !g(6).is_empty() {
+                    bits.push(format!("bandwidth {}/{} KB/s", g(5), g(6)));
+                }
+                match g(7) {
+                    "1" => bits.push("CPU bound".to_string()),
+                    "0" => bits.push("not CPU bound".to_string()),
+                    _ => {}
+                }
+                for (i, what) in [
+                    (8, "ms/frame interface"),
+                    (9, "ms/frame addons"),
+                    (10, "ms slowest frame"),
+                    (16, "ms/frame in the last boss fight"),
+                ] {
+                    if !g(i).is_empty() {
+                        bits.push(format!("{} {what}", g(i)));
+                    }
+                }
+                let slow: Vec<String> = [
+                    (11, "10"),
+                    (12, "50"),
+                    (13, "100"),
+                    (14, "500"),
+                    (15, "1000"),
+                ]
+                .into_iter()
+                .filter(|(i, _)| !g(*i).is_empty() && g(*i) != "0")
+                .map(|(i, ms)| format!("{} over {ms}ms", g(i)))
+                .collect();
+                if !slow.is_empty() {
+                    bits.push(format!("frames: {}", slow.join(", ")));
+                }
+                if bits.is_empty() {
+                    why.to_string()
+                } else {
+                    format!("{why}: {}", bits.join(", "))
+                }
+            }
+            "t" => {
+                let why = match g(1) {
+                    "s" => "login",
+                    "e" => "logout",
+                    other => other,
+                };
+                let addons: Vec<String> = g(2)
+                    .split(',')
+                    .filter(|a| !a.is_empty())
+                    .map(|a| match a.rsplit_once(':') {
+                        Some((name, ms)) => format!("{name} {ms}ms"),
+                        None => a.to_string(),
+                    })
+                    .collect();
+                if addons.is_empty() {
+                    format!("{why}: top addons")
+                } else {
+                    format!("{why}: top addons {}", addons.join(", "))
+                }
+            }
+            _ => f.join("\t"),
+        },
+        "HW" => match g(0) {
+            "d" => {
+                let mut bits = Vec::new();
+                if !g(1).is_empty() || !g(2).is_empty() {
+                    bits.push(format!("{}x{} screen", g(1), g(2)));
+                }
+                if !g(3).is_empty() {
+                    bits.push(format!("dpi scale {}", g(3)));
+                }
+                if !g(4).is_empty() {
+                    bits.push(format!("ui scale {}", g(4)));
+                }
+                if g(5) == "1" {
+                    bits.push("Mac".to_string());
+                }
+                if g(6) == "1" {
+                    bits.push("handheld".to_string());
+                }
+                if let Ok(offset) = g(7).parse::<i64>() {
+                    if offset < 0 {
+                        bits.push(format!("server clock {}s behind", offset.unsigned_abs()));
+                    } else {
+                        bits.push(format!("server clock {offset}s ahead"));
+                    }
+                } else if !g(7).is_empty() {
+                    bits.push(format!("server clock offset {}", g(7)));
+                }
+                let why = match g(8) {
+                    "s" => " (login)",
+                    "c" => " (display size changed)",
+                    "g" => " (graphics restarted)",
+                    _ => "",
+                };
+                if bits.is_empty() {
+                    format!("display{why}")
+                } else {
+                    format!("display: {}{why}", bits.join(", "))
+                }
+            }
+            "i" => {
+                let mut bits = Vec::new();
+                match g(1) {
+                    "1" => bits.push("game pad enabled".to_string()),
+                    "0" => bits.push("game pad disabled".to_string()),
+                    _ => {}
+                }
+                match g(2) {
+                    "1" => bits.push("game pad active".to_string()),
+                    "0" => bits.push("no game pad active".to_string()),
+                    _ => {}
+                }
+                if !g(3).is_empty() {
+                    bits.push(format!("input style {}", g(3)));
+                }
+                let why = match g(4) {
+                    "s" => " (login)",
+                    "a" => " (active game pad changed)",
+                    "t" => " (interface style changed)",
+                    _ => "",
+                };
+                if bits.is_empty() {
+                    format!("input{why}")
+                } else {
+                    format!("input: {}{why}", bits.join(", "))
+                }
+            }
+            "u" => {
+                let mut bits = Vec::new();
+                for (i, what) in [
+                    (1, "global macros"),
+                    (2, "character macros"),
+                    (3, "bindings"),
+                ] {
+                    if !g(i).is_empty() {
+                        bits.push(format!("{} {what}", g(i)));
+                    }
+                }
+                if !g(4).is_empty() {
+                    bits.push(format!("layout {}", g(4)));
+                }
+                if !g(5).is_empty() {
+                    bits.push(format!("settings {}", g(5).replace(',', ", ")));
+                }
+                let why = match g(6) {
+                    "s" => " (login)",
+                    "c" => " (changed)",
+                    _ => "",
+                };
+                if bits.is_empty() {
+                    format!("setup{why}")
+                } else {
+                    format!("setup: {}{why}", bits.join(", "))
+                }
+            }
+            _ => f.join("\t"),
+        },
+        "INP" => {
+            let mut bits = Vec::new();
+            for (i, what) in [
+                (0, "left clicks"),
+                (1, "right clicks"),
+                (2, "other clicks"),
+                (3, "modifier presses"),
+            ] {
+                if !g(i).is_empty() && g(i) != "0" {
+                    bits.push(format!("{} {what}", g(i)));
+                }
+            }
+            if bits.is_empty() {
+                bits.push("no input".to_string());
+            }
+            if !g(4).is_empty() {
+                bits.push(format!("over {}s", g(4)));
+            }
+            bits.join(", ")
+        }
+        "GPX" => match g(0) {
+            "g" => {
+                let mut bits = Vec::new();
+                for (i, what) in [(1, "loot notices"), (2, "achievement notices")] {
+                    if !g(i).is_empty() && g(i) != "0" {
+                        bits.push(format!("{} guild {what}", g(i)));
+                    }
+                }
+                if bits.is_empty() {
+                    bits.push("no guild notices".to_string());
+                }
+                if !g(3).is_empty() {
+                    bits.push(format!("over {}s", g(3)));
+                }
+                bits.join(", ")
+            }
+            "v" => {
+                let mut s = match g(1) {
+                    "1" => "joined voice chat".to_string(),
+                    "0" => match g(4) {
+                        "" => "left voice chat".to_string(),
+                        secs => format!("left voice chat after {secs}s"),
+                    },
+                    "m" => match g(3) {
+                        "1" => "muted in voice chat".to_string(),
+                        "0" => "unmuted in voice chat".to_string(),
+                        _ => "voice chat mute changed".to_string(),
+                    },
+                    other => format!("voice chat {other}"),
+                };
+                if !g(2).is_empty() {
+                    s.push_str(&format!(" (channel type {})", g(2)));
+                }
+                s
+            }
+            "l" => match g(1) {
+                "1" => "marked a dungeon leaver".into(),
+                _ => "not marked a dungeon leaver".into(),
+            },
+            "c" => {
+                let list = g(1).replace(',', ", ");
+                if list.is_empty() {
+                    "in no chat channels".into()
+                } else {
+                    format!("chat channels: {list}")
+                }
+            }
+            _ => f.join("\t"),
+        },
         "LG" => {
             if g(0) == "1" {
                 "on".into()
@@ -4311,6 +4934,19 @@ fn player_fields(code: &str, f: &[String]) -> &'static [usize] {
     let kind = f.first().map_or("", String::as_str);
     match (code, kind) {
         ("DR", _) if f.get(2).is_some_and(|s| player_shaped(s)) => &[2],
+        ("IH", _) => &[0],
+        ("FW", _) => &[1],
+        ("DX", _) if f.get(6).is_some_and(|s| player_shaped(s)) => &[0, 6],
+        ("DX", _) => &[0],
+        ("DS", _) if f.get(7).is_some_and(|k| k == "p") => {
+            if f.get(5).is_some_and(|s| player_shaped(s)) {
+                &[5, 6]
+            } else {
+                &[6]
+            }
+        }
+        ("DS", _) if f.get(5).is_some_and(|s| player_shaped(s)) => &[5],
+        ("DM", _) if f.get(4).is_some_and(|s| player_shaped(s)) => &[4],
         ("GL", "c") => &[1, 2],
         ("GL", "m" | "l" | "p") | ("RC", "s" | "r") => &[1],
         ("CM", "i" | "j") => &[3],
