@@ -153,6 +153,11 @@ fn num(f: &[String], i: usize) -> i64 {
     g(f, i).parse().unwrap_or(0)
 }
 
+/// What an `M` line adds to the character's gold: its copper change less what was mailed between the player's own characters.
+pub fn net_copper(f: &[String]) -> i64 {
+    num(f, 0) - num(f, 1)
+}
+
 const REGISTRY: &[(&str, Handler)] = &[
     ("K", |a, _f, _ms| a.kills += 1),
     ("C", |a, f, _ms| {
@@ -280,8 +285,7 @@ const REGISTRY: &[(&str, Handler)] = &[
     }),
     ("X", |a, f, _ms| a.xp += num(f, 0)),
     ("M", |a, f, _ms| {
-        let mailed_between_own_characters = num(f, 1);
-        let c = num(f, 0) - mailed_between_own_characters;
+        let c = net_copper(f);
         if c > 0 {
             a.earned += c;
         } else {

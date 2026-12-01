@@ -6,6 +6,7 @@ use crate::feats::LocalFeat;
 use crate::recap;
 use crate::session_groups::{RUN_GAP_MS, SessionMode, groups};
 use crate::store::Store;
+use scarlet::agg::net_copper;
 use scarlet::featscore;
 use scarlet::goals::Pace;
 use scarlet::lifetime::Lock;
@@ -19,6 +20,7 @@ const SIZE: (f64, f64) = (440.0, 760.0);
 const MIN_SIZE: (f64, f64) = (340.0, 480.0);
 const GHOST_RUNS: usize = 20;
 const CLOSEST: usize = 3;
+const MIN_CONTRIBUTORS: usize = 3;
 const MINUTE_MS: i64 = 60_000;
 
 type Point = (u32, i64, i64);
@@ -49,6 +51,7 @@ pub struct Copilot {
     paces: Vec<Pace>,
     curve: Vec<Point>,
     ghost: Vec<Point>,
+    axis: usize,
     feats: Vec<LocalFeat>,
     rest: Option<Rest>,
     locks: Vec<Lock>,
@@ -77,7 +80,7 @@ fn curve_of(st: &Store, ch: u32, from: i64, to: i64) -> Vec<Point> {
         let minute = ((r.ms - from) / MINUTE_MS) as usize;
         match r.code.as_str() {
             "X" => gained[minute].0 += field_i64(&r.fields, 0).unwrap_or(0),
-            "M" => gained[minute].1 += field_i64(&r.fields, 0).unwrap_or(0),
+            "M" => gained[minute].1 += net_copper(&r.fields),
             _ => {}
         }
     }
@@ -103,9 +106,20 @@ fn median(mut values: Vec<i64>) -> i64 {
     }
 }
 
-fn median_curve(curves: &[Vec<Point>]) -> Vec<Point> {
-    let longest = curves.iter().map(Vec::len).max().unwrap_or(0);
-    (0..longest)
+fn usual_run(curves: &[Vec<Point>], own_len: usize) -> (Vec<Point>, usize) {
+    if curves.is_empty() {
+        return (Vec::new(), own_len);
+    }
+    let mut lengths: Vec<usize> = curves.iter().map(Vec::len).collect();
+    lengths.sort_unstable_by(|a, b| b.cmp(a));
+    let axis = own_len.max(median(lengths.iter().map(|l| *l as i64).collect()) as usize);
+    let needed = MIN_CONTRIBUTORS.min(lengths.len().div_ceil(2));
+    let shown = axis.min(lengths[needed - 1]);
+    (median_curve(curves, shown), axis)
+}
+
+fn median_curve(curves: &[Vec<Point>], length: usize) -> Vec<Point> {
+    (0..length)
         .map(|minute| {
             let at = |pick: fn(&Point) -> i64| {
                 median(
@@ -199,6 +213,8 @@ fn build(st: &Store, ch: u32, running: bool, now: i64) -> Option<Copilot> {
         .take(GHOST_RUNS)
         .map(|g| curve_of(st, ch, g.from, g.to))
         .collect();
+    let curve = curve_of(st, ch, this.from, this.to);
+    let (ghost, axis) = usual_run(&before, curve.len());
     let (rest, class_file) = rest_of(st, ch);
     let scored = featscore::score(&recap::tallies(st, ch));
     Some(Copilot {
@@ -211,8 +227,9 @@ fn build(st: &Store, ch: u32, running: bool, now: i64) -> Option<Copilot> {
             seconds: this.played(),
         },
         paces: recap::paces(st, ch, &spans),
-        curve: curve_of(st, ch, this.from, this.to),
-        ghost: median_curve(&before),
+        curve,
+        ghost,
+        axis,
         feats: scored
             .closest(CLOSEST)
             .into_iter()

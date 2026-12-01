@@ -243,6 +243,45 @@ export const GRIND = { name: "Grind-Lane", account: "E2EGRIND", sessions: Array.
 /** A second character that played 20 minutes on each of the same six days, starting 10 minutes into the run of `GRIND`. */
 export const ALT = { name: "Alt-Lane", account: "E2EALT", sessions: Array.from({ length: 6 }, (_, n) => grindSession(n, { offset: ALT_OFFSET, run: ALT_RUN })) };
 
+const PILOT_START = 1796000000;
+const PILOT_EARLIER = [1140, 240, 180, 120, 120];
+const PILOT_RUN = 300;
+
+const pilotSession = (day, run, rows) =>
+  session(PILOT_START + day * GRIND_DAY, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [30, "X", 100, 360, 1400, "k", 6],
+    ...rows,
+    [run, "ES"],
+  ]);
+
+/**
+ * A character with five earlier runs of 20, 4, 3, 2 and 2 minutes, then a run of 5 minutes that earns 300 copper,
+ * spends 800, and mails 1000 to another of its own characters, so it ends 500 copper down.
+ */
+export const PILOT = {
+  name: "Pilot-Lane",
+  account: "E2EPILOT",
+  sessions: [
+    ...PILOT_EARLIER.map((run, day) => pilotSession(day, run, [[60, "M", 1000, 0, 5000]])),
+    pilotSession(PILOT_EARLIER.length, PILOT_RUN, [
+      [60, "M", 300, 0, 4300],
+      [180, "M", -800, 0, 3500],
+      [200, "M", 1000, 1000, 3500],
+    ]),
+  ],
+};
+
+/** Writes a World of Warcraft folder that holds `PILOT`. */
+export function writePilot(wow) {
+  const file = savedVariablesPath(wow, PILOT);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(PILOT, null));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
 const SQUARE_MAP = 1463;
 export const FOLDER_MAP = 7777;
 const SHEET_START = 1795600000;

@@ -15,7 +15,7 @@ const TOP_KEY = "scarlet.copilot.top";
 const CHART_HEIGHT = 150;
 const CHART_WIDTH = 1000;
 const CHART_PAD = 8;
-const goldAxis = (c) => `${+(c / 10000).toFixed(c < 100000 ? 1 : 0)}g`;
+const goldAxis = (c) => (c === 0 || Math.abs(c) >= 10000 ? `${c < 0 ? "−" : ""}${+(Math.abs(c) / 10000).toFixed(Math.abs(c) < 100000 ? 1 : 0)}g` : money(c));
 
 const MEASURES = {
   xp: { label: "XP", at: 1, axis: num, text: (v) => `${num(v)} XP` },
@@ -88,21 +88,25 @@ function tileGrid(m) {
   }), 2);
 }
 
-function peak(m) {
+function bounds(m) {
   const column = MEASURES[measure].at;
-  return Math.max(0, ...m.curve.map((p) => p[column]), ...m.ghost.map((p) => p[column]));
+  const values = [0, ...m.curve.map((p) => p[column]), ...m.ghost.map((p) => p[column])];
+  return [Math.min(...values), Math.max(...values)];
 }
+
+const hasData = (m) => bounds(m).some((v) => v !== 0);
 
 function chart(m) {
   const column = MEASURES[measure].at;
   const own = m.curve.map((p) => p[column]);
   const ghost = m.ghost.map((p) => p[column]);
-  const last = Math.max(own.length, ghost.length, 2) - 1;
-  const top = peak(m);
-  if (!top) return `<div class="empty">No ${MEASURES[measure].label.toLowerCase()} in this run yet.</div>`;
-  const ticks = niceTicks(top, 3, 0);
+  const last = Math.max(m.axis, 2) - 1;
+  if (!hasData(m)) return `<div class="empty">No ${MEASURES[measure].label.toLowerCase()} in this run yet.</div>`;
+  const [low, high] = bounds(m);
+  const ticks = niceTicks(high, 3, low);
+  const yBottom = ticks[0];
   const yTop = ticks[ticks.length - 1];
-  const yPct = (v) => ((CHART_PAD + (1 - v / yTop) * (CHART_HEIGHT - 2 * CHART_PAD)) / CHART_HEIGHT) * 100;
+  const yPct = (v) => ((CHART_PAD + ((yTop - v) / (yTop - yBottom)) * (CHART_HEIGHT - 2 * CHART_PAD)) / CHART_HEIGHT) * 100;
   const xPct = (minute) => (minute / last) * 100;
   const path = (values) => values.map((v, i) => `${i ? "L" : "M"} ${((xPct(i) / 100) * CHART_WIDTH).toFixed(1)} ${((yPct(v) / 100) * CHART_HEIGHT).toFixed(1)}`).join(" ");
   const grid = ticks.map((v) => `<line x1="0" x2="${CHART_WIDTH}" y1="${((yPct(v) / 100) * CHART_HEIGHT).toFixed(1)}" y2="${((yPct(v) / 100) * CHART_HEIGHT).toFixed(1)}" stroke="rgba(255,255,255,0.07)" vector-effect="non-scaling-stroke"/>`).join("");
@@ -126,11 +130,12 @@ function chart(m) {
 }
 
 function readout(m) {
-  if (!peak(m)) return "";
+  if (!hasData(m)) return "";
   const column = MEASURES[measure].at;
   const now = m.curve[m.curve.length - 1];
   if (!m.ghost.length) return `${MEASURES[measure].text(now[column])} so far. No earlier runs to compare.`;
-  const usual = m.ghost[Math.min(now[0], m.ghost.length - 1)][column];
+  if (now[0] >= m.ghost.length) return `${MEASURES[measure].text(now[column])} so far. Too few earlier runs lasted this long to compare.`;
+  const usual = m.ghost[now[0]][column];
   const gap = now[column] - usual;
   const when = dur(now[0] * 60);
   const sign = gap < 0 ? "−" : "+";
@@ -150,14 +155,14 @@ function chartPanel(m) {
       pick.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
       plot.innerHTML = chart(m);
       note.innerHTML = readout(m);
-      legend.hidden = !peak(m);
+      legend.hidden = !hasData(m);
     };
     pick.append(b);
   }
   const plot = el("div", "cp-plot", chart(m));
   const note = el("p", "chart-readout", readout(m));
   const legend = el("div", "legend", `<span><i class="cp-key run"></i>This run</span>${m.ghost.length ? `<span><i class="cp-key ghost"></i>Your usual</span>` : ""}`);
-  legend.hidden = !peak(m);
+  legend.hidden = !hasData(m);
   box.append(pick, plot, legend, note);
   return box;
 }
