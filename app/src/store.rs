@@ -63,7 +63,7 @@ pub struct Store {
     /// The names folded into each character.
     pub former: Vec<Vec<String>>,
     pub events: Vec<Row>,
-    /// The `P` positions (map, x, y) of every character in time order, kept apart from `events` for the recap's route.
+    /// The `P` positions (map, x, y, facing) of every character in time order, kept apart from `events` for the recap's route.
     pub paths: Vec<Row>,
     tallies: Mutex<HashMap<u32, Arc<[Tally]>>>,
     goals: Mutex<HashMap<u32, Arc<Goals>>>,
@@ -230,7 +230,7 @@ impl Store {
                                 }),
                             }
                         }
-                        e.fields.truncate(3);
+                        e.fields.truncate(4);
                         paths.push(Row {
                             ms: e.ms,
                             ch,

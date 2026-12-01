@@ -31,6 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "map_image",
             "map_labels",
             "map_layers",
+            "map_replay",
             "map_art_status",
             "set_map_art",
             "map_image_openmap",

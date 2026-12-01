@@ -40,6 +40,7 @@
     "allow-map-image",
     "allow-map-labels",
     "allow-map-layers",
+    "allow-map-replay",
     "allow-map-art-status",
     "allow-set-map-art",
     "allow-map-image-openmap",

@@ -37,6 +37,7 @@ mod prices;
 mod professions;
 mod race;
 mod recap;
+mod replay;
 mod roster;
 mod run;
 mod session_groups;
@@ -152,6 +153,7 @@ fn main() {
             commands::map_image,
             commands::map_labels,
             commands::map_layers,
+            replay::map_replay,
             mapart::map_art_status,
             mapart::set_map_art,
             mapart::map_image_openmap,
