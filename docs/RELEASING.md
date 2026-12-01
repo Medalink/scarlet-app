@@ -34,8 +34,7 @@ pwsh scripts/release.ps1 -Lane beta
   beta takes a new patch, so the Beta feed only moves upward. With no tags the first is `0.4.0`. `-Version 1.1.9`
   sets `<next>` by hand; `N` is then one more than the highest beta number already used for it.
 - Publishes a prerelease tagged `v<version>` on the app commit. It never becomes the "latest" release.
-- `-Stores auto` (the default) uploads nothing to CurseForge or Wago for a beta. `-Stores yes` uploads it as a beta
-  file.
+- Uploads nothing to CurseForge or Wago, whatever `-Stores` says.
 - `-DryRun` builds and signs into `E:\Dev\scratch\scarlet-release\<version>` and publishes nothing.
 
 ## Test it
@@ -68,12 +67,13 @@ pwsh scripts/publish-stores.ps1 -Version 1.0.0 -DryRun
 ```
 
 `scripts/publish-stores.ps1` uploads the addon zip of an already published release. The release lane runs it right
-after publishing (`-Stores auto` does it for releases only); `-Stores no` skips it. A failed upload
+after publishing a release; `-Stores no` skips it. A beta version is never uploaded: the script prints one line and
+exits 0. A failed upload
 leaves the GitHub release published and the lane ends with the command to rerun. The same command also works alone
 for any published version.
 
 - The zip is downloaded from the release and checked against `SHA256SUMS.txt`, so the stores get the file the app
-  installs. Release type: `v<x>` is a release (Wago: stable), `v<x>-beta.N` a beta.
+  installs.
 - Game version: the zip's `## Interface` (16001 is Forever 1.60.1). CurseForge's id for it is looked up with the
   token (`/api/game/wow/versions`, type 88568 = Forever) and Wago's patch is checked against
   `https://addons.wago.io/api/data/game`.

@@ -7,8 +7,8 @@ Uploads the addon zip of a published Scarlet release to CurseForge and Wago.
   publish-stores.ps1 -Version 1.0.0            upload Scarlet-1.0.0.zip from the release v1.0.0 of Medalink/scarlet-app
   publish-stores.ps1 -Version 1.0.0 -DryRun    print each store's metadata JSON and upload nothing
 
-release.ps1 runs this after publishing a release (not a beta unless -Stores yes). It can also run alone for any
-published version. The zip is downloaded from the GitHub release and checked against SHA256SUMS.txt, so what the
+release.ps1 runs this after publishing a release. It can also run alone for any published release. A beta version
+(x.y.z-beta.N) is never uploaded: the script prints one line and exits 0. The zip is downloaded from the GitHub release and checked against SHA256SUMS.txt, so what the
 stores get is what the app installs.
 
   Project IDs   `## X-Curse-Project-ID:` and `## X-Wago-ID:` in addon/Scarlet/Scarlet.toc on main of the addon repo
@@ -16,7 +16,6 @@ stores get is what the app installs.
   Tokens        CF_API_KEY / WAGO_API_TOKEN, else <SecretsDir>\curseforge-token / wago-token. Never printed.
   Game version  The TOC's `## Interface:` (16001 is 1.60.1). CurseForge's version id is looked up with the token
                 at upload time; Wago's patch is checked against https://addons.wago.io/api/data/game.
-  Release type  v<x> is a release (Wago: stable), v<x>-beta.N a beta.
   Changelog     The "Addon changes" section of the release notes, or the file given to -Changelog.
   Skipping      A store with no ID or no token is skipped with one line. A version already uploaded to a store
                 from this PC (recorded in <Root>\stores.json) is skipped; neither store has an API that lists
@@ -51,6 +50,11 @@ $ZipName = "Scarlet-$Version.zip"
 $IsBeta = $Version -like '*-beta.*'
 $LedgerPath = Join-Path $Root 'stores.json'
 $StoreNames = @{ curseforge = 'CurseForge'; wago = 'Wago' }
+
+if ($IsBeta) {
+    Write-Host "CurseForge and Wago: $Version is a beta, and betas never go to the stores."
+    exit 0
+}
 
 function Invoke-Tool([string]$Exe, [string[]]$Arguments) {
     $errPath = (New-TemporaryFile).FullName
@@ -183,7 +187,7 @@ function Publish-Store([string]$Key, [string]$ProjectId, $Token, [string]$ZipPat
         $metadata = [ordered]@{
             displayName   = $Version
             gameVersions  = $ids
-            releaseType   = $(if ($IsBeta) { 'beta' } else { 'release' })
+            releaseType   = 'release'
             changelog     = $Notes
             changelogType = 'markdown'
         }
@@ -194,7 +198,7 @@ function Publish-Store([string]$Key, [string]$ProjectId, $Token, [string]$ZipPat
         $metadata = [ordered]@{
             label                    = $Version
             supported_forever_patches = @($GameVersions)
-            stability                = $(if ($IsBeta) { 'beta' } else { 'stable' })
+            stability                = 'stable'
             changelog                = $Notes
         }
         $note = $null
@@ -211,7 +215,7 @@ function Publish-Store([string]$Key, [string]$ProjectId, $Token, [string]$ZipPat
         return $true
     }
 
-    Write-Host "${label}: uploading $ZipName to project $ProjectId ($(if ($IsBeta) { 'beta' } else { 'release' }), $($GameVersions -join ', '))"
+    Write-Host "${label}: uploading $ZipName to project $ProjectId (release, $($GameVersions -join ', '))"
     try { $result = Send-Multipart $uri $headers $json $ZipPath }
     catch { Write-Host "${label}: upload failed. $($_.Exception.Message)"; return $false }
     Add-LedgerEntry $Key $ProjectId ($result.Substring(0, [math]::Min(200, $result.Length)))
@@ -224,7 +228,7 @@ if ($env:TEMP -like 'C:*' -or $env:TMP -like 'C:*') { throw "TEMP is on C: ($env
 
 $release = (Invoke-Tool 'gh' @('release', 'view', $Tag, '-R', $AppRepo, '--json', 'isDraft,isPrerelease,body')) -join "`n" | ConvertFrom-Json
 if ($release.isDraft) { throw "Release $Tag on $AppRepo is a draft. Publish it first." }
-if ($release.isPrerelease -ne $IsBeta) { throw "Release $Tag is $(if ($release.isPrerelease) { 'a prerelease' } else { 'not a prerelease' }), which does not match its version." }
+if ($release.isPrerelease) { throw "Release $Tag is a prerelease, which does not match its version." }
 
 $toc = Get-TocText
 $ids = [ordered]@{
@@ -264,7 +268,7 @@ try {
 
     $notes = if ($Changelog) { (Get-Content -Raw -LiteralPath $Changelog).Trim() } else { Get-AddonChangelog $release.body }
 
-    Write-Host "Scarlet $Version ($(if ($IsBeta) { 'beta' } else { 'release' })) for Forever $($gameVersions -join ', ')$(if ($DryRun) { ' [dry run]' })"
+    Write-Host "Scarlet $Version (release) for Forever $($gameVersions -join ', ')$(if ($DryRun) { ' [dry run]' })"
     foreach ($key in $Store) {
         if (-not (Publish-Store $key $ids[$key] $tokens[$key] $zipPath $notes $gameVersions)) { $failed = $true }
     }
