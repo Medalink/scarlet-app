@@ -14,7 +14,7 @@ import { AROUND } from "../app/ui/around.js";
 import { launch } from "./cdp.mjs";
 import { impactChecks } from "./impact-checks.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots, DIGEST, writeDigest } from "./scenario.mjs";
 import { ROUTE, writeRoute } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
@@ -84,6 +84,7 @@ const VIEWS = [
   { key: "map", shows: /Elwynn Forest 2m 9s Westfall 2m 4s Paths Flights and teleports Deaths Creatures met/, never: /No paths recorded yet/ },
   { key: "loot", shows: /^(?=.*Drop rates .* Stonetusk Boar 1 corpse Chunk of Boar Meat 1 of 1 Linen Cloth 1 of 1)(?=.*Items received Common 3 Uncommon 1 Rare 1 Received Rolls won Testa Fixture Solo 3 1 Group members \(1\) 1 player 2)/, never: /No creature loot with an item list|No loot recorded yet/ },
   { key: "dungeons", shows: /No dungeon runs recorded yet/, never: /could not be drawn|undefined|NaN/ },
+  { key: "digest", shows: /'s week of [A-Z][a-z]{2} \d{1,2}/, never: /could not be drawn|undefined|NaN/ },
   { key: "professions", shows: /No gathering or crafting recorded yet\./, never: /could not be drawn|undefined|NaN|Could not/ },
   { key: "character", hash: "character/class", shows: /Spells cast most Heroic Strike 1/, never: /Select a character|Loading the class section/ },
   { key: "character", hash: "character/talents", shows: /Points spent 3 \/ 4 .* Unspent 1 0 class · 1 spec Arms 3 Fury 0 Arms · 3 points I 2\/3 D 2\/2 .* Fury · 0 points .* Order points were taken Level 6 3 points already spent in 2 talents when Scarlet first read group 1 .* Improved Heroic Strike Picked · point 4 · Arms .* 1→2\/3/, never: /No talent lines recorded|Select a character/ },
@@ -2908,6 +2909,46 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the Digest view shows a week against the week before, and a journey book with chapters and every superlative for an invented character",
+    async run(ctx) {
+      const s = ctx.site.digest;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeDigest(s.wow);
+      expectEqual("exporting the digest fixture", exportSite(ctx, s).code, 0);
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        await selectCharacter(app, DIGEST.name);
+        const bad = /could not be drawn|undefined|NaN|Infinity/;
+        const week = (when, ...rest) => new RegExp("^(?=.*Digest Lane's week of " + when + "(?: 2026)?)" + rest.map((r) => "(?=.*" + r + ")").join(""));
+        await open(app, "digest", week("Nov 23", "Time played 15m Week before 11m 40s", "Levels gained 1 Week before 1", "Kills 3 Week before 2", "Deaths 5 Week before 3", "Gold out 4g Week before 2g 50s", "Quests 1 Week before 1", "Walked 0\\.50 mi Week before 1\\.00 mi", "Mounted 0\\.00 mi Week before 2\\.00 mi", "Flown 0\\.50 mi Week before 0\\.00 mi", "Jumps 3 Week before 6", "Screenshots 1 Week before 1", "Pins 1 Week before 1"), null, "digest/week/2026-11-23");
+        expectNoMatch("the week tab", await app.evaluate(BODY), bad);
+        expectNoMatch("an older week", await app.evaluate(BODY), /Last week|this week/);
+        await app.screenshot(path.join(ctx.dir, "digest-week.png"));
+        await open(app, "digest", week("Nov 16", "Kills 2 Week before 0"), null, "digest/week/2026-11-16");
+        await app.screenshot(path.join(ctx.dir, "digest-week-before.png"));
+        await open(app, "digest", /^(?=.*Digest Lane's Journey Book)(?=.*Levels 1 to 9)(?=.*Levels 10 to 19)(?=.*Nemesis Mob Pit Reaper Killed you 3 times)(?=.*Most Loyal Companion Mira Vale 14m 20s grouped)(?=.*Luckiest Hour 12 PM 2 rare items in 26m 40s, 4\.5 an hour)(?=.*Favorite Campfire Goldshire, Elwynn Forest 12m over 2 camps)(?=.*Most Cast Spell Heroic Strike 5 casts)(?=.*Biggest Single Purchase 6g 20 × Digest Arrow · Vendor)(?=.*Miles Walked vs Mounted vs Flown 1\.50 mi walked 2\.00 mi mounted 0\.50 mi flown)(?=.*What killed you)(?=.*Ghost-Rival 4)(?=.*Fall)/, null, "digest/journey");
+        const journey = await app.evaluate(BODY);
+        expectNoMatch("the journey tab", journey, bad);
+        expectNoMatch("the player's own other character", journey, /Digest Alt|Digest-Alt/);
+        const chapters = await app.evaluate(`[...document.querySelectorAll("#body .dg-chapter")].map((c) => c.innerText.replace(/\\s+/g, " "))`);
+        expectEqual("the chapters", chapters.length, 2);
+        expectMatch("the first chapter splits time, camp and companion at the level-up", chapters[0], /^(?=.*Levels 1 to 9)(?=.*Time spent 8m 30s)(?=.*Camps 1 7m 30s at camp)(?=.*Companions Mira Vale 7m 50s)/);
+        expectMatch("the second chapter takes the rest", chapters[1], /^(?=.*Levels 10 to 19)(?=.*Time spent 18m 10s)(?=.*Camps 1 4m 30s at camp)(?=.*Companions Mira Vale 6m 30s)/);
+        await app.screenshot(path.join(ctx.dir, "digest-journey.png"));
+        await open(app, "digest", /Digest Lane's week of Nov 2(?: 2026)?.*No play recorded in this week\./, null, "digest/week/2026-11-02");
+        expectNoMatch("a week the character did not play", await app.evaluate(BODY), bad);
+        await app.screenshot(path.join(ctx.dir, "digest-week-empty.png"));
+        await open(app, "digest", /^(?=.*Digest Lane's week of)(?=.*Time played)/, /week of Nov 2\b/, "digest/week/2026-13-45");
+        expectNoMatch("a malformed week in the address", await app.evaluate(BODY), bad);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "the Dungeons view shows runs, bosses, creatures, loot and a floor map with kill places for an invented dungeon, and says so when there are none",
     async run(ctx) {
       const s = ctx.site.dungeons;
@@ -5247,7 +5288,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

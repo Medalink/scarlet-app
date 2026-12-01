@@ -1894,6 +1894,118 @@ export function writeRoute(wow) {
   const file = savedVariablesPath(wow, ROUTE.scout);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, ["", `ScarletDB = ${lua(db)}`, ""].join("\n"));
+  return wow;
+}
+
+const inOrder = (rows) => rows.map((row, i) => [row, i]).sort(([a, i], [b, j]) => a[0] - b[0] || i - j).map(([row]) => row);
+const DIGEST_BEFORE = new Date(2026, 10, 17, 12).getTime() / 1000;
+const DIGEST_NOW = new Date(2026, 10, 24, 12).getTime() / 1000;
+const DIGEST_REAPER = 4000;
+const REAPER_HIT = { spell: 5101, amount: 300, source: "Pit Reaper", over: 0, hp: 0, kind: "c", level: 12, rank: "elite", hits: 3, event: "SPELL_DAMAGE", flags: "ad", npc: DIGEST_REAPER };
+const RIVAL_HIT = { amount: 400, source: "Ghost-Rival", over: 0, hp: 0, hits: 1, event: "SWING_DAMAGE", flags: "a" };
+const FALL_HIT = { amount: 640, env: 1, over: 12, hp: 0, event: "ENVIRONMENTAL_DAMAGE", type: "Falling", hits: 2, flags: "a" };
+const DIGEST_START = (level) => [0, "S", "1.15.8", "WARRIOR", "Human", level, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60];
+const DIGEST_ZONE = [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"];
+
+/** The other character of the same player: grouped with `DIGEST` for longer than anyone, but not a companion. */
+export const DIGEST_ALT = {
+  name: "Digest-Alt",
+  account: "E2EDIGESTALT",
+  sessions: [session(DIGEST_NOW + 3600, inOrder([DIGEST_START(10), DIGEST_ZONE, [60, "ES"]]))],
+};
+
+/** A character with a week of play the week before and a week after it: both levels bands, every superlative, camps, deaths and purchases. */
+export const DIGEST = {
+  name: "Digest-Lane",
+  account: "E2EDIGEST",
+  sessions: [
+    session(DIGEST_BEFORE, inOrder([
+      DIGEST_START(9),
+      DIGEST_ZONE,
+      [2, "N", DIGEST_REAPER, "Pit Reaper"],
+      [3, "SN", 78, "Heroic Strike"],
+      [4, "C", 78, ""],
+      [5, "C", 78, ""],
+      [6, "C", 78, ""],
+      [20, "K", 113, 1],
+      [30, "K", 113, 1],
+      [25, "IN", 5002, "Ashgrove's Mallet"],
+      [26, "IQ", 5002, 3],
+      [26, "O", 5002, 1, 0, "", ""],
+      [30, "W", "f", 1760, 300, 4, ""],
+      [31, "W", "m", 3520, 200, 2, ""],
+      [40, "GM", 1, "Mira-Vale"],
+      [45, "GM", 1, DIGEST_ALT.name],
+      [50, "EM", "WAVE"],
+      [51, "EM", "WAVE"],
+      [52, "EM", "LOL"],
+      [53, "WD", "lol", 3],
+      [60, "CP", 1, 818, 0],
+      [100, "D"],
+      [101, ...hit(1, REAPER_HIT)],
+      [200, "D"],
+      [201, ...hit(1, REAPER_HIT)],
+      [300, "D"],
+      [301, ...hit(1, FALL_HIT)],
+      [420, "TR", 1, "Mira-Vale"],
+      [421, "TR", 0, "Mira-Vale", 1, 0, 0, "", ""],
+      [430, "IN", 3000, "Digest Longsword"],
+      [431, "VB", "b", 3000, 1, 25000, 54],
+      [433, "IN", 3001, "Digest Arrow"],
+      [434, "VB", "b", 3001, 20, 60000, 54],
+      [435, "VB", "r", 3000, 1, 90000, 54],
+      [432, "M", -25000, 0, 10000],
+      [440, "M", 3500, 0, 13500],
+      [500, "Q", 2, 783, 1400, 250],
+      [510, "L", 10],
+      [540, "CP", 0, 480],
+      [600, "GM", 0, "Mira-Vale", 560],
+      [645, "GM", 0, DIGEST_ALT.name, 600],
+      [520, "SS", "WoWScrnShot_111726_120520.jpg", "c", "lv"],
+      [521, "PN", ELWYNN, 4210, 6580, 100, "", "", "Nice spot"],
+      [700, "ES"],
+    ])),
+    session(DIGEST_NOW, inOrder([
+      DIGEST_START(10),
+      DIGEST_ZONE,
+      [2, "N", DIGEST_REAPER, "Pit Reaper"],
+      [3, "C", 78, ""],
+      [4, "C", 78, ""],
+      [20, "K", 113, 1],
+      [30, "K", 113, 1],
+      [40, "K", 113, 1],
+      [50, "IQ", 5002, 3],
+      [51, "O", 5002, 1, 0, "", ""],
+      [60, "W", "f", 880, 300, 3, ""],
+      [61, "W", "a", 880, 120, 0, ""],
+      [70, "CP", 1, 818, 0],
+      [310, "CP", 0, 240],
+      [80, "GM", 1, "Mira-Vale"],
+      [85, "GM", 1, DIGEST_ALT.name],
+      [380, "GM", 0, "Mira-Vale", 300],
+      [885, "GM", 0, DIGEST_ALT.name, 800],
+      ...[110, 140, 170, 200].flatMap((at) => [[at, "D"], [at + 1, ...hit(1, RIVAL_HIT)]]),
+      [230, "D"],
+      [231, ...hit(1, REAPER_HIT)],
+      [250, "IN", 5003, "Bolt Pattern"],
+      [251, "AU", "y", 9001, 5003, 1, 40000, 0, 0, 0],
+      [252, "M", -40000, 0, 5000],
+      [300, "Q", 2, 784, 1800, 300],
+      [320, "L", 11],
+      [330, "SS", "WoWScrnShot_112426_120530.jpg", "c", "lv"],
+      [331, "PN", ELWYNN, 4210, 6580, 100, "", "", "Back again"],
+      [900, "ES"],
+    ])),
+  ],
+};
+
+/** Writes a World of Warcraft folder that holds `DIGEST` and `DIGEST_ALT`. */
+export function writeDigest(wow) {
+  for (const character of [DIGEST, DIGEST_ALT]) {
+    const file = savedVariablesPath(wow, character);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, savedVariables(character, null));
+  }
   fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
   return wow;
 }
