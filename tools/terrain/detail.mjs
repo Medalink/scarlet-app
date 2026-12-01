@@ -513,7 +513,7 @@ async function main() {
   const refused = [];
   for (const id of named) {
     if (CITIES_IN_A_MODEL.has(id)) {
-      if (which !== "all") refused.push(`${id} ${CITIES_IN_A_MODEL.get(id)} is a city inside a model; it has no map detail`);
+      if (which !== "all") refused.push(`${id} ${CITIES_IN_A_MODEL.get(id).name} is a city inside a model; it has no map detail`);
       continue;
     }
     const sheet = sheetFor(table, id, 0);

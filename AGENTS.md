@@ -23,8 +23,8 @@ The `scarlet` command (`companion/`) and the Windows desktop app (`app/`, Tauri)
 - Game art, icons, maps and names come from the game's own files and tables, never from stand-in art or classic-era
   names written from memory: Forever renames some spells and lacks others. `tools/map-labels.mjs` and
   `tools/openmap-maps.mjs` read the client's exported tables. This repo is public: never commit Blizzard's art. The
-  Survey sheets in `app/maps-dark/` are drawn by `tools/terrain/sheets.mjs` from the terrain's heights (two indoor
-  cities by `tools/render-dark.mjs`) with our own marks; regenerate them as `app/maps-dark/README.md` says and add
+  Survey sheets in `app/maps-dark/` are drawn by `tools/terrain/sheets.mjs` from the terrain's heights (the two indoor
+  cities from their building model's floor plan) with our own marks; regenerate them as `app/maps-dark/README.md` says and add
   no other art.
 - Never put a real player name in the repo, a doc, a screenshot or a commit message; examples use `Name-Surname`.
 - Never name the owner's local game-file tooling, its folders or its paths in a file, a comment or a commit message. Do

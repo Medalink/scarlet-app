@@ -23,7 +23,7 @@ import { readTable, takeAbsentModels } from "./files.mjs";
 import { CITIES_IN_A_MODEL, WORLD, allIds, grownFrame, sheetFor } from "./frames.mjs";
 import { shrink } from "./grid.mjs";
 import { sampleGround } from "./ground.mjs";
-import { OPEN_SEA, survey, toneOf } from "./relief.mjs";
+import { CITY_OUTSIDE_BYTES, OPEN_SEA, survey, toneOf } from "./relief.mjs";
 
 const args = process.argv.slice(2);
 const flags = {};
@@ -49,8 +49,7 @@ if (!(Number.isInteger(width) && width > 0)) usage(`--width is a positive whole 
 const buildings = flags.buildings !== "off";
 
 const PLAIN_WIDTH = 180;
-const EDGE_OF_A_CITY_INSIDE_A_MODEL = [20, 20, 22];
-const plainTone = (id) => (id === WORLD ? OPEN_SEA : CITIES_IN_A_MODEL.has(id) ? EDGE_OF_A_CITY_INSIDE_A_MODEL : null);
+const plainTone = (id) => (id === WORLD ? OPEN_SEA : CITIES_IN_A_MODEL.has(id) ? CITY_OUTSIDE_BYTES : null);
 
 function plain(tone) {
   const height = Math.round(PLAIN_WIDTH / AROUND.shape);

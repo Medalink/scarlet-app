@@ -259,6 +259,19 @@ export function* frameBuildingTriangles(dir, frame) {
   }
 }
 
+/**
+ * The building a city inside a model is: of the buildings placed in the frame, the one whose box covers the most of
+ * the frame's rectangle. Fails when another building covers at least half as much.
+ */
+export function cityBuilding(dir, frame) {
+  const span = (lo, hi, from, to) => Math.max(0, Math.min(hi, to) - Math.max(lo, from));
+  const area = (b) => span(b.box[0], b.box[3], frame.xSouth, frame.xNorth) * span(b.box[1], b.box[4], frame.yEast, frame.yWest);
+  const [first, second] = frameBuildings(dir, frame).sort((p, q) => area(q) - area(p));
+  if (!first) throw new Error(`no building stands in the rectangle of map ${frame.map}`);
+  if (second && area(second) * 2 >= area(first)) throw new Error(`buildings ${first.fid} and ${second.fid} both cover the rectangle of map ${frame.map}`);
+  return first;
+}
+
 function triangle(top, width, height, ax, ay, az, bx, by, bz, cx, cy, cz) {
   const corners = [[ax, ay, az], [bx, by, bz], [cx, cy, cz]];
   for (const [px, py, pz] of corners) {

@@ -6,12 +6,19 @@
 // a continent or the world shows the same tiles, averaged under each pixel, without buildings. Water comes
 // from the terrain's own liquid at every scale.
 //
+// Ironforge (1455) and Undercity (1458) stand inside one building model, not on terrain tiles. Each is drawn as the
+// floor plan of its main level seen from above (tools/terrain/plan.mjs, the CITIES_IN_A_MODEL table in
+// tools/terrain/frames.mjs): everything above the cut height, roof and cave shell included, is left out, floors are
+// greys shaded by height, steps and walls are edge lines, lava, slime and water are muted fills, and everything
+// outside the city is one flat tone. For these two, --buildings and --neighbours do not apply (the model is the
+// map and there is no neighbouring land), --grid writes the floor heights (NaN where there is no floor), and --tones
+// gives the floor tone range as { "map", "lo", "hi" }.
+//
 // <files dir> holds the game's own files, read-only (see tools/terrain/files.mjs):
-//   db/UiMapAssignment.csv   db/AreaTable.csv
+//   db/UiMapAssignment.csv   db/AreaTable.csv   db/LiquidType.csv
 //   map<MapID>/root/<tx>_<ty>.adt   map<MapID>/obj0/<tx>_<ty>.adt
 //   wmo/<fileDataID>.wmo
 // <ids> is a comma list of UiMap ids, or `all` for every map in app/src/openmap_maps.json plus Zephras Isle.
-// Ironforge and Undercity are cities inside a model; they are not drawn and `all` skips them.
 //
 // Sheets are 2004 x 1336 (1024 x 1024 for a square map); --width sets the width. --buildings off draws the
 // bare terrain. --neighbours (0 to 1, default 1) is how much contrast land outside the sheet's own zone keeps;
@@ -26,10 +33,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { EncoderGone, encodePng, openWebp } from "./encode.mjs";
-import { readTable, takeAbsentModels } from "./files.mjs";
+import { buildingGroups, readTable, takeAbsentModels } from "./files.mjs";
 import { CITIES_IN_A_MODEL, allIds, sheetFor } from "./frames.mjs";
-import { sampleGround } from "./ground.mjs";
-import { OPEN_SEA, survey, toneOf } from "./relief.mjs";
+import { cityBuilding, sampleGround } from "./ground.mjs";
+import { planOf } from "./plan.mjs";
+import { OPEN_SEA, planToneOf, survey, surveyPlan, toneOf } from "./relief.mjs";
 
 const args = process.argv.slice(2);
 const flags = {};
@@ -56,7 +64,18 @@ const neighbours = flags.neighbours === undefined ? 1 : Number(flags.neighbours)
 if (!(flags.neighbours === undefined || (flags.neighbours.trim() !== "" && neighbours >= 0 && neighbours <= 1))) usage(`--neighbours is a number from 0 to 1, not ${flags.neighbours}`);
 const buildings = flags.buildings !== "off";
 
+function composePlan(sheet, tones) {
+  const [frame] = sheet.frames;
+  const groups = buildingGroups(filesDir, cityBuilding(filesDir, frame));
+  const plan = planOf(groups, frame, sheet.width, sheet.height, CITIES_IN_A_MODEL.get(sheet.id).cut);
+  if (flags.grid) fs.writeFileSync(path.join(flags.grid, `${sheet.id}-0.f32`), Buffer.from(plan.floor.buffer));
+  const tone = planToneOf(plan);
+  tones.push({ map: frame.map, ...tone });
+  return surveyPlan(plan, tone);
+}
+
 function compose(sheet, tones) {
+  if (CITIES_IN_A_MODEL.has(sheet.id)) return composePlan(sheet, tones);
   const { width, height } = sheet;
   const rgba = new Uint8Array(width * height * 4);
   for (let i = 0; i < rgba.length; i += 4) rgba.set([...OPEN_SEA, 255], i);
@@ -77,18 +96,8 @@ function compose(sheet, tones) {
 
 async function main() {
   const table = readTable(filesDir, "UiMapAssignment");
-  const named = which === "all" ? allIds() : which.split(",").map(Number);
-  if (named.some((id) => !Number.isInteger(id))) throw new Error(`ids are numbers or all, not ${which}`);
-  for (const id of named) {
-    if (which !== "all" && CITIES_IN_A_MODEL.has(id)) {
-      throw new Error(`${id} ${CITIES_IN_A_MODEL.get(id)} is a city inside a model, not a map of the ground; this tool does not draw it`);
-    }
-  }
-  const ids = named.filter((id) => {
-    if (!CITIES_IN_A_MODEL.has(id)) return true;
-    console.log(`${id} skipped: ${CITIES_IN_A_MODEL.get(id)} is a city inside a model`);
-    return false;
-  });
+  const ids = which === "all" ? [...new Set([...allIds(), ...CITIES_IN_A_MODEL.keys()])] : which.split(",").map(Number);
+  if (ids.some((id) => !Number.isInteger(id))) throw new Error(`ids are numbers or all, not ${which}`);
   fs.mkdirSync(outDir, { recursive: true });
   if (flags.grid) fs.mkdirSync(flags.grid, { recursive: true });
   const webp = format === "webp" ? await openWebp(quality) : null;

@@ -5,11 +5,17 @@
 // bright shoreline. Where a building stands the roof is lifted a little, contour lines fade and the
 // walls get a light edge. Land outside the sheet's own zone can keep less of its contrast, pulled toward one flat
 // land tone; water and open sea are not changed. A continent or the world (pixels of 8 yards or more) has no
-// contour lines and no buildings.
-import { blur, gradient, percentile, roundHalfEven } from "./grid.mjs";
+// contour lines and no buildings. A city inside one building model has no land to draw: surveyPlan draws its floor
+// plan (tools/terrain/plan.mjs) in the same greys and edge lines.
+import { blur, fillNan, gradient, percentile, roundHalfEven } from "./grid.mjs";
 import { isFar } from "./ground.mjs";
 
 export const OPEN_SEA = [5, 12, 19];
+/** The flat tone, as RGB bytes, around the plan of a city inside a model; also the tone of its around sheet. */
+export const CITY_OUTSIDE_BYTES = [20, 20, 22];
+const CITY_OUTSIDE = CITY_OUTSIDE_BYTES.map((c) => c / 255);
+const LIQUID_FILL = [null, [0.07, 0.17, 0.22], [0.3, 0.13, 0.07], [0.12, 0.22, 0.09]];
+const LIQUID_RIM = [null, [0.2, 0.38, 0.45], [0.55, 0.28, 0.14], [0.3, 0.5, 0.2]];
 
 const LAND = [0.95, 0.98, 1.07];
 const OUTSIDE_TONE = LAND.map((c) => c * 0.12);
@@ -168,6 +174,66 @@ function surveyTiles(g, keep, tone) {
       const sea = SHALLOW[k] * (1 - d) + DEEP[k] * d + bath * 0.045;
       v = v * (1 - soft[i]) + sea * soft[i];
       rgb[i * 3 + k] = v * (1 - s) + SHORE[k] * s;
+    }
+  }
+  return toBytes(rgb);
+}
+
+/** The floor tone range of a Plan: { lo, hi } in yards over the pixels that have a floor. */
+export function planToneOf(plan) {
+  const floors = plan.floor.filter((v) => !Number.isNaN(v));
+  return { lo: percentile(floors, 1), hi: percentile(floors, 99.7) };
+}
+
+/**
+ * RGBA bytes of the Survey look of a Plan (tools/terrain/plan.mjs): floors in the land greys shaded by height, wall and
+ * step edges in the building-edge line, liquids as muted fills, everything else the one flat CITY_OUTSIDE tone.
+ */
+export function surveyPlan(plan, tone = planToneOf(plan)) {
+  const { width: w, height: ht, cell, floor, solid, liquid } = plan;
+  const n = w * ht;
+  const hasFloor = new Float32Array(n), inside = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    hasFloor[i] = Number.isNaN(floor[i]) ? 0 : 1;
+    inside[i] = hasFloor[i] || liquid[i] ? 1 : 0;
+  }
+  const h = fillNan(floor, w, ht, Math.ceil(12 / cell));
+  const { light } = shading(h, w, ht, cell, 6.0);
+  const alpha = blur(inside, w, ht, 1);
+  const outline = edge(inside, w, ht);
+  const wet = [null, ...[1, 2, 3].map((k) => {
+    const mask = new Float32Array(n);
+    let any = false;
+    for (let i = 0; i < n; i++) if (liquid[i] === k) { mask[i] = 1; any = true; }
+    return any ? { soft: blur(mask, w, ht, 1), rim: edge(mask, w, ht) } : null;
+  })];
+  const { lo, hi } = tone;
+  const rgb = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const e = clip((h[i] - lo) / (hi - lo), 0, 1);
+    let lo3 = Infinity, hi3 = -Infinity;
+    const x = i % w, y = (i - x) / w;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const v = floor[clip(y + dy, 0, ht - 1) * w + clip(x + dx, 0, w - 1)];
+        if (v < lo3) lo3 = v;
+        if (v > hi3) hi3 = v;
+      }
+    }
+    const step = hasFloor[i] && hi3 - lo3 > 0 ? clip((hi3 - lo3 - 3) / 3, 0, 1) : 0;
+    const lum = clip(0.16 + 0.2 * e ** 0.5 + 0.5 * clip(light[i], -0.34, 0.42), 0.03, 0.75);
+    const wl = Math.max(step, clip(solid[i] * 1.5, 0, 1)) * 0.5;
+    for (let k = 0; k < 3; k++) {
+      let v = lum * LAND[k];
+      v = v * (1 - wl) + WALL[k] * wl;
+      for (let kind = 1; kind <= 3; kind++) {
+        const f = wet[kind];
+        if (!f) continue;
+        v = v * (1 - f.soft[i]) + LIQUID_FILL[kind][k] * f.soft[i];
+        v = v * (1 - f.rim[i] * 0.5) + LIQUID_RIM[kind][k] * f.rim[i] * 0.5;
+      }
+      v = CITY_OUTSIDE[k] + (v - CITY_OUTSIDE[k]) * alpha[i];
+      rgb[i * 3 + k] = v * (1 - outline[i] * 0.55) + WALL[k] * outline[i] * 0.55;
     }
   }
   return toBytes(rgb);

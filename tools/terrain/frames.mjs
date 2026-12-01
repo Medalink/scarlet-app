@@ -13,7 +13,15 @@ import { fileURLToPath } from "node:url";
 
 export const WORLD = 947;
 export const EXTRA_MAPS = [2521];
-export const CITIES_IN_A_MODEL = new Map([[1455, "Ironforge"], [1458, "Undercity"]]);
+
+/**
+ * The cities that stand inside one building model, by map id: { name, cut }. `cut` is the height in yards the
+ * floor plan is cut at (tools/terrain/plan.mjs): everything above it, roof and cave shell included, is left out.
+ */
+export const CITIES_IN_A_MODEL = new Map([
+  [1455, { name: "Ironforge", cut: 514 }],
+  [1458, { name: "Undercity", cut: 29 }],
+]);
 
 const listFile = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "app", "src", "openmap_maps.json");
 const list = () => JSON.parse(fs.readFileSync(listFile, "utf8"));

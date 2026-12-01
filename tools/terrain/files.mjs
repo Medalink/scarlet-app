@@ -1,7 +1,7 @@
 // The only module of the terrain sheet tools that knows the game's file formats and the folder layout.
 //
 // <files dir> holds the game's own files, read-only:
-//   db/<Table>.csv                       tables with a header row (UiMapAssignment, AreaTable)
+//   db/<Table>.csv                       tables with a header row (UiMapAssignment, AreaTable, LiquidType)
 //   map<MapID>/root/<tx>_<ty>.adt        terrain tiles: heights, liquid, cut-outs
 //   map<MapID>/obj0/<tx>_<ty>.adt        building placements of each tile
 //   wmo/<fileDataID>.wmo                 building models: the root file and one file per group
@@ -273,16 +273,100 @@ function rotation(rot, yawExtra) {
   return mul(mul(yaw, pitch), roll);
 }
 
-/** The triangles of a placed building in world yards: x, y, z of three corners per triangle, nine numbers each. */
-export function buildingTriangles(dir, building) {
-  const tris = modelTriangles(dir, building.fid);
+function placed(points, building) {
   const r = rotation(building.rot, 180);
-  const out = new Float64Array(tris.length);
+  const out = new Float64Array(points.length);
   const at = [building.x, building.y, building.z];
-  for (let i = 0; i < tris.length; i += 3) {
+  for (let i = 0; i < points.length; i += 3) {
     for (let k = 0; k < 3; k++) {
-      out[i + k] = (r[k][0] * tris[i] + r[k][1] * tris[i + 1] + r[k][2] * tris[i + 2]) * building.scale + at[k];
+      out[i + k] = (r[k][0] * points[i] + r[k][1] * points[i + 1] + r[k][2] * points[i + 2]) * building.scale + at[k];
     }
   }
   return out;
+}
+
+/** The triangles of a placed building in world yards: x, y, z of three corners per triangle, nine numbers each. */
+export function buildingTriangles(dir, building) {
+  return placed(modelTriangles(dir, building.fid), building);
+}
+
+/** Group flag of a model's antiportal group: a volume that hides other groups, not a part of the building. */
+export const GROUP_ANTIPORTAL = 0x4000000;
+/** Material id of a triangle that only blocks movement and is never drawn. */
+export const COLLISION_ONLY = 0xffff;
+
+const liquidKinds = new Map();
+
+function liquidKind(dir, type) {
+  if (!liquidKinds.has(dir)) {
+    const named = (name) => (/magma/i.test(name) ? "lava" : /slime/i.test(name) ? "slime" : "water");
+    liquidKinds.set(dir, new Map(readTable(dir, "LiquidType").map((r) => [Number(r.ID), named(r.Name)])));
+  }
+  return liquidKinds.get(dir).get(type) ?? "water";
+}
+
+const LIQUID_STEP = 1600 / 3 / 128;
+
+function groupLiquid(buf, at) {
+  const columns = buf.readUInt32LE(at), rows = buf.readUInt32LE(at + 4), cols = buf.readUInt32LE(at + 8), lines = buf.readUInt32LE(at + 12);
+  const corner = [buf.readFloatLE(at + 16), buf.readFloatLE(at + 20)];
+  const vertices = at + 30;
+  const points = new Float64Array(columns * rows * 3);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < columns; c++) {
+      const o = (r * columns + c) * 3;
+      points.set([corner[0] + c * LIQUID_STEP, corner[1] + r * LIQUID_STEP, buf.readFloatLE(vertices + (r * columns + c) * 8 + 4)], o);
+    }
+  }
+  const flags = vertices + columns * rows * 8;
+  const open = Uint8Array.from({ length: cols * lines }, (_, i) => ((buf[flags + i] & 0xf) === 0xf ? 0 : 1));
+  return { columns, rows, points, open };
+}
+
+function readGroup(file) {
+  const buf = fs.readFileSync(file);
+  for (const [tag, off, size] of chunks(buf)) {
+    if (tag !== "MOGP") continue;
+    let verts = null, index = null, labels = null, liquid = null;
+    for (const [sub, at, n] of chunks(buf, off + 68, off + size)) {
+      if (sub === "MOVT" && !verts) verts = floats(buf, at, Math.floor(n / 4));
+      if (sub === "MOVI" && !index) index = new Uint16Array(buf.buffer.slice(buf.byteOffset + at, buf.byteOffset + at + (n >> 1) * 2));
+      if (sub === "MPY2" && !labels) labels = new Uint16Array(buf.buffer.slice(buf.byteOffset + at, buf.byteOffset + at + (n >> 2) * 4));
+      if (sub === "MLIQ" && !liquid) liquid = groupLiquid(buf, at);
+    }
+    const count = verts ? verts.length / 3 : 0, kept = [];
+    for (let t = 0; index && t + 2 < index.length; t += 3) if (index[t] < count && index[t + 1] < count && index[t + 2] < count) kept.push(t / 3);
+    const corners = new Float32Array(kept.length * 9);
+    const flags = new Uint16Array(kept.length), materials = new Uint16Array(kept.length);
+    kept.forEach((t, n) => {
+      for (let k = 0; k < 3; k++) corners.set(verts.subarray(index[t * 3 + k] * 3, index[t * 3 + k] * 3 + 3), n * 9 + k * 3);
+      if (labels && t * 2 + 1 < labels.length) { flags[n] = labels[t * 2]; materials[n] = labels[t * 2 + 1]; }
+    });
+    return { flags: buf.readUInt32LE(off + 8), liquidType: buf.readUInt32LE(off + 52), corners, triFlags: flags, triMaterials: materials, liquid };
+  }
+  return null;
+}
+
+/**
+ * The groups of a placed building, in file order, in world yards. Group = { flags, triangles, triFlags,
+ * triMaterials, liquid }: `flags` the group's flags (see GROUP_ANTIPORTAL); `triangles` nine numbers per triangle as
+ * `buildingTriangles` gives them; `triFlags` and `triMaterials` one number per triangle (a material of COLLISION_ONLY
+ * is never drawn); `liquid` null or { kind: "water" | "lava" | "slime", columns, rows, points, open }, `points` the
+ * surface vertices (x, y, z, `columns` along a row) and `open` 1 for each of the (columns - 1) x (rows - 1) cells
+ * that holds liquid. A group whose file is missing is left out and its model id is reported by takeAbsentModels.
+ */
+export function buildingGroups(dir, building) {
+  const root = path.join(dir, "wmo", `${building.fid}.wmo`);
+  if (!fs.existsSync(root)) { absent.add(building.fid); return []; }
+  const groups = [];
+  for (const gid of groupIds(root)) {
+    const file = path.join(dir, "wmo", `${gid}.wmo`);
+    const g = fs.existsSync(file) ? readGroup(file) : null;
+    if (!g) { absent.add(building.fid); continue; }
+    groups.push({
+      flags: g.flags, triangles: placed(g.corners, building), triFlags: g.triFlags, triMaterials: g.triMaterials,
+      liquid: g.liquid && { kind: liquidKind(dir, g.liquidType), columns: g.liquid.columns, rows: g.liquid.rows, points: placed(g.liquid.points, building), open: g.liquid.open },
+    });
+  }
+  return groups;
 }
