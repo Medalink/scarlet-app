@@ -2012,3 +2012,21 @@ html[data-solo] .cp { max-width: none; }
 .ld-wrap input[aria-invalid="true"] { border-color: var(--accent); }
 .ld-wrap .sc-grid { margin-bottom: 14px; }
 .ld-num { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
+
+
+.tr-body { display: flex; flex-direction: column; gap: 22px; }
+.tr-top { display: flex; align-items: center; gap: 16px; }
+.tr-chart svg { display: block; width: 100%; height: auto; }
+.tr-band { fill: var(--c); fill-opacity: 0.82; stroke: var(--bg); stroke-width: 1; }
+.tr-grid { stroke: var(--line); stroke-width: 1; }
+.tr-tick { fill: var(--muted); font: 400 12px var(--body); }
+.tr-hit { fill: transparent; }
+.tr-hit:hover { fill: rgba(255, 255, 255, 0.05); }
+.tr-basis { color: var(--muted); }
+.tr-flow { fill-opacity: 0.32; }
+.tr-flow.in, .tr-node.in { fill: var(--up); }
+.tr-flow.out, .tr-node.out { fill: var(--dn); }
+.tr-node.net { fill: var(--dim); }
+.tr-name { fill: var(--text); font: 500 13px var(--body); }
+.tr-table .tr-total td { border-top: 1px solid var(--line2); color: var(--fg); font-weight: 700; }
+.tr-table td .dim { font-size: 12.5px; }

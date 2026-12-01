@@ -14,7 +14,7 @@ import { AROUND } from "../app/ui/around.js";
 import { launch } from "./cdp.mjs";
 import { impactChecks } from "./impact-checks.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, LEDGER_KILLS, writeLedger } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const debugDir = (crate) => path.join(path.resolve(process.env.CARGO_TARGET_DIR || path.join(REPO, crate, "target")), "debug");
@@ -92,6 +92,7 @@ const VIEWS = [
     shows: new RegExp(String.raw`^(?=.*Linen Cloth 3 looted Testa Fixture 3 Warband bank \(E2EONE\) 20 Warband bank \(E2ETWO\) 5 28 42s 1s ?50c each Wool Cloth Guild bank 7 7 –)(?=.*Recipes Makes Needs Known by 1× Bolt of Linen Cloth 2× Linen Cloth Testa Fixture)(?=.*Probe Lane 1 item Bags .* · Not read: bank, mailbox, auctions)(?=.*Warband and guild banks Warband bank \(E2EONE\) 12g ?34s 20 items · 1 kind · Last read ${MOMENT} by Testa Fixture Warband bank \(E2ETWO\) 5g 5 items · 1 kind · Last read .* by Probe Lane Guild bank 98g ?76s 7 items · 1 kind · Last read .* by Probe Lane)(?!.*1s ?25c)`),
     never: /No bags or bank recorded yet|No items match|Guild bank \(|account unknown/,
   },
+  { key: "treasury", shows: /Net worth 13g7s Testa Fixture, \d{4}-\d\d-\d\d Carried gold 38s43c \d+ days charted Items carried 4s50c 2 kinds held Warband bank 12g64s Gold and items/, never: /NaN|undefined|Select a character/ },
   {
     key: "data",
     shows: /^(?=.*Export now .* 2 files .* Payloads .* [1-9]\d* events loaded)(?=.*Lines from other addons .* GatherMate2 1 .* GatherMate2 Testa Fixture \(2447\) map 1429 at 43\.9, 67\.0)/,
@@ -730,6 +731,32 @@ async function straddleApp(ctx) {
   await booted(ctx.straddle);
   await selectCharacter(ctx.straddle, straddler(ctx.now).name);
   return ctx.straddle;
+}
+
+const COIN_NAME = coinLedger(0).name;
+const NOT_A_NUMBER = /NaN|undefined|Infinity|\bnull\b/;
+
+const ledgerDay = (ctx, back) => utcDay(Date.parse(`${utcDay(ctx.now)}T12:00:00Z`) - back * DAY_MS);
+
+const treasury = (app, command, args) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}))()`);
+
+const panelRows = (app, title, joiner) =>
+  app.evaluate(`(() => {
+    const panel = [...document.querySelectorAll("#body .panel")].find((p) => p.querySelector("h3")?.textContent === ${JSON.stringify(title)});
+    return [...(panel?.querySelectorAll("tbody tr") ?? [])].map((r) => [...r.cells].map((c) => c.textContent.replace(/\\s+/g, ${JSON.stringify(joiner)}).trim()));
+  })()`);
+
+async function ledgerApp(ctx) {
+  if (ctx.coin) return ctx.coin;
+  const s = ctx.site.coin;
+  fs.mkdirSync(s.home, { recursive: true });
+  writeCoin(s.wow, ctx.now);
+  expectEqual("exporting the coin fixture", exportSite(ctx, s).code, 0);
+  fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+  ctx.coin = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+  await booted(ctx.coin);
+  await selectCharacter(ctx.coin, "");
+  return ctx.coin;
 }
 
 const isPair = (v) => v !== null && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 2 && "chosen" in v && "other" in v;
@@ -4048,6 +4075,140 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "Treasury charts the three bands of each day from the balances, bank lists and warband bank",
+    async run(ctx) {
+      const app = await ledgerApp(ctx);
+      const worth = await treasury(app, "treasury_worth", { ch: COIN_NAME });
+      const at = (back) => worth.days.find((d) => d.day === ledgerDay(ctx, back));
+      expectEqual("days charted, from the opening balance to today", [worth.days.length, worth.days[0].day, worth.days.at(-1).day], [COIN_DAYS.opening + 1, ledgerDay(ctx, COIN_DAYS.opening), utcDay(ctx.now)]);
+      expectEqual("the opening day", at(COIN_DAYS.opening), { day: ledgerDay(ctx, COIN_DAYS.opening), liquid: 50000, items: 15000, warband: 22000 });
+      expectEqual("a day between the opening and the quest, nothing changed", [at(30).liquid, at(30).items, at(30).warband], [50000, 15000, 22000]);
+      expectEqual("the quest day", at(COIN_DAYS.quest), { day: ledgerDay(ctx, COIN_DAYS.quest), liquid: 65000, items: 15000, warband: 22000 });
+      expectEqual("the day the bank and warband bank were read again", at(COIN_DAYS.reread), { day: ledgerDay(ctx, COIN_DAYS.reread), liquid: 65000, items: 17000, warband: 23000 });
+      expectEqual("the economy day", at(COIN_DAYS.economy), { day: ledgerDay(ctx, COIN_DAYS.economy), liquid: 99550, items: 19000, warband: 23000 });
+      expectEqual("today equals the last day of the economy", [worth.days.at(-1).liquid, worth.days.at(-1).items, worth.days.at(-1).warband], [99550, 19000, 23000]);
+      expectEqual("the basis, item kinds held and unpriced", [worth.basis, worth.recorded_from, worth.stacks, worth.unpriced], ["today", null, 2, 0]);
+      expectEqual("every character together is the same economy", await treasury(app, "treasury_worth", { ch: null }), worth);
+      await open(app, "treasury", /Net worth over time/, null, "treasury");
+      const page = await app.evaluate(BODY);
+      expectMatch("the four tiles", page, /Net worth 14g15s all characters, \d{4}-\d\d-\d\d Carried gold 9g95s 46 days charted Items carried 1g90s 2 kinds held Warband bank 2g30s Gold and items/);
+      expectMatch("the basis said literally, with the item kinds priced", page, /Items valued at today's price on every day\. 2 of 2 item kinds priced\./);
+      expectEqual("a band each of the three, stacked", await app.evaluate(`[...document.querySelectorAll("#body .tr-band")].map((b) => b.dataset.band)`), ["liquid", "items", "warband"]);
+      expectEqual("a hover column for each day", await app.evaluate(`document.querySelectorAll("#body .tr-hit").length`), COIN_DAYS.opening + 1);
+      expectMatch("the tooltip of the last day", await app.evaluate(`[...document.querySelectorAll("#body .tr-hit")].at(-1).dataset.tip`), new RegExp(`^${utcDay(ctx.now)}\\|Carried gold 9g 95s · Items carried 1g 90s · Warband bank 2g 30s · Total 14g 15s$`));
+      expectNoMatch("the page", page, NOT_A_NUMBER);
+      expectEqual("exceptions, console errors and failed requests", app.problems, []);
+    },
+  },
+  {
+    lane: "app",
+    name: "Treasury maps each money line to a category over 7 days, 30 days and all time",
+    async run(ctx) {
+      const app = await ledgerApp(ctx);
+      const flowOf = async (days) => {
+        const f = await treasury(app, "treasury_flow", { ch: COIN_NAME, days });
+        const row = (r) => [r.category, r.copper, r.lines];
+        return { income: f.income.map(row), spending: f.spending.map(row), moved: [f.moved_in.map(row), f.moved_out.map(row)], totals: [f.income_total, f.spending_total, f.net, f.lines] };
+      };
+      const spending = [["Repairs", 1200, 1], ["Auction deposits and cuts", 1000, 2], ["Trades", 1000, 1], ["Flights", 900, 1]];
+      const moved = [[["Alt transfers", 6000, 1]], [["Warband bank", 1000, 1]]];
+      const week = { income: [["Auction sales", 20000, 1], ["Quests", 8000, 1], ["Mail money", 2500, 1], ["Vendor sales", 2100, 1], ["Other", 700, 1], ["Loot", 350, 1]], spending, moved, totals: [33650, 4100, 29550, 12] };
+      const month = { income: [["Quests", 23000, 2], ["Auction sales", 20000, 1], ["Mail money", 2500, 1], ["Vendor sales", 2100, 1], ["Other", 700, 1], ["Loot", 350, 1]], spending, moved, totals: [48650, 4100, 44550, 13] };
+      expectEqual("7 days: the quest of 20 days ago is out", await flowOf(7), week);
+      expectEqual("30 days", await flowOf(30), month);
+      expectEqual("all time, the same lines", await flowOf(null), month);
+      expectEqual("net earned minus spent, plus what moved between own gold, is exactly what the balance moved", month.totals[2] + 6000 - 1000, 99550 - 50000);
+      await open(app, "treasury", /Gold in and out, last 30 days/, null, "treasury/flow");
+      const rows = (title) => panelRows(app, title, "");
+      expectEqual("the Gold in table over 30 days", await rows("Gold in"), [
+        ["Quests", "2g30s", "47%", "2lines"],
+        ["Auctionsales", "2g", "41%", "1line"],
+        ["Mailmoney", "25s", "5%", "1line"],
+        ["Vendorsales", "21s", "4%", "1line"],
+        ["Other", "7s", "1%", "1line"],
+        ["Loot", "3s50c", "1%", "1line"],
+        ["Total", "4g86s", "", ""],
+      ]);
+      expectEqual("gold moved between own gold is listed apart, not earned or spent", [await rows("Moved in, not counted in Net"), await rows("Moved out, not counted in Net")], [
+        [["Alttransfers", "60s", "100%", "1line"], ["Total", "60s", "", ""]],
+        [["Warbandbank", "10s", "100%", "1line"], ["Total", "10s", "", ""]],
+      ]);
+      expectEqual("the Gold out table over 30 days", await rows("Gold out"), [
+        ["Repairs", "12s", "29%", "1line"],
+        ["Auctiondepositsandcuts", "10s", "24%", "2lines"],
+        ["Trades", "10s", "24%", "1line"],
+        ["Flights", "9s", "22%", "1line"],
+        ["Total", "41s", "", ""],
+      ]);
+      expectEqual("a node for each category, the net between them", await app.evaluate(`["in", "out", "net"].map((k) => document.querySelectorAll("#body .tr-node." + k).length)`), [6, 4, 1]);
+      expectEqual("a band from each category to the net", await app.evaluate(`document.querySelectorAll("#body path.tr-flow").length`), 10);
+      expectMatch("the tiles", await app.evaluate(BODY), /Gold in 4g86s 6 categories Gold out 41s 4 categories Net \+4g45s 13 money lines, last 30 days/);
+      await app.evaluate(`[...document.querySelectorAll("#body .seg button")].find((b) => b.textContent === "7 days").click()`);
+      await app.until(`/Gold in and out, last 7 days/.test(document.querySelector("#body").innerText) && document.querySelector("#body .tr-table td")?.textContent === "Auction sales"`, "the week's rows");
+      expectMatch("the tiles over 7 days", await app.evaluate(BODY), /Gold in 3g36s 6 categories Gold out 41s 4 categories Net \+2g95s 12 money lines, last 7 days/);
+      expectEqual("the week's quest row", (await rows("Gold in")).find((r) => r[0] === "Quests"), ["Quests", "80s", "24%", "1line"]);
+      expectNoMatch("the page", await app.evaluate(BODY), NOT_A_NUMBER);
+      expectEqual("exceptions, console errors and failed requests", app.problems, []);
+    },
+  },
+  {
+    lane: "app",
+    name: "Treasury lists the craft the materials on hand allow, the surge it cannot measure and the stack that did not move",
+    async run(ctx) {
+      const app = await ledgerApp(ctx);
+      const banks = await treasury(app, "treasury_banks", { ch: COIN_NAME });
+      expectEqual("crafts", banks.crafts, [
+        {
+          spell: COIN.spell,
+          recipe: "Smelt Ledger Bar",
+          item: COIN.bar,
+          makes: "Ledger Bar",
+          known_by: [COIN_NAME],
+          crafts_possible: 6,
+          margin_each: 3000,
+          total: 18000,
+          reagents: [{ item: COIN.ore, name: "Ledger Ore", count: 2, held: 12 }],
+        },
+      ]);
+      const opened = Date.parse(`${utcDay(ctx.now)}T12:00:00Z`) - COIN_DAYS.opening * DAY_MS + 11_000;
+      expectEqual("dead stock, the relics of the bank and no ore, which was added to", banks.dead, [{ item: COIN.relic, name: "Ledger Relic", held: 4, place: "Bank", owner: COIN_NAME, since: opened, value: 10000 }]);
+      expectEqual("surges, held days and kinds", [banks.surges, banks.held_days, banks.stacks], [[], false, 2]);
+      await open(app, "treasury", /Crafts from materials on hand/, null, "treasury/banks");
+      const rows = (title) => panelRows(app, title, " ");
+      expectEqual("the craft row", await rows("Crafts from materials on hand, 1 recipe"),[["Ledger BarSmelt Ledger Bar", "Coin Ledger", "6", "30s", "1g80s", "12/2 Ledger Ore"]]);
+      expectEqual("the dead stock row", await rows("Dead stock in banks, 1 stack"), [["Ledger Relic", "4", "BankCoin Ledger", utcDay(opened), "1g"]]);
+      const page = await app.evaluate(BODY);
+      expectMatch("the surge panel says why it is empty", page, /Price surges on held items No prices by day recorded yet, so surges cannot be measured\./);
+      expectMatch("the titles carry their sample sizes", page, /Crafts from materials on hand, 1 recipe .* Dead stock in banks, 1 stack/);
+      expectNoMatch("the page", page, NOT_A_NUMBER);
+      expectEqual("exceptions, console errors and failed requests", app.problems, []);
+    },
+  },
+  {
+    lane: "app",
+    name: "Treasury shows an empty state, and no NaN or undefined, for a character with no money lines",
+    async run(ctx) {
+      const app = await ledgerApp(ctx);
+      const idle = idler(ctx.now).name;
+      expectEqual("worth of the idle character", await treasury(app, "treasury_worth", { ch: idle }), { days: [], basis: "today", recorded_from: null, stacks: 0, unpriced: 0 });
+      const flow = await treasury(app, "treasury_flow", { ch: idle, days: null });
+      expectEqual("flow of the idle character", [flow.income, flow.spending, flow.income_total, flow.spending_total, flow.net, flow.lines], [[], [], 0, 0, 0, 0]);
+      expectEqual("banks of the idle character", await treasury(app, "treasury_banks", { ch: idle }), { crafts: [], surges: [], dead: [], held_days: false, stacks: 0 });
+      await selectCharacter(app, idle);
+      for (const [hash, shows] of [["treasury", /No money lines recorded yet\./], ["treasury/flow", /No money moved in the last \d+ days\./], ["treasury/banks", /No bags or banks recorded yet\./]]) {
+        await open(app, "treasury", shows, null, hash);
+        expectNoMatch(`${hash} of the idle character`, await app.evaluate(BODY), NOT_A_NUMBER);
+      }
+      await selectCharacter(app, "");
+      for (const hash of ["treasury", "treasury/flow", "treasury/banks"]) {
+        await open(app, "treasury", /\d/, null, hash);
+        expectNoMatch(`${hash} of every character`, await app.evaluate(BODY), NOT_A_NUMBER);
+      }
+      expectEqual("exceptions, console errors and failed requests", app.problems, []);
+    },
+  },
+  {
+    lane: "app",
     name: "an item with no value shows its rate in items an hour",
     async run(ctx) {
       const app = await straddleApp(ctx);
@@ -4705,7 +4866,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), ledger: site(path.join(dir, "ledger")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };
@@ -4721,6 +4882,7 @@ async function main() {
     if ((await ctx.sales?.close().catch(() => null)) === 3) ctx.breach = true;
     if ((await ctx.gatherer?.close().catch(() => null)) === 3) ctx.breach = true;
     if ((await ctx.straddle?.close().catch(() => null)) === 3) ctx.breach = true;
+    if ((await ctx.coin?.close().catch(() => null)) === 3) ctx.breach = true;
     website.server.close();
     if (ctx.keep || result.failed) console.log(`files kept in ${dir}`);
     else removeFolder(dir);

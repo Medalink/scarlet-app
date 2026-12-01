@@ -47,6 +47,7 @@ mod settings;
 mod spotlight;
 mod store;
 mod talents;
+mod treasury;
 mod updater;
 mod upload;
 mod watch;
@@ -172,6 +173,9 @@ fn main() {
             impact::impact_levels,
             impact::impact_moment,
             items::items,
+            treasury::treasury_worth,
+            treasury::treasury_flow,
+            treasury::treasury_banks,
             lifetime::lifetime,
             ops::compress_export,
             ops::compress_logs,

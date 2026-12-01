@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-treasury-flow"
+description = "Enables the treasury_flow command without any pre-configured scope."
+commands.allow = ["treasury_flow"]
+
+[[permission]]
+identifier = "deny-treasury-flow"
+description = "Denies the treasury_flow command without any pre-configured scope."
+commands.deny = ["treasury_flow"]

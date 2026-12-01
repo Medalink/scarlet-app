@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-treasury-worth"
+description = "Enables the treasury_worth command without any pre-configured scope."
+commands.allow = ["treasury_worth"]
+
+[[permission]]
+identifier = "deny-treasury-worth"
+description = "Denies the treasury_worth command without any pre-configured scope."
+commands.deny = ["treasury_worth"]

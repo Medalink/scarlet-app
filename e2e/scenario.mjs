@@ -1646,6 +1646,109 @@ export function writePricer(wow, now = Date.now()) {
   return wow;
 }
 
+export const COIN = { ore: 41001, bar: 41002, relic: 41003, scrap: 41004, spell: 41500 };
+const COIN_ITEMS = [
+  [COIN.ore, "Ledger Ore", 1000],
+  [COIN.bar, "Ledger Bar", 5000],
+  [COIN.relic, "Ledger Relic", 2500],
+  [COIN.scrap, "Ledger Scrap", 700],
+];
+export const COIN_DAYS = { opening: 45, quest: 20, reread: 10, economy: 3 };
+
+const ledgerRun = (start, balance, lines) =>
+  session(start, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, balance, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    ...COIN_ITEMS.flatMap(([id, name, sell]) => [[1, "IN", id, name], [1, "II", id, 7, 0, "", 1, 0, sell, 0, 20]]),
+    ...lines.sort((a, b) => a[0] - b[0]),
+    [600, "ES"],
+  ]);
+
+/**
+ * A character with a small economy, counted back from `now` at noon UTC. Vendors buy ore at 1s, a bar at 5s, a relic at
+ * 2s 50c and scrap at 70c; a known recipe turns 2 ore into a bar.
+ * 45 days ago: 5g balance, 2g on the warband bank, 1 ore in the bags, 4 ore and 4 relics in the bank, 2 ore in the
+ * warband bank and the recipe.
+ * 20 days ago: a quest pays 1g 50s.
+ * 10 days ago: the bank is read again with 6 ore and the same 4 relics, the warband bank with 3 ore.
+ * 3 days ago: a quest pays 80s, 3 scrap sell for 21s, a repair costs 12s, a flight 9s, an auction is posted for a 2s
+ * deposit and sells for 2g (the sale invoice is read from the inbox first, as `i`, and the payout 1g 92s after a 10s house
+ * cut is taken from the mail later), 60s come from an alt, 25s from mail, 10s go in a trade, 7s have no line to explain
+ * them, 3s 50c are looted and 10s go into the warband bank. The bags then hold 3 ore.
+ */
+export const coinLedger = (now = Date.now()) => ({
+  name: "Coin-Ledger",
+  account: "E2ELEDGER",
+  sessions: [
+    ledgerRun(utcNoonDaysAgo(now, COIN_DAYS.opening), 50000, [
+      [5, "BK", "a", 2, 20000],
+      [10, "BC", "b", `${COIN.ore}:1`],
+      [11, "BC", "k", `${COIN.ore}:4,${COIN.relic}:4`],
+      [12, "BC", "w", `${COIN.ore}:2`],
+      [20, "SN", COIN.spell, "Smelt Ledger Bar"],
+      [21, "RQ", COIN.spell, COIN.bar, 1, 1, `${COIN.ore}:2`, 0, 1],
+    ]),
+    ledgerRun(utcNoonDaysAgo(now, COIN_DAYS.quest), 50000, [
+      [10, "Q", 2, 9101, 100, 15000],
+      [11, "M", 15000, 0, 65000],
+    ]),
+    ledgerRun(utcNoonDaysAgo(now, COIN_DAYS.reread), 65000, [
+      [10, "BC", "k", `${COIN.ore}:6,${COIN.relic}:4`],
+      [11, "BC", "w", `${COIN.ore}:3`],
+    ]),
+    ledgerRun(utcNoonDaysAgo(now, COIN_DAYS.economy), 65000, [
+      [10, "Q", 2, 9102, 200, 8000],
+      [11, "M", 8000, 0, 73000],
+      [30, "I", COIN.scrap, -3, "v", 54, 700],
+      [31, "M", 2100, 0, 75100],
+      [50, "RE", 1200],
+      [51, "M", -1200, 0, 73900],
+      [70, "TF", 100, 101, 900],
+      [71, "M", -900, 0, 73000],
+      [90, "AU", "p", 7001, COIN.bar, 1, 20000, 20000, 48, 0],
+      [91, "M", -200, 0, 72800],
+      [100, "AV", "seller", "Ledger Bar", 1, 20000, 20000, 200, 1000, "i"],
+      [120, "ML", "m", "Auction House", 19200],
+      [121, "M", 19200, 0, 92000],
+      [150, "M", 6000, 6000, 98000],
+      [180, "ML", "m", "Coin-Friend", 2500],
+      [181, "M", 2500, 0, 100500],
+      [210, "TR", 0, "Coin-Friend", 1, 1000, 0, "", ""],
+      [211, "M", -1000, 0, 99500],
+      [240, "M", 700, 0, 100200],
+      [270, "LO", "g", 1234, 1, "", 0],
+      [271, "M", 350, 0, 100550],
+      [280, "BK", "d", 2, 1000],
+      [281, "M", -1000, 0, 99550],
+      [300, "BC", "b", `${COIN.ore}:3`],
+    ]),
+  ],
+});
+
+/** A character with no gold, bags or bank on record: a session that never read a balance. */
+export const idler = (now = Date.now()) => ({
+  name: "Coin-Idle",
+  account: "E2EIDLE",
+  sessions: [
+    session(utcNoonDaysAgo(now, 2), [
+      [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600],
+      [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+      [60, "ES"],
+    ]),
+  ],
+});
+
+/** Writes a World of Warcraft folder that holds `coinLedger(now)` and `idler(now)`. */
+export function writeCoin(wow, now = Date.now()) {
+  for (const character of [coinLedger(now), idler(now)]) {
+    const file = savedVariablesPath(wow, character);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, savedVariables(character, null));
+  }
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
 export const RENAME = { before: "Ember-Fixture", after: "Cinder-Fixture", account: "E2ERENAME", guid: "Player-4242-0A1B2C3D", alt: "Player-4242-0E0F1A2B" };
 
 /**
