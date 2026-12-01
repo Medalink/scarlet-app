@@ -21,7 +21,6 @@ const GHOST_RUNS: usize = 20;
 const CLOSEST: usize = 3;
 const MINUTE_MS: i64 = 60_000;
 
-/// One minute of a run: the minute it ends, the experience and the copper gained from the start up to it.
 type Point = (u32, i64, i64);
 
 #[derive(Serialize)]
@@ -69,7 +68,6 @@ fn field_i64(fields: &[String], at: usize) -> Option<i64> {
     fields.get(at).and_then(|f| f.parse().ok())
 }
 
-/// What `ch` gained in `[from, to]` (ms), cumulative at the end of each minute from `from`.
 fn curve_of(st: &Store, ch: u32, from: i64, to: i64) -> Vec<Point> {
     let first = st.events.partition_point(|r| r.ms < from);
     let last = st.events.partition_point(|r| r.ms <= to);
@@ -105,7 +103,6 @@ fn median(mut values: Vec<i64>) -> i64 {
     }
 }
 
-/// The median of `curves` at each minute up to the longest; a run that ended earlier stays at what it ended with.
 fn median_curve(curves: &[Vec<Point>]) -> Vec<Point> {
     let longest = curves.iter().map(Vec::len).max().unwrap_or(0);
     (0..longest)
@@ -124,7 +121,6 @@ fn median_curve(curves: &[Vec<Point>]) -> Vec<Point> {
         .collect()
 }
 
-/// The newest resting state, rested experience and experience bar size the lines of `ch` give, and the newest class.
 fn rest_of(st: &Store, ch: u32) -> (Option<Rest>, String) {
     let mut rest = Rest::default();
     let mut class_file = String::new();

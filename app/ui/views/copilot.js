@@ -17,7 +17,6 @@ const CHART_WIDTH = 1000;
 const CHART_PAD = 8;
 const goldAxis = (c) => `${+(c / 10000).toFixed(c < 100000 ? 1 : 0)}g`;
 
-/** What the chart can draw: the label of its switch, the column of a curve point, the axis text and the text of a value. */
 const MEASURES = {
   xp: { label: "XP", at: 1, axis: num, text: (v) => `${num(v)} XP` },
   gold: { label: "Gold", at: 2, axis: goldAxis, text: money },
@@ -45,7 +44,7 @@ function saveTop(on) {
   try {
     localStorage.setItem(TOP_KEY, on ? "1" : "0");
   } catch {
-    /* the choice is kept for this window only */
+    return;
   }
 }
 

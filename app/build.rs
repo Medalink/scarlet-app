@@ -100,6 +100,9 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "copilot",
             "open_copilot_window",
             "copilot_on_top",
+            "spotlight",
+            "set_spotlight_hotkey",
+            "hotkey_error",
         ]),
     ))?;
     Ok(())

@@ -19,6 +19,7 @@ mod farm;
 mod feats;
 mod feats_catalog;
 mod health;
+mod hotkey;
 mod intel_sync;
 mod items;
 mod launch;
@@ -39,6 +40,7 @@ mod roster;
 mod run;
 mod session_groups;
 mod settings;
+mod spotlight;
 mod store;
 mod talents;
 mod updater;
@@ -220,6 +222,9 @@ fn main() {
             copilot::copilot,
             copilot::open_copilot_window,
             copilot::copilot_on_top,
+            spotlight::spotlight,
+            hotkey::set_spotlight_hotkey,
+            hotkey::hotkey_error,
         ])
         .on_window_event(|window, event| {
             placement::on_event(window, event);
@@ -264,6 +269,7 @@ fn main() {
             if s.watch {
                 watch::set_watch(app.handle(), true);
             }
+            hotkey::start(app.handle(), &s);
             if !s.wow.is_dir() {
                 discover::spawn(app.handle().clone());
             }

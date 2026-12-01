@@ -7,9 +7,12 @@ use scarlet::inventory::{self, Inventory, newest_per};
 use scarlet::lifetime::{Lifetime, Price};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
 const MAX_ROWS: usize = 300;
+pub const WARBAND_BANK: &str = "Warband bank";
+pub const GUILD_BANK: &str = "Guild bank";
 
 /// What the item list is ordered by before it is cut to `MAX_ROWS`.
 #[derive(Clone, Copy, Default, Deserialize)]
@@ -138,13 +141,13 @@ pub struct Items {
     worth: Option<Worth>,
 }
 
-struct Shared<'a> {
-    place: &'static str,
+pub struct Shared<'a> {
+    pub place: &'static str,
     scope: String,
     account_unknown: bool,
-    read_by: &'a str,
+    pub read_by: &'a str,
     at: i64,
-    list: &'a BTreeMap<i64, i64>,
+    pub list: &'a BTreeMap<i64, i64>,
     money: Option<i64>,
 }
 
@@ -161,11 +164,7 @@ pub async fn items(
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .folders();
-        let accounts: Vec<(String, Vec<String>)> = folders
-            .iter()
-            .flat_map(|f| scarlet::export::accounts(f))
-            .map(|a| (a.name, a.characters))
-            .collect();
+        let accounts = account_characters(&folders);
         let (data_dir, chars, lives, known) = with_store(&app, |st| {
             let want: Option<String> = ch.as_ref().map(|n| {
                 st.char_index(n)
@@ -203,15 +202,7 @@ pub async fn items(
                 },
             )
         });
-        let loaded: Vec<(String, Inventory)> = chars
-            .into_iter()
-            .filter_map(|name| {
-                let text =
-                    std::fs::read_to_string(data_dir.join(&name).join("inventory.json")).ok()?;
-                let inv: Inventory = serde_json::from_str(&text).ok()?;
-                (!inv.is_empty()).then_some((name, inv))
-            })
-            .collect();
+        let loaded = load_inventories(&data_dir, chars);
         let mut view = search(
             loaded,
             &lives,
@@ -226,6 +217,30 @@ pub async fn items(
         view
     })
     .await
+}
+
+/// The game accounts under every WoW folder, each with the characters it holds.
+pub fn account_characters(folders: &[PathBuf]) -> Vec<(String, Vec<String>)> {
+    folders
+        .iter()
+        .flat_map(|f| scarlet::export::accounts(f))
+        .map(|a| (a.name, a.characters))
+        .collect()
+}
+
+/// Each named character's `inventory.json` from the data folder; one that is missing, unreadable or empty is left out.
+pub fn load_inventories(
+    data_dir: &Path,
+    chars: impl IntoIterator<Item = String>,
+) -> Vec<(String, Inventory)> {
+    chars
+        .into_iter()
+        .filter_map(|name| {
+            let text = std::fs::read_to_string(data_dir.join(&name).join("inventory.json")).ok()?;
+            let inv: Inventory = serde_json::from_str(&text).ok()?;
+            (!inv.is_empty()).then_some((name, inv))
+        })
+        .collect()
 }
 
 fn recipe_rows(lives: &[(String, Lifetime)], known: &Known, q: &str) -> Vec<RecipeRow> {
@@ -262,7 +277,7 @@ fn recipe_rows(lives: &[(String, Lifetime)], known: &Known, q: &str) -> Vec<Reci
     rows
 }
 
-fn shared_banks<'a>(
+pub fn shared_banks<'a>(
     loaded: &'a [(String, Inventory)],
     accounts: &[(String, Vec<String>)],
 ) -> Vec<Shared<'a>> {
@@ -317,7 +332,7 @@ fn shared_banks<'a>(
         };
         let money = warband_money.get(scope);
         out.push(Shared {
-            place: "Warband bank",
+            place: WARBAND_BANK,
             scope: if scope.1.is_empty() {
                 scope.0.clone()
             } else {
@@ -338,7 +353,7 @@ fn shared_banks<'a>(
         };
         let money = guild_money.get(scope);
         out.push(Shared {
-            place: "Guild bank",
+            place: GUILD_BANK,
             scope: scope.clone(),
             account_unknown: false,
             read_by,

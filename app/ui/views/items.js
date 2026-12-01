@@ -4,6 +4,7 @@
 import { invoke, el, elText, esc, displayName, num, exactStamp, stamp, stampHtml, money, moneyHtml, dayHeading, state, tile, tiles, wireTips } from "../lib.js";
 import { counted, play } from "../motion.js";
 import { openAs } from "./paces.js";
+import { takePendingQuery } from "../spotlight.js";
 
 const when = (secs) => (secs ? exactStamp(secs * 1000) : "–");
 
@@ -277,6 +278,11 @@ export async function render(body) {
     clearTimeout(deb);
     deb = setTimeout(runSearch, 150);
   };
+  const carried = takePendingQuery();
+  if (carried) {
+    q.value = carried;
+    runSearch();
+  }
   const banks = sharedBanks(first);
   const held = wealth(first);
   page.append(...(held ? [held] : []), search, carriers(first), ...(banks ? [banks] : []));

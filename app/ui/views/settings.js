@@ -4,6 +4,7 @@ import { invoke, el, elText, esc, listen, displayName, openmapMissing, makeSwitc
 import { openSetup } from "../setup.js";
 import { renderUpload } from "./upload.js";
 import { renderUpdates, renderAddon, watchProblems, refreshProblems } from "./updates.js";
+import { hotkeyRow } from "../hotkey.js";
 
 const PAGES = [
   ["general", "General", general],
@@ -115,7 +116,7 @@ async function general(body) {
     x.style.display = "flex";
     x.style.width = "fit-content";
   }
-  body.append(sw, grp, swSt);
+  body.append(sw, grp, swSt, hotkeyRow(s));
   const again = el("button", "btn", "Run setup again");
   again.type = "button";
   again.style.marginTop = "22px";

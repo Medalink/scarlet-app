@@ -2925,6 +2925,75 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "Ctrl+K opens the item spotlight, which lists what each character holds, opens the Items view on Enter and closes on Esc",
+    async run(ctx) {
+      const app = running(ctx);
+      await selectCharacter(app, "");
+      await open(app, "characters", /Totals/);
+      const key =(target, name, extra = "") =>
+        app.evaluate(`${target}.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(name)}, bubbles: true, cancelable: true${extra} }))`);
+      const spot = `document.querySelector(".sp")`;
+      const typeIn = (value) =>
+        app.evaluate(`(() => { const i = document.querySelector(".sp input"); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      const rows = () => text(app, ".sp li");
+      await app.evaluate(`document.querySelector("#char").focus()`);
+      expectEqual("the spotlight before Ctrl+K", await app.evaluate(`${spot} === null`), true);
+      await key("window", "k", ", ctrlKey: true");
+      await app.until(`${spot} !== null && document.activeElement === document.querySelector(".sp input")`, "Ctrl+K opens the spotlight with its box focused");
+      expectEqual("the empty spotlight", await app.evaluate(`document.querySelector(".sp-note").textContent`), "Type an item name or ID.");
+
+      await typeIn("linen");
+      await app.until(`document.querySelectorAll(".sp li").length > 0`, "linen finds items");
+      const found = await rows();
+      const linen = found.find((r) => r.startsWith("Linen Cloth "));
+      if (!linen) throw mismatch("a row for Linen Cloth", "Linen Cloth first", JSON.stringify(found));
+      expectMatch("the Linen Cloth row", linen, /^Linen Cloth 28 .*Warband bank 20.*Warband bank 5.*Testa Fixture · Bags 3/);
+      expectEqual("the row marked as chosen", await app.evaluate(`document.querySelector(".sp li").getAttribute("aria-selected")`), "true");
+      await app.screenshot(path.join(ctx.dir, "spotlight-linen.png"));
+
+      await typeIn("zzzzzz");
+      await app.until(`document.querySelectorAll(".sp li").length === 0 && document.querySelector(".sp-note").textContent === "No item matches."`, "a name nothing holds says so");
+      await typeIn("linen");
+      await app.until(`document.querySelectorAll(".sp li").length === ${found.length}`, "linen again lists the same items");
+
+      const at = found.indexOf(linen);
+      for (let i = 0; i < at; i++) await key(`document.querySelector(".sp input")`, "ArrowDown");
+      await app.until(`document.querySelectorAll(".sp li")[${at}]?.getAttribute("aria-selected") === "true"`, "the arrow keys move to Linen Cloth");
+      await key(`document.querySelector(".sp input")`, "Enter");
+      await app.until(
+        `location.hash === "#items" && ${spot} === null && document.querySelector("#body .it input")?.value === "Linen Cloth" && /Linen Cloth/.test(${BODY})`,
+        "Enter opens the Items view searched for Linen Cloth",
+      );
+
+      await app.evaluate(`document.querySelector("#char").focus()`);
+      await key("window", "k", ", ctrlKey: true");
+      await app.until(`${spot} !== null`, "Ctrl+K opens the spotlight again");
+      await key(`document.querySelector(".sp input")`, "Escape");
+      await app.until(`${spot} === null && document.activeElement === document.querySelector("#char")`, "Esc closes the spotlight and returns focus");
+      await open(app, "items", /Linen Cloth/);
+    },
+  },
+  {
+    lane: "app",
+    name: "the item search hotkey is off in Settings and nothing is saved for it",
+    async run(ctx) {
+      const app = running(ctx);
+      await selectCharacter(app, "");
+      await open(app, "settings", /Item search hotkey/);
+      const row = JSON.parse(
+        await app.evaluate(`(() => {
+          const sw = [...document.querySelectorAll("#body .switch")].find((s) => s.textContent.includes("Item search hotkey"));
+          return JSON.stringify({ on: sw.getAttribute("aria-checked"), key: document.querySelector("#body .hk-key").value });
+        })()`),
+      );
+      expectEqual("the hotkey row", row, { on: "false", key: "Ctrl+Shift+Space" });
+      expectEqual("the hotkey in settings.json", "spotlight_hotkey" in JSON.parse(read(path.join(ctx.site.app.home, "settings.json"))), false);
+      expectEqual("the hotkey problem", await app.evaluate(`window.__TAURI_INTERNALS__.invoke("hotkey_error")`), null);
+      await app.screenshot(path.join(ctx.dir, "settings-hotkey.png"));
+    },
+  },
+  {
+    lane: "app",
     name: "characters of unlisted game accounts keep their own warband banks",
     async run(ctx) {
       const app = running(ctx);

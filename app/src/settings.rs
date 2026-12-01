@@ -80,6 +80,9 @@ pub struct Settings {
     /// Zip backups of the data folder; none until the player chooses a folder for them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<crate::backup::Backup>,
+    /// The global key combination that opens the item search, like "Ctrl+Shift+Space"; unset keeps it off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spotlight_hotkey: Option<String>,
 }
 
 fn default_keep_addon() -> bool {
@@ -322,6 +325,7 @@ fn fallback() -> Settings {
             session_marks: Vec::new(),
             window: None,
             backup: None,
+            spotlight_hotkey: None,
         };
     }
     let wow = detect_wow();
@@ -343,6 +347,7 @@ fn fallback() -> Settings {
         session_marks: Vec::new(),
         window: None,
         backup: None,
+        spotlight_hotkey: None,
     }
 }
 

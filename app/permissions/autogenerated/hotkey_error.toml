@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-hotkey-error"
+description = "Enables the hotkey_error command without any pre-configured scope."
+commands.allow = ["hotkey_error"]
+
+[[permission]]
+identifier = "deny-hotkey-error"
+description = "Denies the hotkey_error command without any pre-configured scope."
+commands.deny = ["hotkey_error"]

@@ -22,6 +22,7 @@ import * as settings from "./views/settings.js";
 import * as system from "./views/system.js";
 import { openSetup } from "./setup.js";
 import { webState, footLine } from "./link.js";
+import { wireSpotlight } from "./spotlight.js";
 
 const SCROLLBAR_SHOWN_MS = 900;
 const scrollbarTimers = new WeakMap();
@@ -290,6 +291,8 @@ async function boot() {
       history.forward();
     }
   });
+
+  if (!SOLO) await wireSpotlight();
 
   const openRun = async () => {
     const run = await invoke("take_wow_run").catch(() => null);

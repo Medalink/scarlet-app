@@ -71,6 +71,7 @@ pub struct Store {
     professions: Mutex<HashMap<u32, Arc<Decoded>>>,
     worth: Mutex<HashMap<Option<u32>, crate::items::Worth>>,
     local_prices: OnceLock<crate::prices::Local>,
+    spotlight: OnceLock<crate::spotlight::Index>,
     pub lifetimes: Vec<Lifetime>,
     /// Formatted timeline rows, built lazily on first Timeline access.
     lines: OnceLock<Vec<TLine>>,
@@ -368,6 +369,7 @@ impl Store {
             professions: Mutex::default(),
             worth: Mutex::default(),
             local_prices: OnceLock::new(),
+            spotlight: OnceLock::new(),
             lifetimes,
             lines: OnceLock::new(),
             line_count,
@@ -423,6 +425,7 @@ impl Store {
             professions: Mutex::default(),
             worth: Mutex::default(),
             local_prices: OnceLock::new(),
+            spotlight: OnceLock::new(),
             lifetimes: vec![],
             lines: OnceLock::new(),
             line_count: 0,
@@ -517,6 +520,12 @@ impl Store {
     }
 
     /// The prices the player's own lines hold, built once.
+    /// The item spotlight's index, built from the inventories on first use after a load.
+    pub fn spotlight(&self, accounts: &[(String, Vec<String>)]) -> &crate::spotlight::Index {
+        self.spotlight
+            .get_or_init(|| crate::spotlight::Index::build(self, accounts))
+    }
+
     pub fn local_prices(&self) -> &crate::prices::Local {
         self.local_prices
             .get_or_init(|| crate::prices::Local::build(self))
