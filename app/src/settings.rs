@@ -83,6 +83,9 @@ pub struct Settings {
     /// The global key combination that opens the item search, like "Ctrl+Shift+Space"; unset keeps it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spotlight_hotkey: Option<String>,
+    /// The goals the player set in the Ledger.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_goals: Vec<crate::ledger_goals::CustomGoal>,
 }
 
 fn default_keep_addon() -> bool {
@@ -326,6 +329,7 @@ fn fallback() -> Settings {
             window: None,
             backup: None,
             spotlight_hotkey: None,
+            custom_goals: Vec::new(),
         };
     }
     let wow = detect_wow();
@@ -348,6 +352,7 @@ fn fallback() -> Settings {
         window: None,
         backup: None,
         spotlight_hotkey: None,
+        custom_goals: Vec::new(),
     }
 }
 

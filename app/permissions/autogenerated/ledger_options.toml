@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ledger-options"
+description = "Enables the ledger_options command without any pre-configured scope."
+commands.allow = ["ledger_options"]
+
+[[permission]]
+identifier = "deny-ledger-options"
+description = "Denies the ledger_options command without any pre-configured scope."
+commands.deny = ["ledger_options"]

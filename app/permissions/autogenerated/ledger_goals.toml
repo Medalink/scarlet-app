@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ledger-goals"
+description = "Enables the ledger_goals command without any pre-configured scope."
+commands.allow = ["ledger_goals"]
+
+[[permission]]
+identifier = "deny-ledger-goals"
+description = "Denies the ledger_goals command without any pre-configured scope."
+commands.deny = ["ledger_goals"]

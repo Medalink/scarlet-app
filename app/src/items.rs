@@ -644,12 +644,31 @@ fn decorate(st: &Store, view: &mut Items, ch: Option<&str>, with_worth: bool) {
         row.farmed = (total > 0).then_some(RowFarm { total, record });
     }
     if with_worth {
-        let cached = st.worth().get(&scope).cloned();
-        let worth = cached.unwrap_or_else(|| {
-            let made = carried_worth(st, &chars);
-            st.worth().insert(scope, made.clone());
-            made
-        });
-        view.worth = Some(worth);
+        view.worth = Some(worth_of(st, scope));
     }
+}
+
+impl Worth {
+    pub fn value(&self) -> i64 {
+        self.value
+    }
+
+    /// The highest worth the history reached and when, in epoch seconds.
+    pub fn best(&self) -> Option<(i64, i64)> {
+        self.record.as_ref().map(|r| (r.value, r.at))
+    }
+}
+
+/// What a character (every character when None) carries, as the Items view shows it.
+pub fn worth_of(st: &Store, scope: Option<u32>) -> Worth {
+    let cached = st.worth().get(&scope).cloned();
+    cached.unwrap_or_else(|| {
+        let chars: Vec<u32> = match scope {
+            Some(c) => vec![c],
+            None => (0..st.chars.len() as u32).collect(),
+        };
+        let made = carried_worth(st, &chars);
+        st.worth().insert(scope, made.clone());
+        made
+    })
 }

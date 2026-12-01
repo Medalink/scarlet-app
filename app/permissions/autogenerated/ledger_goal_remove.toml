@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ledger-goal-remove"
+description = "Enables the ledger_goal_remove command without any pre-configured scope."
+commands.allow = ["ledger_goal_remove"]
+
+[[permission]]
+identifier = "deny-ledger-goal-remove"
+description = "Denies the ledger_goal_remove command without any pre-configured scope."
+commands.deny = ["ledger_goal_remove"]

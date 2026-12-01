@@ -25,6 +25,8 @@ mod intel_sync;
 mod items;
 mod launch;
 mod layers;
+mod ledger;
+mod ledger_goals;
 mod legacy;
 mod lifetime;
 mod loot;
@@ -232,6 +234,13 @@ fn main() {
             hotkey::set_spotlight_hotkey,
             hotkey::hotkey_error,
             hotkey::take_spotlight_open,
+            ledger::ledger_query,
+            ledger::ledger_options,
+            ledger::ledger_schema,
+            ledger_goals::ledger_goals,
+            ledger_goals::ledger_goal_save,
+            ledger_goals::ledger_goal_remove,
+            ledger_goals::ledger_dungeons,
         ])
         .on_window_event(|window, event| {
             placement::on_event(window, event);
