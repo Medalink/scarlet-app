@@ -2794,7 +2794,19 @@ const CHECKS = [
         await app.evaluate(key("Escape"));
         await app.until(`document.querySelector(".shot-box") === null`, "Escape closes the lightbox");
 
+        fs.rmSync(path.join(s.wow, "_forever_", "Screenshots", names[1]));
+        await app.evaluate(`${strip}[1].click()`);
+        await app.until(`document.querySelector(".shot-box .shot-gone") && !document.querySelector(".shot-box .shot-gone").hidden`, "the lightbox says Not available for a picture that was deleted");
+        expectEqual("the text for a missing picture", await app.evaluate(`document.querySelector(".shot-box .shot-gone").innerText`), "Not available");
+        expectEqual("a missing picture shows no picture", await app.evaluate(`document.querySelector(".shot-box .shot-full").hasAttribute("src") || !document.querySelector(".shot-box .shot-full").hidden`), false);
+        expectEqual("the lightbox is modal", await app.evaluate(`document.querySelector(".shot-box").matches(":modal")`), true);
+        await app.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", ctrlKey: true, bubbles: true, cancelable: true }))`);
+        expectMatch("the caption after Ctrl and the right arrow", await app.evaluate(caption), /^Boss kill/);
+        await app.evaluate(key("ArrowRight"));
+        await app.until(`${caption}.startsWith("Pin") && document.querySelector(".shot-box .shot-gone").hidden && document.querySelector(".shot-box .shot-full").naturalWidth === 160`, "stepping on hides Not available and shows the next picture");
         await app.evaluate(`location.hash = "map"`);
+        await app.until(`document.querySelector(".shot-box") === null`, "a route change closes the lightbox");
+
         await app.until(`[...document.querySelectorAll("#body .map-layers button")].some((b) => b.textContent.trim() === "Pins")`, "the Map has a Pins layer", 15000);
         const pins = `[...document.querySelectorAll("#body .map-layers button")].find((b) => b.textContent.trim() === "Pins")`;
         expectEqual("the Pins layer is off to begin with", await app.evaluate(`${pins}.getAttribute("aria-pressed")`), "false");

@@ -25,27 +25,31 @@ export function shotNear(list, code, ms) {
   return best;
 }
 
-const urls = new Map();
+const fetchUrl = (file, size) =>
+  invoke("screenshot_image", { file, size })
+    .then((raw) => (raw.byteLength ? URL.createObjectURL(new Blob([raw])) : null))
+    .catch(() => null);
 
-function address(file, size) {
-  const key = `${size}:${file}`;
-  if (!urls.has(key)) {
-    urls.set(
-      key,
-      invoke("screenshot_image", { file, size })
-        .then((raw) => (raw.byteLength ? URL.createObjectURL(new Blob([raw])) : null))
-        .catch(() => null),
-    );
+/** Remembers `file`'s picture in `cache` while it is there; a missing picture is asked for again next time. */
+function cached(cache, file, size) {
+  if (!cache.has(file)) {
+    const got = fetchUrl(file, size);
+    cache.set(file, got);
+    got.then((url) => {
+      if (!url && cache.get(file) === got) cache.delete(file);
+    });
   }
-  return urls.get(key);
+  return cache.get(file);
 }
+
+const thumbs = new Map();
 
 /** An <img> that fills in when its thumbnail arrives; the box leaves with it when none does. */
 export function thumbnail(file, alt) {
   const img = el("img", "shot-img");
   img.alt = alt;
   img.decoding = "async";
-  address(file, "thumb").then((url) => {
+  cached(thumbs, file, "thumb").then((url) => {
     if (url) img.src = url;
     else {
       const card = img.closest(".shot");
@@ -58,15 +62,26 @@ export function thumbnail(file, alt) {
 
 let open = null;
 
-/** The lightbox on `list[at]` (moments with a file); Escape closes, the arrows and buttons step. */
+/**
+ * The lightbox on `list[at]` (moments with a file); Escape closes, the arrows and buttons step, a route
+ * change closes. It keeps the full pictures of the one shown and its neighbours and frees the rest.
+ */
 export function lightbox(list, at) {
   open?.close();
   let i = at;
-  const back = el("div", "shot-box");
-  back.setAttribute("role", "dialog");
-  back.setAttribute("aria-modal", "true");
+  const held = new Map();
+  const keep = (files) => {
+    for (const [file, got] of held) {
+      if (files.includes(file)) continue;
+      held.delete(file);
+      got.then((url) => url && URL.revokeObjectURL(url));
+    }
+  };
+  const back = el("dialog", "shot-box");
   back.setAttribute("aria-label", "Screenshot");
   const img = el("img", "shot-full");
+  const gone = elText("div", "shot-gone", "Not available");
+  gone.hidden = true;
   const cap = el("div", "shot-cap");
   const btn = (cls, text, label, on) => {
     const b = elText("button", `shot-btn ${cls}`, text);
@@ -82,11 +97,21 @@ export function lightbox(list, at) {
   const show = async () => {
     const m = list[i];
     const mine = ++token;
+    img.removeAttribute("src");
+    img.hidden = true;
+    gone.hidden = true;
     cap.replaceChildren(elText("b", "", momentName(m)), dayTime(m.ms), ...(m.note ? [elText("span", "", m.note)] : []));
     prev.hidden = i === 0;
     next.hidden = i === list.length - 1;
-    const url = await address(m.file, "full");
-    if (mine === token && url) img.src = url;
+    const near = [list[i - 1], m, list[i + 1]].filter(Boolean).map((n) => n.file);
+    keep(near);
+    const url = await cached(held, m.file, "full");
+    if (mine !== token) return;
+    if (url) {
+      img.src = url;
+      img.hidden = false;
+    } else gone.hidden = false;
+    for (const file of near) if (file !== m.file) cached(held, file, "full");
   };
   const step = (d) => {
     const to = i + d;
@@ -96,6 +121,7 @@ export function lightbox(list, at) {
   };
   const key = (e) => {
     if (e.key === "Escape") close();
+    else if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     else if (e.key === "ArrowLeft") step(-1);
     else if (e.key === "ArrowRight") step(1);
     else return;
@@ -103,8 +129,16 @@ export function lightbox(list, at) {
     e.stopPropagation();
   };
   const from = document.activeElement;
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
+    token++;
     document.removeEventListener("keydown", key, true);
+    window.removeEventListener("hashchange", close);
+    img.removeAttribute("src");
+    keep([]);
+    back.close();
     back.remove();
     open = null;
     from?.focus?.();
@@ -114,9 +148,15 @@ export function lightbox(list, at) {
   const x = btn("x", "×", "Close", close);
   img.onclick = (e) => e.stopPropagation();
   back.onclick = close;
-  back.append(img, cap, prev, next, x);
+  back.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    close();
+  });
+  back.append(img, gone, cap, prev, next, x);
   document.body.append(back);
+  back.showModal();
   document.addEventListener("keydown", key, true);
+  window.addEventListener("hashchange", close);
   open = { close };
   x.focus();
   show();
