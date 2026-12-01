@@ -1086,6 +1086,9 @@ fn charts_sync(app: AppHandle, ch: Option<String>) -> Charts {
                     }
                 }
                 "I" => {
+                    if r.fields.get(2).map(String::as_str) == Some("s") {
+                        continue;
+                    }
                     if let Some(id) = r.fields.first().and_then(|f| f.parse().ok()) {
                         let d = r.fields.get(1).and_then(|f| f.parse().ok()).unwrap_or(0);
                         if d > 0 {
