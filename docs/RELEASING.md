@@ -6,19 +6,18 @@ same two commits promoted.
 
 ## The release workflow
 
-On medaviper the T3 workflow `scarlet-release` (roster `t3/workflows/medaviper/scarlet-release.ts`) asks in the T3
-inbox at 04:30, on each day that `main` of either repo moved since the last beta or release, whether to build a beta,
-with links to the changes. Nothing is built without a `build beta` answer. The question lapses after 20 hours and the
-next day's replaces it. On `build beta` it waits while a game runs, as the edge builder does, builds the beta and asks
-whether to promote it. `promote` runs the release lane below with `-From` that beta, which also uploads the addon to
-CurseForge and Wago. A newer beta withdraws the older promote question. The commands below still work by hand.
+Every land on `main` of `Medalink/scarlet-app` or `Medalink/scarlet` builds the next beta. Once scarlet-app's edge
+ring has delivered the land, the flow ring `beta` starts the T3 workflow `scarlet-release` on medaviper through its
+webhook. The workflow waits while a game runs, as the edge builder does, then runs the beta lane below with
+`-AppSha <sha> -Stores yes`. There is no daily question and no promote question.
+
+A beta publishes the GitHub prerelease, updates the Beta feed and uploads the addon to CurseForge and Wago as a beta
+file. Installed betas take it within 15 minutes.
+
+A release is cut by hand, after a beta has been tested:
 
 ```
-t3 workflow questions                                                  # the open beta or promote question
-t3 workflow signal '{"choice":"build beta"}' --run <run> --wait beta
-t3 workflow signal '{"choice":"promote"}' --run <run> --wait promote
-t3 workflow start scarlet-release --key beta-<date> --input '{"publish":true}'   # a beta now, without the question
-t3 workflow start scarlet-release --key dry-<n> --input '{}'            # a dry run: builds and signs, publishes nothing
+pwsh scripts/release.ps1 -Lane release -From v1.1.N-beta.1
 ```
 
 ## Cut a beta
@@ -29,11 +28,13 @@ pwsh scripts/release.ps1 -Lane beta
 
 - Takes the current `main` of `Medalink/scarlet-app` and `Medalink/scarlet`. Ship what you want in the beta first.
 - `-AppSha <40-hex>` builds that app commit instead of `main` (the addon stays at `main`). The script refuses a commit
-  that is not an ancestor of `main` before it builds. Use it to cut the beta from a commit the edge ring passed.
-- Names it `<next>-beta.<N>`. `<next>` is the latest stable tag plus one minor (the first is `0.4.0`, then
-  `0.5.0`); `N` is one more than the highest beta number already used for it. `-Version 0.4.1` sets `<next>` by
-  hand.
+  that is not an ancestor of `main` before it builds. The workflow passes the commit the edge ring delivered.
+- Names it `<next>-beta.<N>`. `<next>` is the highest `x.y.z` over every version tag of the app repo (releases,
+  betas, drafts, bare tags) plus one patch: after `v1.1.7` the next beta is `1.1.8-beta.1`, then `1.1.9-beta.1`. Each
+  beta takes a new patch, so the Beta feed only moves upward. With no tags the first is `0.4.0`. `-Version 1.1.9`
+  sets `<next>` by hand; `N` is then one more than the highest beta number already used for it.
 - Publishes a prerelease tagged `v<version>` on the app commit. It never becomes the "latest" release.
+- `-Stores auto` (the default) uploads the addon to CurseForge and Wago. `-Stores no` skips it.
 - `-DryRun` builds and signs into `E:\Dev\scratch\scarlet-release\<version>` and publishes nothing.
 
 ## Test it
@@ -46,13 +47,13 @@ pwsh scripts/release.ps1 -Lane beta
 3. Open Settings in the app. It lists what it could not find in plain words (the WoW folder, the addon, a first
    recording).
 
-## Promote it
+## Cut a release
 
 ```
-pwsh scripts/release.ps1 -Lane release
+pwsh scripts/release.ps1 -Lane release -From v1.1.8-beta.1
 ```
 
-Promotes the newest beta of the next version. To promote another one: `-Lane release -From v0.4.0-beta.2`.
+Without `-From` it takes the newest beta.
 
 It rebuilds the same two commits the beta was built from (read from the beta's notes, and checked against its
 tag) at version `<x>` and publishes `v<x>` as the latest release. The binary is rebuilt, not copied, so it carries
@@ -66,7 +67,7 @@ pwsh scripts/publish-stores.ps1 -Version 1.0.0 -DryRun
 ```
 
 `scripts/publish-stores.ps1` uploads the addon zip of an already published release. The release lane runs it right
-after publishing (`-Stores auto`); a beta is uploaded only with `-Stores yes`, `-Stores no` skips it. A failed upload
+after publishing (`-Stores auto`, both lanes); `-Stores no` skips it. A failed upload
 leaves the GitHub release published and the lane ends with the command to rerun. The same command also works alone
 for any published version.
 
