@@ -245,6 +245,18 @@ function frameBuildings(dir, frame) {
   return [...seen.values()].filter((b) => !(b.box[3] < frame.xSouth || b.box[0] > frame.xNorth || b.box[4] < frame.yEast || b.box[1] > frame.yWest));
 }
 
+/**
+ * The triangles of each building standing in a frame, one array per building in unique-id order, in world
+ * yards as `buildingTriangles` gives them. Models are forgotten when the last building has been handed out.
+ */
+export function* frameBuildingTriangles(dir, frame) {
+  try {
+    for (const b of frameBuildings(dir, frame).sort((p, q) => p.uid - q.uid)) yield buildingTriangles(dir, b);
+  } finally {
+    forgetModels();
+  }
+}
+
 function triangle(top, width, height, ax, ay, az, bx, by, bz, cx, cy, cz) {
   const corners = [[ax, ay, az], [bx, by, bz], [cx, cy, cz]];
   for (const [px, py, pz] of corners) {
