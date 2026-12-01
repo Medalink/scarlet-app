@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 const FOLDER: &str = "site";
 const MARKET_FILE: &str = "market.json";
 const WORLD_FILE: &str = "world.json";
+const MARKET_ETAG_FILE: &str = "market.etag";
+const MAX_BRACKETS: usize = 7;
 
 pub fn market_path(out: &Path) -> PathBuf {
     out.join(FOLDER).join(MARKET_FILE)
@@ -16,6 +18,48 @@ pub fn market_path(out: &Path) -> PathBuf {
 
 pub fn world_path(out: &Path) -> PathBuf {
     out.join(FOLDER).join(WORLD_FILE)
+}
+
+/// Where the market answer's `ETag` is kept, beside `market.json`.
+pub fn market_etag_path(out: &Path) -> PathBuf {
+    out.join(FOLDER).join(MARKET_ETAG_FILE)
+}
+
+/// The level brackets (a level rounded down to a ten) of the characters under `out`, lowest first, at most seven.
+pub fn brackets(out: &Path) -> Vec<i64> {
+    let mut found: Vec<i64> = crate::upload::session::list_characters(out)
+        .iter()
+        .filter_map(|name| {
+            let text = fs::read_to_string(out.join(name).join("overview.json")).ok()?;
+            let level = serde_json::from_str::<Value>(&text)
+                .ok()?
+                .get("level")
+                .and_then(Value::as_i64)?;
+            (level > 0).then(|| crate::world_lua::bracket_of(level))
+        })
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    found.truncate(MAX_BRACKETS);
+    found
+}
+
+/// Writes `bytes` to `path` through a temporary file; true when the file now differs from before.
+pub fn write_cache(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
+    if fs::read(path).is_ok_and(|old| old == bytes) {
+        return Ok(false);
+    }
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, bytes)?;
+    fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })?;
+    Ok(true)
 }
 
 fn whole(v: &Value) -> Option<i64> {

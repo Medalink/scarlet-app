@@ -141,7 +141,7 @@ const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 const evenIdsRoseOddIdsFellPrice = (item, now, ago) => Math.max(1, Math.round(now * (item % 2 === 0 ? 1 - 0.04 * ago : 1 + 0.04 * ago)));
 
-const listenUploads = ({ market = null, scannedAt = null, credit = "https://fixture-ledger.example", firstDaysAgo = 20, recordedDaysAgo = 20 } = {}) =>
+const listenUploads = ({ market = null, intel = null, scannedAt = null, credit = "https://fixture-ledger.example", firstDaysAgo = 20, recordedDaysAgo = 20 } = {}) =>
   new Promise((resolve) => {
     const parts = [];
     const stored = [];
@@ -223,6 +223,22 @@ const listenUploads = ({ market = null, scannedAt = null, credit = "https://fixt
           return reply({ item_id: item, days: now == null ? [] : Array.from({ length: 30 }, (_, n) => ({ day: day(n), copper: Math.round(now * (0.8 + 0.4 * Math.abs(Math.sin(n / 4)))) })) });
         }
       }
+      if (intel && (route === "/installs/me/market" || route === "/installs/me/world")) {
+        const signed = signedOk(request, body, url);
+        const tag = request.headers["if-none-match"] ?? null;
+        intel.calls.push({ route, query: url.search, signed, tag });
+        if (!signed) return reply({ error: { code: "bad_signature", message: "The signature does not match." } }, 401);
+        const answerWith = route === "/installs/me/market" ? intel.market : intel.world;
+        if (!answerWith) return reply({ error: { code: "not_found", message: "No such route." } }, 404);
+        if (route === "/installs/me/market") {
+          answer.setHeader("etag", intel.etag);
+          if (tag === intel.etag) {
+            answer.statusCode = 304;
+            return answer.end();
+          }
+        }
+        return reply(answerWith);
+      }
       if (route === "/upload/sync") return reply({ match: false });
       if (route === "/upload/manifest") return reply({ need: JSON.parse(zlib.zstdDecompressSync(body).toString()).parts.map((part) => part.id) });
       if (route === "/upload/parts") {
@@ -239,8 +255,20 @@ const listenUploads = ({ market = null, scannedAt = null, credit = "https://fixt
       answer.statusCode = 404;
       return answer.end("{}");
     });
-    server.listen(0, "127.0.0.1", () => resolve({ server, parts, storedStream, priceCalls, url: `http://127.0.0.1:${server.address().port}` }));
+    server.listen(0, "127.0.0.1", () => resolve({ server, parts, storedStream, priceCalls, intel, url: `http://127.0.0.1:${server.address().port}` }));
   });
+
+const intelAnswers = () => ({
+  calls: [],
+  etag: '"market-1"',
+  market: {
+    scanned_at: "2026-11-30T12:00:00Z",
+    credit: { name: "Fixture Ledger", url: "https://fixture-ledger.example" },
+    items: [[2589, 150, 420, 13, 0], [769, 80, 12, 4, 0]],
+    recipes: [[2963, 2996, 1, [[2589, 2]]]],
+  },
+  world: { days: 7, brackets: [{ bracket: 10, zones: [{ map: WESTFALL, deaths: 12, cells: [[191, 7], [210, 5]], killers: [[115, 9]] }], npcs: [{ npc: 115, n: 9, spell: 5101 }] }] },
+});
 
 const listenRenames = () =>
   new Promise((resolve) => {
@@ -911,6 +939,50 @@ const CHECKS = [
       }
       if (fs.existsSync(path.join(own, "Items.lua"))) throw mismatch("a leftover Items.lua the toc does not list", "removed", "kept");
       expectMatch("the toc still lists the two files", read(path.join(addons, "ScarletData", "ScarletData.toc")), /^Market\.lua$[\s\S]*^World\.lua$/m);
+    },
+  },
+  {
+    lane: "cli",
+    name: "upload sync caches the website's market and world answers, asks for an unchanged market with its ETag, and keeps both when the website stops answering",
+    async run(ctx) {
+      const s = ctx.site.intelSync;
+      const intel = intelAnswers();
+      const uploads = await listenUploads({ intel });
+      const cli = uploadCli(ctx, s);
+      const cached = (name) => path.join(s.out, "site", name);
+      const dir = path.join(s.wow, "_forever_", "Interface", "AddOns", "ScarletData");
+      try {
+        writeIntel(s.wow, ctx.now);
+        expectEqual("exit code of the export", exportSite(ctx, s).code, 0);
+        expectMatch("World.lua before the website has answered", read(path.join(dir, "World.lua")), /from="local"/);
+        expectEqual("exit code of turning uploading on", (await cli.run("set", "--enable", "--server", uploads.url)).code, 0);
+        const first = await cli.run("sync");
+        expectEqual(`exit code of the first sync (${first.err})`, first.code, 0);
+        expectEqual("the first requests for the market and the world", intel.calls.map((c) => [c.route, c.query, c.signed, c.tag]), [
+          ["/installs/me/market", "", true, null],
+          ["/installs/me/world", "?levels=10", true, null],
+        ]);
+        expectEqual("the cached market", JSON.parse(read(cached("market.json"))).items.length, 2);
+        expectEqual("the cached world", JSON.parse(read(cached("world.json"))).brackets[0].bracket, 10);
+        expectEqual("the market's ETag kept beside it", read(cached("market.etag")), intel.etag);
+        expectEqual("exit code of the export after the sync", exportSite(ctx, s).code, 0);
+        expectMatch("Market.lua carries the website's price", read(path.join(dir, "Market.lua")), /\[2589\]=\{150,420,13,0,\}/);
+        expectMatch("World.lua carries the website's counts", read(path.join(dir, "World.lua")), /\[1436\]=\{cells=\{191,7,210,5,\},deaths=12,killers=\{115,9,\},\}[\s\S]*from="site"/);
+        const before = hashOf(path.join(s.out, "site"));
+        const second = await cli.run("sync");
+        expectEqual(`exit code of the second sync (${second.err})`, second.code, 0);
+        expectEqual("the second market request carries the ETag", intel.calls.filter((c) => c.route === "/installs/me/market").map((c) => c.tag), [null, intel.etag]);
+        expectEqual("the cache after a 304", hashOf(path.join(s.out, "site")), before);
+        intel.market = null;
+        intel.world = null;
+        const third = await cli.run("sync");
+        expectEqual(`exit code of a sync the website answers 404 to (${third.err})`, third.code, 0);
+        expectEqual("the cache after a 404", hashOf(path.join(s.out, "site")), before);
+        expectNoMatch("the output after a 404", third.out + third.err, /could not reach|refused|error/i);
+      } finally {
+        await cli.run("forget-identity");
+        uploads.server.close();
+      }
     },
   },
   {
@@ -3192,6 +3264,74 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the app fetches the website's market and world answers on its own once uploading is on and the install is registered, caches them and rewrites Market.lua and World.lua",
+    async run(ctx) {
+      const s = ctx.site.intelApp;
+      const credential = `Scarlet e2e intel ${process.pid}`;
+      const settingsFile = path.join(s.home, "settings.json");
+      const dir = path.join(s.wow, "_forever_", "Interface", "AddOns", "ScarletData");
+      fs.mkdirSync(s.home, { recursive: true });
+      writeIntel(s.wow, ctx.now);
+      expectEqual("exporting the intel fixture", exportSite(ctx, s).code, 0);
+      expectMatch("World.lua before the app has asked", read(path.join(dir, "World.lua")), /from="local"/);
+      const intel = intelAnswers();
+      const uploads = await listenUploads({ intel });
+      fs.writeFileSync(settingsFile, JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: true, server: uploads.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true, env: { SCARLET_UPLOAD_CRED: credential } }).catch((error) => {
+        uploads.server.close();
+        throw error;
+      });
+      try {
+        await booted(app);
+        await app.evaluate(`(async () => (await import("/bridge.js")).invoke("upload_now"))()`);
+        await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.last_sync > 0))()`, "the install is registered", 30000);
+        const until = Date.now() + 60_000;
+        while (Date.now() < until && !/from="site"/.test(fs.existsSync(path.join(dir, "World.lua")) ? read(path.join(dir, "World.lua")) : "")) await sleep(500);
+        expectEqual("the app's requests for the market and the world", [...new Set(intel.calls.map((c) => [c.route, c.query, c.signed].join(" ")))].sort(), ["/installs/me/market  true", "/installs/me/world ?levels=10 true"]);
+        expectMatch("Market.lua carries the website's price", read(path.join(dir, "Market.lua")), /\[2589\]=\{150,420,13,0,\}/);
+        expectMatch("World.lua carries the website's counts", read(path.join(dir, "World.lua")), /\[1436\]=\{cells=\{191,7,210,5,\},deaths=12,killers=\{115,9,\},\}[\s\S]*from="site"/);
+        expectEqual("the cached market", JSON.parse(read(path.join(s.out, "site", "market.json"))).items.length, 2);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+        await new Promise((done) => {
+          const child = spawn(ctx.cli, ["upload", "forget-identity", "--out", s.out, "--settings", settingsFile], { env: { ...process.env, SCARLET_UPLOAD_CRED: credential }, timeout: 60_000, windowsHide: true });
+          child.on("close", done);
+        });
+        uploads.server.close();
+      }
+    },
+  },
+  {
+    lane: "app",
+    name: "the app asks the website for no market or world answers while uploading is off",
+    async run(ctx) {
+      const s = ctx.site.intelOff;
+      const settingsFile = path.join(s.home, "settings.json");
+      fs.mkdirSync(s.home, { recursive: true });
+      writeIntel(s.wow, ctx.now);
+      expectEqual("exporting the intel fixture", exportSite(ctx, s).code, 0);
+      const intel = intelAnswers();
+      const uploads = await listenUploads({ intel });
+      fs.writeFileSync(settingsFile, JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: uploads.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true }).catch((error) => {
+        uploads.server.close();
+        throw error;
+      });
+      try {
+        await booted(app);
+        await sleep(28_000);
+        expectEqual("requests the website saw", intel.calls, []);
+        expectEqual("a site folder", fs.existsSync(path.join(s.out, "site")), false);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+        uploads.server.close();
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "the Professions view prices a haul at the value of its day, today's at today's value, one before the first price on record at that first price, and sold money the same on both bases",
     async run(ctx) {
       const s = ctx.site.pricer;
@@ -3610,7 +3750,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

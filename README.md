@@ -7,8 +7,11 @@ records what your character does.
   payloads under `out/<Name-Surname>/`, rebuilds CSV tables, and writes `Digest.lua`, `Items.lua`, `Recaps.lua`, `Feats.lua`,
   `Market.lua` and `World.lua` into its own `ScarletData` addon folder, beside `Scarlet`, so the in-game overview can show
   your whole history. `Market.lua` holds vendor prices and recipes from your own recordings, and `World.lua` where you died,
-  what killed you and what each creature dropped; both fill in the website's market and danger figures once the app has
-  cached them in `out/site/`. Another player's name is never written into either file.
+  what killed you and what each creature dropped; both fill in the website's market and danger figures from
+  `out/site/market.json` and `world.json`. `scarlet upload sync` and the app (at start and every 30 minutes, only while
+  uploading is on and the install is registered) fetch those two answers, keep the last cache when the website does not
+  answer, and rewrite the two files when the cache changes. An export never makes a request. Another player's name is
+  never written into either file.
 - `app`: the Windows app (Tauri). It shows a character overview (with the quests, titles and zone maps of the character's whole life and its current instance locks), an activity heatmap, the event log, sessions, the paths
   you travelled on each map, the feats the website counts for a character (with a toast for each new or upgraded one), charts, loot tables, dungeon runs with their bosses, creatures, drops and kill places on floor maps, Legacy talents with what each rank measurably did, and how well the recordings compress. When the player quits WoW Forever it comes to
   the front with a summary of the whole run: the time played, the characters, the levels, quests, achievements and deaths, the zones visited and the stats. It can open itself when WoW Forever starts.

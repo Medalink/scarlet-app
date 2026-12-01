@@ -5,6 +5,7 @@ use super::api::Hit;
 use super::config::{self, UploadConfig};
 use super::keys;
 use super::session::{CharReport, Session};
+use super::site_sync;
 use super::state;
 use super::{Error, Result};
 use crate::renames::Book;
@@ -260,6 +261,9 @@ fn sync(a: &Args) -> Result<()> {
                 c.groups.insert(g.clone(), false);
             }
         })?;
+    }
+    if a.character.is_none() && site_sync::refresh(&mut s, &a.out) {
+        out!("site: market or world figures changed; the next export writes them to ScarletData");
     }
     if reports.iter().any(|r| r.failed) {
         return Err(Error::local("some characters were not uploaded"));

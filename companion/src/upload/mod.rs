@@ -11,6 +11,7 @@ pub mod config;
 pub mod counts;
 pub mod keys;
 pub mod session;
+pub mod site_sync;
 pub mod state;
 
 use std::fmt;

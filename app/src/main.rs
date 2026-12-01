@@ -15,6 +15,7 @@ mod dungeons;
 mod farm;
 mod feats;
 mod feats_catalog;
+mod intel_sync;
 mod items;
 mod launch;
 mod layers;
@@ -249,6 +250,7 @@ fn main() {
                 discover::spawn(app.handle().clone());
             }
             updater::spawn(app.handle().clone());
+            intel_sync::spawn();
             {
                 let app = app.handle().clone();
                 std::thread::spawn(move || run::watch_window(app));

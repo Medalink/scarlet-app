@@ -62,6 +62,15 @@ impl Hit {
 pub struct Reply {
     pub status: u16,
     pub json: Value,
+    pub etag: Option<String>,
+}
+
+struct Answer {
+    status: u16,
+    head: u64,
+    body: Vec<u8>,
+    retry_after: Option<u64>,
+    etag: Option<String>,
 }
 
 pub struct Client {
@@ -175,6 +184,12 @@ impl Client {
         self.send(method, path, None, true)
     }
 
+    /// `GET` that sends `If-None-Match: etag` when there is one. A 304 comes back as a `Reply` with status 304 and no
+    /// JSON; every other status is handled as in `call`.
+    pub fn call_if_changed(&mut self, path: &str, etag: Option<&str>) -> Result<Reply> {
+        self.send_with("GET", path, None, true, etag)
+    }
+
     /// Request with a body of the given content type.
     pub fn call_body(
         &mut self,
@@ -207,6 +222,17 @@ impl Client {
         body: Option<(&str, &[u8])>,
         signed: bool,
     ) -> Result<Reply> {
+        self.send_with(method, path, body, signed, None)
+    }
+
+    fn send_with(
+        &mut self,
+        method: &'static str,
+        path: &str,
+        body: Option<(&str, &[u8])>,
+        signed: bool,
+        unchanged_since: Option<&str>,
+    ) -> Result<Reply> {
         let full = format!("{API}{path}");
         let url = format!("{}{full}", self.site);
         let signed_path = full.split('?').next().unwrap_or(&full).to_string();
@@ -238,6 +264,9 @@ impl Client {
                 headers.push(("Scarlet-Site", self.site_host.clone()));
                 headers.push(("Scarlet-Signature", sig));
             }
+            if let Some(tag) = unchanged_since {
+                headers.push(("If-None-Match", tag.to_string()));
+            }
             let started = Instant::now();
             let outcome = self.once(method, &url, &headers, body);
             let ms = started.elapsed().as_millis() as u64;
@@ -249,7 +278,13 @@ impl Client {
                     }
                     std::thread::sleep(jitter(1000 << (net_tries - 1)));
                 }
-                Ok((status, head, text, retry_after)) => {
+                Ok(Answer {
+                    status,
+                    head,
+                    body: text,
+                    retry_after,
+                    etag,
+                }) => {
                     let json: Value = serde_json::from_slice(&text).unwrap_or(Value::Null);
                     self.hits.push(Hit {
                         method,
@@ -261,8 +296,8 @@ impl Client {
                         recv_head: head,
                         ms,
                     });
-                    if status < 300 {
-                        return Ok(Reply { status, json });
+                    if status < 300 || (status == 304 && unchanged_since.is_some()) {
+                        return Ok(Reply { status, json, etag });
                     }
                     if status >= 500 {
                         net_tries += 1;
@@ -306,14 +341,13 @@ impl Client {
         }
     }
 
-    /// One try: status, response head bytes, body, `Retry-After`.
     fn once(
         &self,
         method: &str,
         url: &str,
         headers: &[(&'static str, String)],
         body: Option<(&str, &[u8])>,
-    ) -> std::result::Result<(u16, u64, Vec<u8>, Option<u64>), String> {
+    ) -> std::result::Result<Answer, String> {
         let mut resp = match (method, body) {
             ("GET", _) => with(self.agent.get(url), headers).call(),
             ("DELETE", _) => with(self.agent.delete(url), headers).call(),
@@ -327,10 +361,13 @@ impl Client {
         let status = resp.status().as_u16();
         let mut head = format!("HTTP/1.1 {status} {}\r\n", resp.status().as_str()).len() as u64;
         let mut retry_after = None;
+        let mut etag = None;
         for (name, value) in resp.headers() {
             head += (name.as_str().len() + value.len() + 4) as u64;
             if name.as_str().eq_ignore_ascii_case("retry-after") {
                 retry_after = value.to_str().ok().and_then(|v| v.trim().parse().ok());
+            } else if name.as_str().eq_ignore_ascii_case("etag") {
+                etag = value.to_str().ok().map(|v| v.trim().to_string());
             }
         }
         head += 2;
@@ -340,7 +377,13 @@ impl Client {
             .limit(16 << 20)
             .read_to_vec()
             .map_err(|e| e.to_string())?;
-        Ok((status, head, text, retry_after))
+        Ok(Answer {
+            status,
+            head,
+            body: text,
+            retry_after,
+            etag,
+        })
     }
 }
 

@@ -58,6 +58,12 @@ pub struct Me {
     pub characters: u64,
 }
 
+/// The answer to a request that may be answered "not changed".
+pub enum Fetched {
+    Unchanged,
+    Fresh(Value, Option<String>),
+}
+
 pub struct Session {
     pub cfg: UploadConfig,
     out: PathBuf,
@@ -549,6 +555,36 @@ impl Session {
     /// `GET /installs/me/feats`, as the server answered.
     pub fn feats(&mut self) -> Result<Value> {
         Ok(self.api("GET", "/installs/me/feats", None)?.json)
+    }
+
+    /// `GET /installs/me/market`, with `If-None-Match` when `etag` is given: the market's prices and recipes, or
+    /// `Fetched::Unchanged` when the server answered 304.
+    pub fn market(&mut self, etag: Option<&str>) -> Result<Fetched> {
+        let first = self.client.call_if_changed("/installs/me/market", etag);
+        let reply = if matches!(&first, Err(e) if e.code() == Some("unknown_install")) {
+            self.ensure_registered(true)?;
+            self.client.call_if_changed("/installs/me/market", etag)?
+        } else {
+            first?
+        };
+        Ok(if reply.status == 304 {
+            Fetched::Unchanged
+        } else {
+            Fetched::Fresh(reply.json, reply.etag)
+        })
+    }
+
+    /// `GET /installs/me/world?levels=...`, as the server answered: the deaths of players in each level bracket
+    /// (a level rounded down to a ten), at most seven brackets.
+    pub fn world(&mut self, levels: &[i64]) -> Result<Value> {
+        let list: Vec<String> = levels.iter().map(i64::to_string).collect();
+        Ok(self
+            .api(
+                "GET",
+                &format!("/installs/me/world?levels={}", list.join(",")),
+                None,
+            )?
+            .json)
     }
 
     /// `GET /installs/me/class-page/{character}`, as the server answered: the class page of one
