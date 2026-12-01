@@ -249,7 +249,8 @@ export async function renderUpdates(body) {
       b.onclick = async () => {
         if (info.track === key) return;
         seg.querySelectorAll("button").forEach((x) => (x.disabled = true));
-        await invoke("set_track", { track: key });
+        const next = await invoke("set_track", { track: key });
+        window.dispatchEvent(new CustomEvent("scarlet-track", { detail: next }));
         draw();
       };
       seg.appendChild(b);

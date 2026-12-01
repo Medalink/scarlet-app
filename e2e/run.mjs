@@ -2307,6 +2307,31 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the header shows a light blue Beta label after Scarlet while the update track is Beta, and the choice in Settings changes it at once",
+    async run(ctx) {
+      const app = running(ctx);
+      const header = `(() => { const b = document.querySelector("#beta"); const t = document.querySelector("header .title"); return { text: b.textContent, color: getComputedStyle(b).color, after: b.previousElementSibling === t, title: document.title }; })()`;
+      const choose = (name) => app.evaluate(`[...document.querySelectorAll("#body .seg button")].find((b) => b.textContent === "${name}").click()`);
+      await open(app, "settings", /Updates from/, null, "settings/updates");
+      await choose("Release");
+      await app.until(`document.querySelector("#beta").hidden`, "the Beta label is hidden on the Release track");
+      await choose("Beta");
+      await app.until(`!document.querySelector("#beta").hidden`, "the Beta label shows once Beta is chosen");
+      const beta = await app.evaluate(header);
+      expectEqual("the label", [beta.text, beta.after, beta.title], ["Beta", true, "Scarlet"]);
+      expectEqual("the label's colour", beta.color, "rgb(124, 196, 255)");
+      expectEqual("track in settings.json", JSON.parse(read(path.join(ctx.site.app.home, "settings.json"))).track, "beta");
+      const shot = process.env.SCARLET_BETA_SHOT;
+      if (shot) {
+        fs.mkdirSync(path.dirname(shot), { recursive: true });
+        await app.screenshot(shot);
+      }
+      await choose("Release");
+      await app.until(`document.querySelector("#beta").hidden`, "the Beta label goes again on Release");
+    },
+  },
+  {
+    lane: "app",
     name: "characters of unlisted game accounts keep their own warband banks",
     async run(ctx) {
       const app = running(ctx);

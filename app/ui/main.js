@@ -238,12 +238,17 @@ function headStats() {
 
 function showVersion(info) {
   devBuild = Boolean(info.dev);
+  $("#beta").hidden = info.track !== "beta";
   $("#ver").textContent = info.dev ? "dev" : `v${info.version}`;
   const upd = $("#upd");
   rebuilt = info.rebuilt;
   upd.hidden = !info.offered && !rebuilt;
   upd.textContent = rebuilt ? "Restart to update" : info.offered ? `Update ${info.offered.version}` : "";
 }
+
+window.addEventListener("scarlet-track", (e) => {
+  $("#beta").hidden = e.detail.track !== "beta";
+});
 
 async function boot() {
   buildNav();
