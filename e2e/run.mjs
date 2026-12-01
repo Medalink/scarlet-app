@@ -943,6 +943,7 @@ const CHECKS = [
   },
   {
     lane: "cli",
+    needs: "the Windows credential store",
     name: "upload sync caches the website's market and world answers, asks for an unchanged market with its ETag, and keeps both when the website stops answering",
     async run(ctx) {
       const s = ctx.site.intelSync;
