@@ -58,6 +58,7 @@ pub struct Agg {
     pub inspections: u64,
     pub repaired: i64,
     pub screenshots: u64,
+    pub pins: u64,
     /// CV end lines: cinematics and movies that ran to the end, and that you skipped.
     pub cinematics_watched: u64,
     pub cinematics_skipped: u64,
@@ -244,6 +245,7 @@ const REGISTRY: &[(&str, Handler)] = &[
     }),
     ("RE", |a, f, _ms| a.repaired += num(f, 0)),
     ("SS", |a, _f, _ms| a.screenshots += 1),
+    ("PN", |a, _f, _ms| a.pins += 1),
     ("CV", |a, f, _ms| {
         if g(f, 0) == "0" {
             match g(f, 4) {

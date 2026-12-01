@@ -3073,7 +3073,7 @@ dependencies = [
 [[package]]
 name = "scarlet-part"
 version = "0.1.0"
-source = "git+https://github.com/Medalink/scarlet-web?rev=527e32d5ccb99d9e858d4784d249a58977dfba00#527e32d5ccb99d9e858d4784d249a58977dfba00"
+source = "git+https://github.com/Medalink/scarlet-web?rev=8df69b9f32a0d07affa5c44c1ab45ec7e11d2507#8df69b9f32a0d07affa5c44c1ab45ec7e11d2507"
 dependencies = [
  "hmac",
  "lexopt",

@@ -353,6 +353,7 @@ pub fn build_stats(
                 card("Items looted", n(a.loot as i64)),
                 card("Collectibles", n(a.collected as i64)),
                 card("Screenshots", n(a.screenshots as i64)),
+                card("Pins", n(a.pins as i64)),
                 card("Cinematics watched", n(a.cinematics_watched as i64)),
                 card("Cinematics skipped", n(a.cinematics_skipped as i64)),
             ],

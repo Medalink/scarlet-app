@@ -104,6 +104,7 @@ pub fn word(code: &str) -> &str {
         "PV" => "pvp",
         "PT" => "pet",
         "SS" => "screenshot",
+        "PN" => "pin",
         "TP" => "played",
         "RL" => "roll",
         "ST" => "stats",
@@ -965,6 +966,7 @@ fn shot_moment(v: &str) -> &str {
         "nc" => "new collectible",
         "dw" => "duel won",
         "pk" => "PvP kill",
+        "pn" => "pin",
         other => other,
     }
 }
@@ -1277,6 +1279,22 @@ fn details(code: &str, f: &[String], names: &HashMap<String, String>) -> String 
             } else {
                 g(0).to_string()
             }
+        }
+        "PN" => {
+            let mut s = format!("{}, health {}%", spot(g(0), g(1), g(2)), g(3));
+            match g(4) {
+                "" => {}
+                "p" => s.push_str(&format!(", targeting a player at {}%", g(5))),
+                id => s.push_str(&format!(
+                    ", targeting {} at {}%",
+                    label('n', id, names, "npc"),
+                    g(5)
+                )),
+            }
+            if !g(6).is_empty() {
+                s.push_str(&format!(": {}", g(6)));
+            }
+            s
         }
         "TP" => format!("{}s total, {}s this level", g(0), g(1)),
         "RL" => {
