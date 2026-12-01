@@ -173,7 +173,7 @@ export async function levelSpec(name, ov, lv, l, playedText) {
 
 /** The card of the fastest complete run `run` of the dungeon called `dungeon`; `shot` is a boss-kill screenshot of it, or null. */
 export async function dungeonSpec(name, dungeon, run, shot) {
-  const [cls, route] = await Promise.all([classOf(name), routeOf(name, run.start * MS, run.end * MS)]);
+  const cls = await classOf(name);
   return {
     kind: "dungeon",
     name,
@@ -187,7 +187,7 @@ export async function dungeonSpec(name, dungeon, run, shot) {
       kills(run.kills),
       ["Deaths", run.deaths, num(run.deaths)],
     ]),
-    route,
+    route: null,
     crests: [],
     screenshot: shot?.file ?? null,
   };

@@ -2968,7 +2968,7 @@ const CHECKS = [
         { kind: "death", hash: recapAt, press: "#body .moment.has-share .share-btn", route: true, shot: true },
         { kind: "overview", hash: "overview", press: "#body .ch-head .share-btn", route: true, shot: false },
         { kind: "level", hash: "overview", tab: '#body [data-hist="levels"]', press: '#body .ph-level[data-level="6"] .share-btn', route: true, shot: true },
-        { kind: "dungeon", hash: `dungeons/${DEADMINES}/overview`, press: "#body .share-line .share-btn", route: false, shot: false, who: CLEARED.name },
+        { kind: "dungeon", hash: `dungeons/${DEADMINES}/overview`, press: "#body .share-line .share-btn", route: false, map: false, shot: false, who: CLEARED.name },
         { kind: "week", hash: "digest/week/2026-11-16", press: "#body .title-line .share-btn", route: true, shot: false, who: SHARE.name },
       ];
       const sample = `(() => {
@@ -3028,7 +3028,7 @@ const CHECKS = [
           expectEqual(`${k.kind}: the canvas size`, [card.width, card.height], [1200, 675]);
           if (card.colours < 40 || card.bright < 200) throw mismatch(`${k.kind}: the card is not blank`, "at least 40 colours and 200 bright samples", `${card.colours} colours, ${card.bright} bright samples`);
           if (k.route && card.routeRed < 20) throw mismatch(`${k.kind}: the route in Scarlet red`, "at least 20 red samples on the map", String(card.routeRed));
-          if (card.mapColours < 40) throw mismatch(`${k.kind}: the map sheet is drawn`, "at least 40 colours on the map", String(card.mapColours));
+          if (k.map !== false && card.mapColours < 40) throw mismatch(`${k.kind}: the map sheet is drawn`, "at least 40 colours on the map", String(card.mapColours));
           if (!k.route && card.routeRed !== 0) throw mismatch(`${k.kind}: a card without a route draws none`, "no red samples on the map", String(card.routeRed));
           if (k.shot) {
             await app.evaluate(`${box(".switch")}.click()`);
