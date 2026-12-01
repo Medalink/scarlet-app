@@ -50,12 +50,30 @@ const iconButton = (cls, label, icon) => {
   return b;
 };
 
+let returning = false;
+
+/** Opens the journey from the Overview, so leaving it can step back instead of adding another entry. */
+export function openFromOverview() {
+  location.hash = "journey";
+  history.replaceState({ from: BACK }, "");
+}
+
+/** True once after the journey was left for the Overview: the Overview then focuses its Play journey button. */
+export function takeReturn() {
+  const was = returning;
+  returning = false;
+  return was;
+}
+
 const leave = () => {
-  location.hash = BACK;
+  returning = true;
+  if (history.state?.from === BACK) history.back();
+  else location.hash = BACK;
 };
 
 export async function render(body) {
   cleanup();
+  returning = false;
   body.innerHTML = "";
   const root = el("div", "jy");
   root.setAttribute("role", "region");

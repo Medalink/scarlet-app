@@ -3,6 +3,7 @@
 import { invoke, el, elText, state, sessionCard, shownCharacter } from "../lib.js";
 import { cardList } from "../featcard.js";
 import * as overview from "./overview.js";
+import { openFromOverview, takeReturn } from "./journey.js";
 import * as classSection from "./class-section.js";
 import * as talentsSection from "./talents-section.js";
 import { closestFor } from "./feats.js";
@@ -36,12 +37,11 @@ async function drawOverview(page) {
   if (overview.hasJourney()) {
     const open = elText("button", "btn jy-open", "Play journey");
     open.type = "button";
-    open.onclick = () => {
-      location.hash = "journey";
-    };
+    open.onclick = openFromOverview;
     const side = page.querySelector(".ch-head > div:last-child");
     if (side) side.append(open);
     else page.prepend(open);
+    if (takeReturn()) open.focus({ preventScroll: true });
   }
   const box = await extras(name);
   if (!box || !page.isConnected) return;
