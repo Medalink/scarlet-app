@@ -84,17 +84,39 @@ function median(values) {
   return s.length % 2 ? s[mid] : Math.round((s[mid - 1] + s[mid]) / 2);
 }
 
-function runShots(row, run, bossShots) {
-  const mine = bossShots.filter((m) => m.ms >= run.start * 1000 - 1000 && m.ms <= run.end * 1000 + 5000);
-  if (!mine.length) return;
+const SHOT_LEAD_MS = 1000;
+const SHOT_TRAIL_MS = 5000;
+
+function shotsByRun(runs, shots) {
+  const by = new Map(runs.map((r) => [r, []]));
+  for (const m of shots) {
+    let pick = null;
+    let best = Infinity;
+    for (const r of runs) {
+      const start = r.start * 1000;
+      const end = r.end * 1000;
+      const away = m.ms < start ? start - m.ms : m.ms > end ? m.ms - end : 0;
+      const reach = m.ms < start ? SHOT_LEAD_MS : SHOT_TRAIL_MS;
+      if (away <= reach && away < best) {
+        pick = r;
+        best = away;
+      }
+    }
+    if (pick) by.get(pick).push(m);
+  }
+  return by;
+}
+
+function runShots(row, shots, all) {
+  if (!shots.length) return;
   const box = el("div", "dg-shots");
-  for (const m of mine) {
+  for (const m of shots) {
     const open = el("button", "shot shot-row");
     open.type = "button";
     open.dataset.file = m.file;
     open.setAttribute("aria-label", `${momentName(m)} screenshot`);
     open.append(thumbnail(m.file, momentName(m)));
-    open.onclick = () => lightbox(bossShots, bossShots.indexOf(m));
+    open.onclick = () => lightbox(all, all.indexOf(m));
     box.append(open);
   }
   row.append(box);
@@ -134,7 +156,10 @@ function overview(e, bossShots) {
   const head = el("div", "dg-run dg-heads");
   for (const t of ["Started", "Time", "Bosses", "Kills", "Deaths", "Group"]) head.append(elText("span", "sc-label", t));
   log.append(head);
-  for (const r of [...runs].reverse().slice(0, RUN_LIST_LIMIT)) {
+  const shown = [...runs].reverse().slice(0, RUN_LIST_LIMIT);
+  const byRun = shotsByRun(runs, bossShots);
+  const inShown = shown.flatMap((r) => byRun.get(r));
+  for (const r of shown) {
     const row = el("div", `dg-run${r.complete ? " dg-complete" : ""}`);
     row.append(
       elText("span", "dg-when", dayTime(r.start * 1000)),
@@ -145,7 +170,7 @@ function overview(e, bossShots) {
       elText("span", "dg-dim-text", r.group_size > 0 ? plural(r.group_size, "player", "players") : ""),
     );
     if (r.complete) row.dataset.tip = "Complete|Every boss was killed";
-    runShots(row, r, bossShots);
+    runShots(row, byRun.get(r), inShown);
     log.append(row);
   }
   if (runs.length > RUN_LIST_LIMIT) log.append(elText("p", "dim", `Showing the newest ${RUN_LIST_LIMIT} of ${num(runs.length)}.`));
@@ -621,14 +646,18 @@ export async function render(body, sub) {
   token = { stale: false };
   const mine = token;
   const data = await invoke("dungeons", { ch: state.ch });
+  const list = entries(data);
+  const route = list.length ? parseRoute(sub, list) : null;
+  const runs = route?.entry.rec?.runs ?? [];
+  const bossShots = route?.tab === "overview" && state.ch && runs.length ? (await momentsOf(state.ch, Math.min(...runs.map((r) => r.start)) * 1000 - SHOT_LEAD_MS, Math.max(...runs.map((r) => r.end)) * 1000 + SHOT_TRAIL_MS)).filter((m) => m.file && m.moment === "bk") : [];
+  if (mine.stale) return;
   body.innerHTML = "";
   wireTips();
-  const list = entries(data);
-  if (!list.length) {
+  if (!route) {
     body.append(el("div", "empty", "No dungeon runs recorded yet"));
     return;
   }
-  const { entry, tab } = parseRoute(sub, list);
+  const { entry, tab } = route;
 
   const page = el("div", "dg");
   const side = el("nav", "dg-list");
@@ -656,9 +685,6 @@ export async function render(body, sub) {
   }
   main.append(tabs);
   const content = el("div", "dg-body");
-  const runs = entry.rec?.runs ?? [];
-  const bossShots = tab === "overview" && state.ch && runs.length ? (await momentsOf(state.ch, Math.min(...runs.map((r) => r.start)) * 1000 - 1000, Math.max(...runs.map((r) => r.end)) * 1000 + 5000)).filter((m) => m.file && m.moment === "bk") : [];
-  if (mine.stale) return;
   const parts = tab === "map" ? mapTab(entry, data, mine) : PAGES[tab](entry, bossShots);
   content.append(...parts);
   main.append(content);
