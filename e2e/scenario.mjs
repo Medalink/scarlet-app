@@ -243,57 +243,6 @@ export const GRIND = { name: "Grind-Lane", account: "E2EGRIND", sessions: Array.
 /** A second character that played 20 minutes on each of the same six days, starting 10 minutes into the run of `GRIND`. */
 export const ALT = { name: "Alt-Lane", account: "E2EALT", sessions: Array.from({ length: 6 }, (_, n) => grindSession(n, { offset: ALT_OFFSET, run: ALT_RUN })) };
 
-const PILOT_START = 1796000000;
-const PILOT_EARLIER = [1140, 240, 180, 120, 120];
-const PILOT_RUN = 300;
-
-const pilotSession = (day, run, rows, ending) =>
-  session(PILOT_START + day * GRIND_DAY, [
-    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
-    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
-    [30, "X", 100, 360, 1400, "k", 6],
-    ...rows,
-    ...ending,
-  ]);
-
-const PILOT_RESTED = 900;
-
-/**
- * A character with five earlier runs of 20, 4, 3, 2 and 2 minutes, the last of them closed by an RO line of 400
- * rested experience while resting, then a run of 5 minutes that earns 300 copper, spends 800, mails 1000 to another
- * of its own characters (so it ends 500 copper down), reports not resting and 900 rested experience, and never logs out.
- */
-export const PILOT = {
-  name: "Pilot-Lane",
-  account: "E2EPILOT",
-  rested: PILOT_RESTED,
-  sessions: [
-    ...PILOT_EARLIER.map((run, day) =>
-      pilotSession(day, run, [[60, "M", 1000, 0, 5000]], [...(day === PILOT_EARLIER.length - 1 ? [[run, "RO", 400, 3600, 1]] : []), [run, "ES"]]),
-    ),
-    pilotSession(
-      PILOT_EARLIER.length,
-      PILOT_RUN,
-      [
-        [60, "M", 300, 0, 4300],
-        [180, "M", -800, 0, 3500],
-        [200, "M", 1000, 1000, 3500],
-        [250, "RS", 0],
-      ],
-      [[PILOT_RUN, "RX", 1, PILOT_RESTED]],
-    ),
-  ],
-};
-
-/** Writes a World of Warcraft folder that holds `PILOT`. */
-export function writePilot(wow) {
-  const file = savedVariablesPath(wow, PILOT);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, savedVariables(PILOT, null));
-  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
-  return wow;
-}
-
 const SQUARE_MAP = 1463;
 export const IRONFORGE = 1455;
 export const FOLDER_MAP = 7777;
@@ -1115,12 +1064,16 @@ export const RESET = {
   addon: { before: { start: 1795400000, lines: [[20, "gm", "N", ELWYNN, 4390, 6700, 2447]] }, after: { start: 1795500000, lines: [[20, "gm", "N", ELWYNN, 4400, 6710, 2447]] } },
 };
 
-/** Writes the World of Warcraft folder of `RESET` as the first store (`stage` "before") or the one that began again ("after"); `unreadable` adds a chunk in an encoding no reader knows. */
-export function writeReset(wow, stage, { unreadable = false } = {}) {
+/**
+ * Writes the World of Warcraft folder of `RESET` as the first store (`stage` "before") or the one that began again ("after");
+ * `unreadable` adds a chunk in an encoding no reader knows, `moreAddonLines` that many addon lines after the first.
+ */
+export function writeReset(wow, stage, { unreadable = false, moreAddonLines = 0 } = {}) {
   const sessions = RESET[stage];
   const chunks = sessions.map((s, i) => chunk(i + 1, RESET.name, s.start, text(s.lines), i % 2 ? "txt" : "d64"));
   if (unreadable) chunks.push({ ...chunk(chunks.length + 1, RESET.name, sessions[0].start + 86400, ["0\tES"], "txt"), e: "zz" });
-  const addons = { v: 1, seq: 1, chunks: [chunk(1, RESET.name, RESET.addon[stage].start, text(RESET.addon[stage].lines), "txt")], buf: [] };
+  const more = Array.from({ length: moreAddonLines }, (_, i) => [21 + i, "gm", "N", ELWYNN, 4400 + i, 6710, 2447]);
+  const addons = { v: 1, seq: 1, chunks: [chunk(1, RESET.name, RESET.addon[stage].start, text([...RESET.addon[stage].lines, ...more]), "txt")], buf: [] };
   const tables = [
     `ScarletDB = ${lua({ v: 1, seq: chunks.length, chunks, buf: [], chars: { [RESET.name]: { v: 1 } } })}`,
     `ScarletAddonsDB = ${lua(addons)}`,

@@ -15,7 +15,7 @@ import { launch } from "./cdp.mjs";
 import { impactChecks } from "./impact-checks.mjs";
 import { FEATURES, featuresOf, inventedDetail } from "./map-detail-fixture.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariables, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots, DIGEST, writeDigest, SHARE, CLEARED, writeShare, JOURNEY, NO_PATH, writeJourney, LONG, writeLong } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, writeIntel, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariables, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots, DIGEST, writeDigest, SHARE, CLEARED, writeShare, JOURNEY, NO_PATH, writeJourney, LONG, writeLong } from "./scenario.mjs";
 import { ROUTE, writeRoute } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
@@ -74,7 +74,6 @@ const VIEWS = [
     never: /No characters recorded yet/,
   },
   { key: "characters", shows: /^(?=.*Last session)(?=.*Testa Fixture)(?=.*Probe Lane)/, never: /No characters recorded yet/ },
-  { key: "copilot", shows: /^(?=.*Testa Fixture)(?=.*Run time)(?=.*Run against your usual)(?=.*Closest feats)(?=.*Rested)(?=.*Instance locks Blackfathom Deeps)/, never: /No runs recorded yet|No instance locks|could not be drawn|undefined|NaN/ },
   { key: "feats", shows: FEATS_LOCAL, never: /No feats counted|Could not|refused|Copper|Silver|Legend\b|Poor/ },
   { key: "plan", shows: /^(?=.*Fastest XP)(?=.*Level 6\.)(?=.*No place has 10 minutes of recorded play)/, never: /Select a character|Could not|undefined|NaN/ },
   { key: "stats", shows: /^(?=.*Experience 1,605)(?=.*Kills 2)(?=.*Travel and time)(?=.*Experience over time)(?=.*Top spells cast Heroic Strike 1)(?=.*Moving and standing)(?=.*Time by zone)/, never: /No recorded time yet/ },
@@ -628,19 +627,6 @@ async function grindApp(ctx) {
   await booted(ctx.grind);
   await selectCharacter(ctx.grind, GRIND.name);
   return ctx.grind;
-}
-
-async function pilotApp(ctx) {
-  if (ctx.pilot) return ctx.pilot;
-  const s = ctx.site.pilot;
-  fs.mkdirSync(s.home, { recursive: true });
-  writePilot(s.wow);
-  expectEqual("exporting the pilot fixture", exportSite(ctx, s).code, 0);
-  fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
-  ctx.pilot = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
-  await booted(ctx.pilot);
-  await selectCharacter(ctx.pilot, PILOT.name);
-  return ctx.pilot;
 }
 
 async function bandApp(ctx) {
@@ -2446,131 +2432,6 @@ const CHECKS = [
       const drawn = await app.evaluate(`({ crests: document.querySelectorAll("#body .sc-crest svg").length, charts: document.querySelectorAll("#body svg.sc-svg").length, cmp: document.querySelectorAll("#body .sc-cmp").length, rings: document.querySelectorAll("#body .sc-ring svg").length, active: document.querySelector("#nav .item.active")?.dataset.key ?? null })`);
       expectEqual("the component sheet has no nav entry", drawn.active, null);
       if (drawn.crests < 19 || drawn.charts < 3 || drawn.cmp < 3 || drawn.rings < 1) throw mismatch("components on the sheet", "19 crests, 3 charts, 3 compare strips, a ring", JSON.stringify(drawn));
-    },
-  },
-  {
-    lane: "app",
-    name: "the Co-Pilot draws the character's run, feats and locks",
-    async run(ctx) {
-      const app = running(ctx);
-      await selectCharacter(app, TESTA);
-      await open(app, "copilot", /Run time/);
-      const page = await app.evaluate(`(() => ({
-        tiles: ${TILES}.map((t) => t[0]),
-        run: document.querySelectorAll("#body .cp-run").length,
-        ghost: document.querySelectorAll("#body .cp-ghost").length,
-        feats: document.querySelectorAll("#body .cp-feat").length,
-        open: [...document.querySelectorAll("#body .btn")].some((b) => b.textContent === "Open in its own window"),
-        title: document.querySelector("#pagetitle").textContent,
-      }))()`);
-      expectEqual("the Co-Pilot's first tile", page.tiles[0], "Run time");
-      expectEqual("the Co-Pilot has a run line", page.run, 1);
-      expectEqual("the Co-Pilot has a usual line", page.ghost, 1);
-      expectEqual("closest feats on the Co-Pilot", page.feats, 3);
-      expectEqual("the button for its own window", page.open, true);
-      await app.screenshot(path.join(ctx.dir, "copilot-testa.png"));
-    },
-  },
-  {
-    lane: "app",
-    name: "the Co-Pilot draws the run against the usual and says when a run has no gold",
-    async run(ctx) {
-      const app = await openGrind(ctx, "copilot", /Run time/);
-      await app.until(`document.querySelectorAll("#body .cp-run").length === 1 && document.querySelectorAll("#body .cp-ghost").length === 1`, "the run and the usual line");
-      const tiles = await app.evaluate(TILES);
-      expectEqual("tiles on the Co-Pilot", tiles.map((t) => t[0]).slice(0, 2), ["Run time", "Experience"]);
-      expectEqual("a Co-Pilot tile shows nothing blank", tiles.every((t) => t[2] !== ""), true);
-      const xp = await app.evaluate(`document.querySelector("#body .cp-run").getAttribute("d")`);
-      await app.evaluate(`[...document.querySelectorAll("#body .seg button")].find((b) => b.textContent === "Gold").click()`);
-      await app.until(`/No gold in this run yet/.test(${BODY})`, "the gold chart says this run has no gold");
-      await app.screenshot(path.join(ctx.dir, "copilot-grind-gold.png"));
-      await app.evaluate(`[...document.querySelectorAll("#body .seg button")].find((b) => b.textContent === "XP").click()`);
-      await app.until(`document.querySelector("#body .cp-run")?.getAttribute("d") === ${JSON.stringify(xp)}`, "the XP line comes back");
-      await app.viewport(380, 900);
-      await app.viewport(1280, 840);
-    },
-  },
-  {
-    lane: "app",
-    name: "the Co-Pilot stands alone at phone width and opens its own window once",
-    async run(ctx) {
-      const app = await openGrind(ctx, "copilot", /Run time/);
-      const windowLabels = () => app.evaluate(`(async () => { const { invoke } = await import("/bridge.js"); return invoke("plugin:window|is_maximized", { label: "copilot" }).then(() => true, () => false); })()`);
-      expectEqual("the Co-Pilot window before the click", await windowLabels(), false);
-      await app.evaluate(`[...document.querySelectorAll("#body .btn")].find((b) => b.textContent === "Open in its own window").click()`);
-      await app.until(`(async () => { const { invoke } = await import("/bridge.js"); return invoke("plugin:window|is_maximized", { label: "copilot" }).then(() => true, () => false); })()`, "the Co-Pilot window opens");
-      await app.evaluate(`(async () => { const { invoke } = await import("/bridge.js"); await invoke("open_copilot_window"); await invoke("plugin:window|close", { label: "copilot" }); })()`);
-      await app.until(`(async () => { const { invoke } = await import("/bridge.js"); return invoke("plugin:window|is_maximized", { label: "copilot" }).then(() => false, () => true); })()`, "the Co-Pilot window closes");
-      await app.viewport(440, 760);
-      await app.evaluate(`location.search = "?solo=1"`);
-      await app.until(`document.documentElement.dataset.solo === "1" && document.querySelectorAll("#body .cp-time").length === 1 && document.querySelectorAll("#body .cp-run").length === 1`, "the Co-Pilot draws alone");
-      const solo = await app.evaluate(`({
-        nav: getComputedStyle(document.querySelector("#nav")).display,
-        wide: Math.max(document.documentElement.scrollWidth - innerWidth, document.querySelector("#body").scrollWidth - document.querySelector("#body").clientWidth),
-        top: document.querySelectorAll("#body .switch").length,
-        button: [...document.querySelectorAll("#body .btn")].some((b) => b.textContent === "Open in its own window"),
-        close: getComputedStyle(document.querySelector("#win-close")).display,
-      })`);
-      expectEqual("the nav in the stand-alone Co-Pilot", solo.nav, "none");
-      expectEqual("sideways overflow in the stand-alone Co-Pilot", solo.wide <= 0, true);
-      expectEqual("the keep on top switch", solo.top, 1);
-      expectEqual("the open button in the stand-alone Co-Pilot", solo.button, false);
-      expectNoMatch("the window close button's display", solo.close, /^none$/);
-      await app.screenshot(path.join(ctx.dir, "copilot-solo.png"));
-      await app.viewport(360, 760);
-      await app.screenshot(path.join(ctx.dir, "copilot-solo-360.png"));
-      await app.viewport(1280, 840);
-      await app.evaluate(`location.search = ""`);
-      await booted(app);
-      await selectCharacter(app, GRIND.name);
-    },
-  },
-  {
-    lane: "app",
-    name: "the Co-Pilot's gold nets spending like the Gold per hour tile and stays on the plot below zero, and its usual line stops where fewer than three earlier runs were still going",
-    async run(ctx) {
-      const app = await pilotApp(ctx);
-      await open(app, "copilot", /Run time/);
-      await app.until(`document.querySelectorAll("#body .cp-run").length === 1 && document.querySelectorAll("#body .cp-ghost").length === 1`, "the run and the usual line");
-      const drawn = `(() => {
-        const points = (selector) => [...document.querySelector(selector).getAttribute("d").matchAll(/[ML] (-?[\\d.]+) (-?[\\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
-        return { run: points("#body .cp-run"), ghost: points("#body .cp-ghost"), axis: [...document.querySelectorAll("#body .chart-y span")].map((s) => s.textContent), note: document.querySelector("#body .chart-readout").textContent, x: [...document.querySelectorAll("#body .chart-x span")].map((s) => s.textContent) };
-      })()`;
-      const xp = await app.evaluate(drawn);
-      expectEqual("points on this run's line: a minute each over 5 minutes", xp.run.length, 6);
-      expectEqual("points on the usual line: the 3rd longest earlier run lasted 4 points", xp.ghost.length, 4);
-      expectEqual("the usual line stops short of the end of this run", xp.ghost[3][0] < xp.run[5][0], true);
-      expectEqual("the time axis ends with this run", xp.x, ["0s", "3m", "5m"]);
-      await app.evaluate(`[...document.querySelectorAll("#body .seg button")].find((b) => b.textContent === "Gold").click()`);
-      await app.until(`document.querySelectorAll("#body .cp-run").length === 1`, "the gold chart");
-      const gold = await app.evaluate(drawn);
-      expectEqual("every point of the gold line is inside the plot", gold.run.every(([, y]) => y >= 0 && y <= 150) && gold.ghost.every(([, y]) => y >= 0 && y <= 150), true);
-      expectEqual("the gold line goes down where gold was spent", gold.run[3][1] > gold.run[1][1], true);
-      expectEqual("the gold axis reaches below zero", gold.axis.some((t) => t.startsWith("−")), true);
-      expectMatch("the gold note", gold.note, /^−5s so far\. Too few earlier runs lasted this long to compare\.$/);
-      const tiles = await app.evaluate(TILES);
-      expectEqual("the Gold an hour tile is negative too", tiles.find((t) => t[0] === "Gold")?.[2].startsWith("−"), true);
-      await app.screenshot(path.join(ctx.dir, "copilot-pilot-gold.png"));
-    },
-  },
-  {
-    lane: "app",
-    name: "the Co-Pilot's rested panel takes the newest of RX, RO and RS and is dated by the line it used, and a run left open is not live while no game runs",
-    async run(ctx) {
-      const app = await pilotApp(ctx);
-      await open(app, "copilot", /Run time/);
-      await app.until(`/Rested/.test(${BODY})`, "the rested panel");
-      const page = await app.evaluate(`(() => {
-        const panel = [...document.querySelectorAll("#body .panel")].find((p) => p.querySelector("h3")?.textContent === "Rested");
-        return { rested: panel.innerText.replace(/\\s+/g, " ").trim(), at: Number(panel.querySelector("time")?.dataset.ago), status: document.querySelector("#body .cp-status").innerText.replace(/\\s+/g, " ").trim(), live: document.querySelectorAll("#body .cp-status.live").length };
-      })()`);
-      expectMatch("the rested panel", page.rested, /^Rested Not resting 900 rested XP of 3,600 \(25%\) Recorded /);
-      expectNoMatch("the rested panel keeps no figure of an older logout", page.rested, /400/);
-      const newest = PILOT.sessions[PILOT.sessions.length - 1];
-      expectEqual("the rested panel is dated by the RX line", page.at, (newest.start + 300) * 1000);
-      expectMatch("a run left open", page.status, /^Last run ended /);
-      expectEqual("the live mark on a run left open", page.live, 0);
-      await app.screenshot(path.join(ctx.dir, "copilot-pilot-rested.png"));
     },
   },
   {
@@ -5205,6 +5066,41 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the Data page shows other addons' recent lines 25 to a page",
+    async run(ctx) {
+      const s = ctx.site.pager;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeReset(s.wow, "before", { moreAddonLines: 59 });
+      expectEqual("exporting 60 addon lines", exportSite(ctx, s).code, 0);
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "data", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        await open(app, "data", /Recent lines/);
+        const panel = `[...document.querySelectorAll("#body .panel")].find((p) => p.querySelector("h3")?.textContent === "Recent lines")`;
+        const seen = () => app.evaluate(`(() => { const p = ${panel}; const pager = p.querySelector(".recent-pager"); const [newer, older] = pager.querySelectorAll("button");
+          return JSON.stringify({ rows: p.querySelectorAll("tbody tr").length, first: p.querySelector("tbody tr td:last-child")?.textContent, range: pager.querySelector("span").textContent, shown: getComputedStyle(pager).display !== "none", newer: !newer.disabled, older: !older.disabled }); })()`).then(JSON.parse);
+        const click = (label) => app.evaluate(`[...${panel}.querySelectorAll(".recent-pager button")].find((b) => b.textContent === ${JSON.stringify(label)}).click()`);
+        const first = await seen();
+        expectEqual("the first page", { ...first, first: undefined }, { rows: 25, first: undefined, range: "1–25 of 60", shown: true, newer: false, older: true });
+        await click("Older");
+        const second = await seen();
+        expectEqual("the second page", { ...second, first: undefined }, { rows: 25, first: undefined, range: "26–50 of 60", shown: true, newer: true, older: true });
+        if (second.first === first.first) throw new Error(`the second page starts with the first page's line: ${second.first}`);
+        await click("Older");
+        expectEqual("the last page", { ...(await seen()), first: undefined }, { rows: 10, first: undefined, range: "51–60 of 60", shown: true, newer: true, older: false });
+        await click("Newer");
+        expectEqual("back one page", (await seen()).first, second.first);
+        await app.evaluate(`(() => { const pick = ${panel}.querySelector("select"); pick.selectedIndex = 1; pick.dispatchEvent(new Event("change")); })()`);
+        expectEqual("a filter starts again on the first page", await seen(), first);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "sessions recorded through two sources come out whole, once each and in time order",
     async run(ctx) {
       const s = ctx.site.sources;
@@ -6559,7 +6455,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };
@@ -6568,7 +6464,6 @@ async function main() {
   } finally {
     if ((await ctx.app?.close().catch(() => null)) === 3) ctx.breach = true;
     if ((await ctx.grind?.close().catch(() => null)) === 3) ctx.breach = true;
-    if ((await ctx.pilot?.close().catch(() => null)) === 3) ctx.breach = true;
     if ((await ctx.band?.close().catch(() => null)) === 3) ctx.breach = true;
     if ((await ctx.full?.close().catch(() => null)) === 3) ctx.breach = true;
     if ((await ctx.trades?.close().catch(() => null)) === 3) ctx.breach = true;

@@ -160,7 +160,7 @@ fn num(f: &[String], i: usize) -> i64 {
 }
 
 /// What an `M` line adds to the character's gold: its copper change less what was mailed between the player's own characters.
-pub fn net_copper(f: &[String]) -> i64 {
+fn net_copper(f: &[String]) -> i64 {
     num(f, 0) - num(f, 1)
 }
 
