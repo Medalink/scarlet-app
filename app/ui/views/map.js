@@ -439,17 +439,21 @@ export async function render(body, sub) {
     return hit;
   }
 
+  function hidePop() {
+    pop.hidden = true;
+    popOf = null;
+  }
+
   function hover(e) {
     const hit = pinAt(e);
     canvas.style.cursor = hit?.p.file ? "pointer" : "";
     if (!hit) {
-      pop.hidden = true;
-      popOf = null;
+      hidePop();
       return;
     }
     if (popOf !== hit.p) {
       popOf = hit.p;
-      pop.replaceChildren(momentCard(hit.p, () => {}));
+      pop.replaceChildren(momentCard(hit.p, null));
     }
     pop.hidden = false;
     const left = hit.px + 16 + pop.offsetWidth > stage.clientWidth ? hit.px - 16 - pop.offsetWidth : hit.px + 16;
@@ -459,6 +463,7 @@ export async function render(body, sub) {
 
   function zoomBy(k, fx = 0.5, fy = 0.5) {
     if (!view) return;
+    hidePop();
     const mx = view.x + fx * view.w, my = view.y + fy * view.h;
     view = { x: mx - fx * view.w * k, y: my - fy * view.h * k, w: view.w * k, h: view.h * k };
     schedule(true);
@@ -466,7 +471,7 @@ export async function render(body, sub) {
 
   zIn.onclick = () => zoomBy(1 / 1.3);
   zOut.onclick = () => zoomBy(1.3);
-  zFit.onclick = () => { fit(); draw(); };
+  zFit.onclick = () => { hidePop(); fit(); draw(); };
 
   canvas.onwheel = (e) => {
     e.preventDefault();
@@ -478,6 +483,7 @@ export async function render(body, sub) {
   let drag = null;
   let down = null;
   canvas.onmousedown = (e) => {
+    hidePop();
     down = [e.clientX, e.clientY];
     drag = [e.clientX, e.clientY];
   };
@@ -503,7 +509,7 @@ export async function render(body, sub) {
       readout.hidden = true;
     }
   };
-  canvas.onmouseleave = () => { readout.hidden = true; pop.hidden = true; popOf = null; };
+  canvas.onmouseleave = () => { readout.hidden = true; hidePop(); };
 
   const ac = new AbortController();
   window.addEventListener("mousemove", (e) => {

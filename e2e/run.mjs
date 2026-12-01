@@ -2851,7 +2851,11 @@ const CHECKS = [
         await app.until(`document.querySelector(".shot-box") === null`, "Escape closes the map's lightbox");
         await app.evaluate(`document.querySelector("#map-canvas").dispatchEvent(new MouseEvent("mousemove", { clientX: ${x}, clientY: ${y}, bubbles: true }))`);
         await app.until(`document.querySelector(".map-pin") && !document.querySelector(".map-pin").hidden`, "hovering the pin shows its card");
+        expectEqual("the hover card has nothing to focus", await app.evaluate(`document.querySelectorAll(".map-pin button, .map-pin a, .map-pin [tabindex]").length`), 0);
         await app.screenshot(path.join(ctx.dir, "shots-map-pin.png"));
+        await app.evaluate(`document.querySelector("#map-canvas").dispatchEvent(new MouseEvent("mousedown", { clientX: ${x}, clientY: ${y}, bubbles: true }))`);
+        expectEqual("the hover card hides when a drag starts", await app.evaluate(`document.querySelector(".map-pin").hidden`), true);
+        await app.evaluate(`window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }))`);
 
         await app.evaluate(`location.hash = "dungeons/${DEADMINES}/overview"`);
         await app.until(`document.querySelectorAll("#body .dg-run:not(.dg-heads) .shot").length === 2`, "each dungeon run gets its boss-kill thumbnail", 15000);

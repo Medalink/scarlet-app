@@ -1917,7 +1917,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
 
 const SHOTS_START = new Date(2026, 10, 22, 12).getTime() / 1000;
 const SHOTS_RUN = 175;
-export const SHOT_NAMES = { lv: "Level up", bk: "Boss kill", pn: "Pin" };
 
 const twoDigits = (n) => String(n).padStart(2, "0");
 

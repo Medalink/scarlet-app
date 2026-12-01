@@ -201,8 +201,9 @@ export function lightbox(list, at) {
 
 /** A button-like card of one moment: the thumbnail when it has a file, its time, name and note. */
 export function momentCard(m, onOpen, lazy = false) {
-  const card = el(m.file ? "button" : "div", `shot${m.file ? "" : " pin-only"}`);
-  if (m.file) card.type = "button";
+  const opens = Boolean(m.file && onOpen);
+  const card = el(opens ? "button" : "div", `shot${m.file ? "" : " pin-only"}`);
+  if (opens) card.type = "button";
   card.dataset.moment = m.moment;
   card.dataset.kind = m.kind;
   if (m.file) {
@@ -213,6 +214,6 @@ export function momentCard(m, onOpen, lazy = false) {
   text.append(elText("b", "", momentName(m)), elText("i", "", dayTime(m.ms)));
   if (m.note) text.append(elText("span", "shot-note", m.note));
   card.append(text);
-  if (m.file) card.onclick = onOpen;
+  if (opens) card.onclick = onOpen;
   return card;
 }
