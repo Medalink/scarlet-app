@@ -26,7 +26,6 @@ const MAP_BOX = { x: 500, y: 80, width: 650, height: 515 };
 const MIN_SPAN = 160;
 const LINE = 2;
 const FIGURES_MAX = 4;
-const WEB_COPY_MS = 2500;
 const CRESTS_MAX = 5;
 const CREST_SIZE = 72;
 const CREST_RENDER = 144;
@@ -302,22 +301,10 @@ function paint(canvas, spec, parts, backdrop) {
 
 const toBlob = (canvas) => new Promise((done, fail) => canvas.toBlob((b) => (b ? done(b) : fail(new Error("The share card could not be made."))), "image/png"));
 
-/** Copies the PNG `blob` to the clipboard: the page's own clipboard first, the Windows clipboard when the page is refused. Resolves `web` or `native`. */
+/** Copies the PNG `blob` to the Windows clipboard through the app's own command. */
 export async function copyPng(blob) {
-  let timer = 0;
-  try {
-    const refused = new Promise((_, no) => {
-      timer = setTimeout(() => no(new Error("The page's clipboard did not answer.")), WEB_COPY_MS);
-    });
-    await Promise.race([navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]), refused]);
-    return "web";
-  } catch {
-    const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
-    await invoke("share_card_copy", { bytes });
-    return "native";
-  } finally {
-    clearTimeout(timer);
-  }
+  const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
+  await invoke("share_card_copy", { bytes });
 }
 
 let open = null;
@@ -387,9 +374,10 @@ export function shareCard(spec) {
   };
   copyBtn.onclick = async () => {
     copyBtn.disabled = true;
+    say("Copying", "copying");
     try {
-      const how = await copyPng(await toBlob(canvas));
-      say("Copied. Paste it into a chat.", how);
+      await copyPng(await toBlob(canvas));
+      say("Copied. Paste it into a chat.", "copied");
     } catch (e) {
       say(`Could not copy: ${e?.message ?? e}`, "error");
     }
