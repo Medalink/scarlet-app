@@ -15,7 +15,7 @@ const STEP_MS = 400;
 const STEPS = 20;
 const DAY = 86_400_000;
 
-const S = { mode: "run", who: null, run: null, lo: null, hi: null, from: "", to: "", picks: [], a: null, b: null, speed: 60, frac: 1, playing: false };
+const S = { map: null, mode: "run", who: null, run: null, lo: null, hi: null, from: "", to: "", picks: [], a: null, b: null, speed: 60, frac: 1, playing: false };
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -675,6 +675,7 @@ export function createReplay(bridge) {
       return;
     }
     loaded = map;
+    if (S.map !== map) Object.assign(S, { map, run: null, lo: null, hi: null, from: "", to: "" });
     tracks = null;
     proj = null;
     host.dataset.state = "loading";
