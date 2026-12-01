@@ -8,6 +8,8 @@ import { invoke, esc, displayName, num, dur, niceTicks, moneyHtml, dayKey, dayRa
 import { countMarked, play } from "../motion.js";
 import { goalsSheet } from "./goals-section.js";
 import { CLASS_COLOR } from "../tiers.js";
+import { shareButton } from "../sharecard.js";
+import { overviewSpec, levelSpec } from "../sharespecs.js";
 
 export { CLASS_COLOR };
 const CLASS_NAME = { DEATHKNIGHT: "Death Knight", DEMONHUNTER: "Demon Hunter" };
@@ -82,6 +84,8 @@ function rank(rows) {
 
 const atLevelCap = (ov) => Boolean(ov.cap && ov.cap.level > 0 && ov.level >= ov.cap.level);
 
+const identityOf = (ov) => [ov.level ? `Level ${ov.level}` : "", raceName(ov.race), className(ov.class)].filter(Boolean).join(" ");
+
 export async function identityHtml(name) {
   const shown = name ? await invoke("overview", { ch: name }).catch(() => null) : null;
   return shown?.ov ? header(shown.ov, name) : "";
@@ -89,8 +93,8 @@ export async function identityHtml(name) {
 
 function header(ov, name) {
   const color = CLASS_COLOR[ov.class] || "#ff2d55";
-  const identity = [ov.level ? `Level ${ov.level}` : "", raceName(ov.race), className(ov.class)].filter(Boolean).join(" ");
-  const bits = [identity, ov.faction, ov.zone ? `in ${ov.zone}` : "", ov.played ? `${playTime(ov.played)} played` : ""].filter(Boolean);
+  const identity = identityOf(ov);
+  const bits =[identity, ov.faction, ov.zone ? `in ${ov.zone}` : "", ov.played ? `${playTime(ov.played)} played` : ""].filter(Boolean);
   const first = ov.sessions.length ? ov.sessions[ov.sessions.length - 1].t : 0;
   const since = first
     ? `Recorded since ${shortDay(first * 1000)}${ov.firstLevel > 1 ? `, from level ${ov.firstLevel}` : ""}`
@@ -625,7 +629,7 @@ function levelRowsHtml(ov) {
         : `<span class="ph-played part" data-tip="Not recorded for the whole level"><b>–</b><i style="--w:0%"></i></span>`;
       const bits = [`${num(levelXp(l))} XP`, plural(l.k || 0, "kill", "kills"), plural(l.q || 0, "quest", "quests"), plural(l.dd || 0, "death", "deaths")];
       const where = [l.zone, l.at ? `reached ${shortDay(l.at * 1000)}` : "before recording"].filter(Boolean);
-      return `<div class="ph-row ph-level"><span class="ph-when">Level ${lv}</span>${bar}<span class="ph-bits">${esc(bits.join(" · "))}</span><span class="ph-where">${esc(where.join(" · "))}</span></div>`;
+      return `<div class="ph-row ph-level"${l.at ? ` data-level="${lv}"` : ""}><span class="ph-when">Level ${lv}</span>${bar}<span class="ph-bits">${esc(bits.join(" · "))}</span><span class="ph-where">${esc(where.join(" · "))}</span></div>`;
     }),
   };
 }
@@ -739,6 +743,11 @@ function draw(body, refocus = null) {
     : `${header(ov, name)}${week(ov)}
     <div class="sheet">${lifetimeMod(life)}${levelsChart(ov)}${goldMod(ov)}${trio(ov)}${heatMod(ov)}${zonesMod(ov)}${historyMod(ov)}${importedMod(ov)}</div>`;
   body.insertAdjacentHTML("beforeend", layout);
+  body.querySelector(".ch-head > div:last-child")?.append(shareButton(() => overviewSpec(name, ov, identityOf(ov), playTime(ov.played))));
+  body.querySelectorAll(".ph-level[data-level]").forEach((row) => {
+    const lv = Number(row.dataset.level);
+    row.append(shareButton(() => levelSpec(name, ov, lv, ov.levels[lv], playTime(ov.levels[lv].p || 0))));
+  });
   if (goals) body.querySelector(".ch-head").after(goalsSheet(goals, ov, eta, { atCap: atLevelCap(ov), onOpen: selectShownCharacter }));
   countMarked(body, { num, money: moneyHtml });
   wireLevels(body, ov);

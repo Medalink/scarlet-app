@@ -2,6 +2,8 @@
 
 import { invoke, el, elText, esc, num, dur, money, moneyHtml, displayName, tile, tiles, shownCharacter } from "../lib.js";
 import { weekStart, shortDay, keyMs, dayKey, hourName } from "../dates.js";
+import { shareButton } from "../sharecard.js";
+import { weekSpec } from "../sharespecs.js";
 
 const TABS = [["week", "Week"], ["journey", "Journey Book"]];
 const WEEK_DAYS = 7;
@@ -49,10 +51,9 @@ export async function render(body, sub) {
   return drawWeek(page, name, wanted);
 }
 
-function heading(text, extra) {
+function heading(text, ...extras) {
   const row = el("div", "title-line");
-  row.append(elText("h3", "section-title", text));
-  if (extra) row.append(extra);
+  row.append(elText("h3", "section-title", text), ...extras.filter(Boolean));
   return row;
 }
 
@@ -99,7 +100,7 @@ async function drawWeek(page, name, key) {
   }
   const current = key >= thisWeekKey();
   const panel = el("div", "panel");
-  panel.append(heading(title, weekNav(key)));
+  panel.append(heading(title, weekNav(key), view.now.secs ? shareButton(() => weekSpec(view, from)) : null));
   if (view.now.secs === 0) {
     panel.append(elText("div", "empty", current ? `${displayName(view.name)} did not play this week.` : "No play recorded in this week."));
   }

@@ -10,6 +10,8 @@ import { webState } from "../link.js";
 import { surveyArt, restyle } from "./mapart.js";
 import { counted, play } from "../motion.js";
 import { momentsOf, claimShots, momentCard, thumbnail, momentName, lightbox } from "../shots.js";
+import { shareButton } from "../sharecard.js";
+import { recapSpec, deathSpec } from "../sharespecs.js";
 
 const YARDS_PER_MILE = 1760;
 const clockOf = (sec) => clockTime(sec * 1000);
@@ -78,7 +80,7 @@ function picker(nav, from) {
   return select;
 }
 
-function head(recap, paces, run, nav, onAll, onWeb) {
+function head(recap, paces, run, nav, onAll, onWeb, shots) {
   const box = el("div", "recap-head recap-top");
   const text = el("div");
   text.append(elText("h1", "sc-title", nav.exact && nav.mode === "day" ? dayOf(recap.start) : recap.title.text), subline(recap, run, nav));
@@ -108,8 +110,8 @@ function head(recap, paces, run, nav, onAll, onWeb) {
     window.__tlSession = { index: null, from: recap.start * 1000 - 1000, to: recap.end * 1000 + 1000 };
     window.__nav("log");
   };
-  actions.append(log);
-  const all = elText("button", "sc-btn quiet small", "All sessions");
+  actions.append(log, shareButton(() => recapSpec(recap, shots)));
+  const all =elText("button", "sc-btn quiet small", "All sessions");
   all.type = "button";
   all.onclick = onAll;
   actions.append(all);
@@ -411,9 +413,15 @@ function momentsPanel(recap, shots) {
   const box = panel(heading("Levels, deaths and feats"));
   const seen = shots.filter((s) => s.file);
   const taken = claimShots(seen, rows.map((m) => (SHOT_OF[m.kind] ? { code: SHOT_OF[m.kind], ms: (recap.start + m.at) * 1000 } : null)));
+  let deaths = 0;
   for (const [i, m] of rows.entries()) {
     const row = el("div", "moment");
     row.append(elText("span", "sc-mono", clockOf(recap.start + m.at)), momentIcon(m), elText("span", "", m.text));
+    if (m.kind === "death") {
+      const nth = ++deaths;
+      row.classList.add("has-share");
+      row.append(shareButton(() => deathSpec(recap, m, nth)));
+    }
     const hit = taken[i];
     if (hit) {
       const open = el("button", "shot shot-row");
@@ -465,7 +473,7 @@ async function onTheWebsite(recap) {
 }
 
 function draw(into, recap, paces, run, nav, onAll, onWeb, shots) {
-  into.replaceChildren(head(recap, paces, run, nav, onAll, onWeb));
+  into.replaceChildren(head(recap, paces, run, nav, onAll, onWeb, shots));
   const c = recap.counters;
   const totals = {};
   if (c.earned || c.spent || soldLater(recap)) totals.gold_h = `${money((c.earned ?? 0) - (c.spent ?? 0))} in ${dur(recap.played)} · earned ${money(c.earned ?? 0)} · spent ${money(c.spent ?? 0)}${soldLater(recap) ? ` · sold later ${money(soldLater(recap))}` : ""}`;

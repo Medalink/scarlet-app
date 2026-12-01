@@ -6,6 +6,8 @@ import { invoke, el, elText, state, esc, num, dur, tile, tiles, fillRow, spark, 
 import { counted, play } from "../motion.js";
 import { C } from "./mapstyle.js";
 import { momentsOf, thumbnail, lightbox, momentName } from "../shots.js";
+import { shareButton } from "../sharecard.js";
+import { dungeonSpec } from "../sharespecs.js";
 
 const TABS = [
   ["overview", "Overview"],
@@ -153,6 +155,12 @@ function overview(e, bossShots) {
   }
   out.push(trend);
   const log = panel("Runs");
+  const fastest = runs.filter((r) => r.complete && r.secs > 0).reduce((best, r) => (!best || r.secs < best.secs ? r : best), null);
+  if (fastest && state.ch) {
+    const line = el("div", "share-line");
+    line.append(shareButton(() => dungeonSpec(state.ch, e.name, fastest, (bossShots ?? []).find((m) => m.ms >= fastest.start * 1000 - SHOT_LEAD_MS && m.ms <= fastest.end * 1000 + SHOT_TRAIL_MS)), { label: "Share fastest run" }));
+    log.append(line);
+  }
   const head = el("div", "dg-run dg-heads");
   for (const t of ["Started", "Time", "Bosses", "Kills", "Deaths", "Group"]) head.append(elText("span", "sc-label", t));
   log.append(head);
