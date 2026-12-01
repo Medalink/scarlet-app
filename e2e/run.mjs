@@ -1723,14 +1723,20 @@ const CHECKS = [
           if (tab === "overview") still = await app.evaluate(TILES);
           await app.screenshot(path.join(ctx.dir, `dungeons-${tab}.png`));
         }
-        const drawn = (index) =>
+        const drawn = (index, settled) =>
           app.evaluate(`(async () => {
             document.querySelectorAll(".dg-floors button")[${index}].click();
-            await new Promise((r) => setTimeout(r, 600));
             const canvas = document.querySelector(".dg-stage canvas");
-            const px = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
-            let lit = 0;
-            for (let i = 0; i < px.length; i += 16) if (px[i] > 60 || px[i + 1] > 60 || px[i + 2] > 60) lit++;
+            const lighted = () => {
+              const px = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+              let n = 0;
+              for (let i = 0; i < px.length; i += 16) if (px[i] > 60 || px[i + 1] > 60 || px[i + 2] > 60) n++;
+              return n;
+            };
+            const shown = () => ${patternExpression(settled)}.test(document.querySelector(".dg-stage > p")?.textContent ?? "");
+            await new Promise((r) => setTimeout(r, 600));
+            let lit = lighted();
+            for (const end = Date.now() + 10000; (lit < 500 || !shown()) && Date.now() < end; lit = lighted()) await new Promise((r) => setTimeout(r, 100));
             const sheet = document.querySelector(".dg-plot");
             let dots = 0;
             if (sheet && !sheet.closest("[hidden]")) {
@@ -1739,14 +1745,14 @@ const CHECKS = [
             }
             return { lit, dots, status: document.querySelector(".dg-stage > p")?.textContent ?? "" };
           })()`);
-        const sheet = await drawn(0);
+        const sheet = await drawn(0, /no coordinates/);
         if (sheet.lit < 500) throw mismatch("lit pixels on the drawn floor's canvas", "500 or more", String(sheet.lit));
         expectMatch("the drawn floor's status", sheet.status, /no coordinates/);
         if (sheet.dots < 100) throw mismatch("pixels of creature dots in the Kill places plot", "100 or more", String(sheet.dots));
         await app.screenshot(path.join(ctx.dir, "dungeons-floor-drawn.png"));
         await app.evaluate(`document.querySelector(".dg-plot").scrollIntoView({ block: "center" })`);
         await app.screenshot(path.join(ctx.dir, "dungeons-kill-places.png"));
-        const minimap = await drawn(1);
+        const minimap = await drawn(1, /^6 of 7 kill places on this floor\.$/);
         if (minimap.lit < 500) throw mismatch("lit pixels on the minimap floor's canvas", "500 or more", String(minimap.lit));
         expectMatch("the minimap floor's status", minimap.status, /^6 of 7 kill places on this floor\.$/);
         await app.screenshot(path.join(ctx.dir, "dungeons-floor-minimap.png"));
