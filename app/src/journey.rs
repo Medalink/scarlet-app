@@ -201,9 +201,14 @@ impl Walker<'_> {
         while self.points.get(self.seen).is_some_and(|p| p.ms <= ms) {
             self.seen += 1;
         }
-        self.points.get(self.seen.checked_sub(1)?).filter(|p| {
-            p.ms >= self.floor && ms - p.ms <= HERE_MS && map.is_none_or(|m| p.map == m)
-        })
+        let behind = self.points.get(..self.seen)?;
+        let newest = behind.last()?;
+        let near = behind.get(behind.len().saturating_sub(FLICKER_POINTS + 1)..)?;
+        let found = match map {
+            Some(m) => near.iter().rev().find(|p| p.map == m),
+            None => Some(newest),
+        };
+        found.filter(|p| p.ms >= self.floor && ms - p.ms <= HERE_MS)
     }
 }
 
