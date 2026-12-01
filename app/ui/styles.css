@@ -2076,3 +2076,14 @@ html[data-solo] .cp { max-width: none; }
 .plan-route { margin: 12px 0 0 40px; }
 .plan-route figcaption { margin-top: 6px; color: var(--muted); font-size: 13px; }
 .plan-feat { display: flex; flex-direction: column; gap: 4px; }
+.dg-nav { display: flex; gap: 16px; }
+.dg-step { font-size: 13px; color: var(--muted); text-decoration: none; }
+a.dg-step:hover { color: var(--fg); text-decoration: underline; }
+.dg-step[aria-disabled="true"] { opacity: 0.4; }
+.dg-chapter h3 { font-size: 22px; }
+.dg-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 20px; margin-top: 18px; }
+.dg-rank { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.dg-row { display: flex; justify-content: space-between; gap: 12px; font-size: 13.5px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+.dg-name { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg-val { color: var(--accent); font-variant-numeric: tabular-nums; }
+.dg-leg { display: block; line-height: 1.2; }
