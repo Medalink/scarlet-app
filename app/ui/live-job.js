@@ -3,7 +3,7 @@
 // its own message so the UI thread can upload one piece at a time. Pure JavaScript, no GL, no DOM.
 //
 // What `emit(message, transferList)` gets, in this order:
-//   { type: "head", frame, ground: { columns, rows, cell, originX, originY, base, scale }, tone: { lo, hi }, anyWater, roofs,
+//   { type: "head", frame, ground: { columns, rows, cell, originX, originY, base, scale }, tone: { lo, hi }, anyWater, roofs, triangles,
 //     heights: [{ columns, rows }], depths: [{ columns, rows }], blur: { columns, rows, block } }
 //     the sizes of what follows; heights lists the levels from the second on, depths all of them (one 1 by 1 level
 //     for a map without water); roofs says whether "roofs" and "walls" follow
@@ -15,29 +15,31 @@
 // two steps, and rejects when the file is not a whole detail file or the map cannot be drawn.
 
 import { openDetail } from "./detail.js";
-import { blurFields, levelsOf, roofMesh, signedDepth, toneRange, wallEdges } from "./live-prep.js";
+import { alignedGrids, blurFields, levelsOf, roofMesh, signedDepth, toneRange, wallEdges } from "./live-prep.js";
 
 const pause = () => new Promise((resolve) => setTimeout(resolve));
 
 /** Prepares the map in `bytes` and emits its parts; resolves whether it ran to the end. */
 export async function prepareMap(bytes, emit, cancelled) {
   const detail = await openDetail(bytes);
-  const g = detail.ground;
-  if (g.columns * g.rows !== g.values.length || detail.water.columns !== g.columns || detail.water.rows !== g.rows) throw new Error("the grids do not match");
+  if (detail.ground.columns * detail.ground.rows !== detail.ground.values.length || detail.water.columns !== detail.ground.columns || detail.water.rows !== detail.ground.rows) throw new Error("the grids do not match");
+  const tone = toneRange(detail.ground, detail.water);
+  const { ground: g, water } = alignedGrids(detail.ground, detail.water);
   await pause();
   if (cancelled()) return false;
   const heights = levelsOf(g.values, g.columns, g.rows);
   if (heights.length < 3) throw new Error("the map is too small to draw");
-  const anyWater = detail.water.values.some((v) => v !== 0);
+  const anyWater = water.values.some((v) => v !== 0);
   const dims = (levels) => levels.map((l) => ({ columns: l.columns, rows: l.rows }));
   const block = Math.ceil(g.columns / 8);
   emit({
     type: "head",
     frame: detail.frame,
     ground: { columns: g.columns, rows: g.rows, cell: g.cell, originX: g.originX, originY: g.originY, base: g.base, scale: g.scale },
-    tone: toneRange(g, detail.water),
+    tone,
     anyWater,
     roofs: detail.buildings.triangles > 0,
+    triangles: detail.buildings.triangles,
     heights: dims(heights.slice(1)),
     depths: anyWater ? dims(heights) : [{ columns: 1, rows: 1 }],
     blur: { columns: block, rows: Math.ceil(g.rows / 8), block: 8 },
@@ -47,7 +49,7 @@ export async function prepareMap(bytes, emit, cancelled) {
   await pause();
   if (cancelled()) return false;
   if (anyWater) {
-    levelsOf(signedDepth(g, detail.water), g.columns, g.rows).forEach((l, i) => level("depths", l, i));
+    levelsOf(signedDepth(g, water), g.columns, g.rows).forEach((l, i) => level("depths", l, i));
   } else level("depths", { columns: 1, rows: 1, data: new Uint16Array(1) }, 0);
   await pause();
   if (cancelled()) return false;

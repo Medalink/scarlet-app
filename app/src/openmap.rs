@@ -80,6 +80,12 @@ pub fn maps() -> &'static [Entry] {
     &table().maps
 }
 
+/// The world continent a map lies on and the rectangle its sheet covers there in yards, as `[south, east, north, west]`.
+/// `None` for the world map, which lies on no continent.
+pub fn place(e: &Entry) -> Option<(u32, [f64; 4])> {
+    e.rect.as_ref().map(|r| (r.c, r.r))
+}
+
 /// An OpenMap install: its folder and the version its TOC names.
 #[derive(Clone)]
 pub struct Install {

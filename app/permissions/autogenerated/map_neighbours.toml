@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-map-neighbours"
+description = "Enables the map_neighbours command without any pre-configured scope."
+commands.allow = ["map_neighbours"]
+
+[[permission]]
+identifier = "deny-map-neighbours"
+description = "Denies the map_neighbours command without any pre-configured scope."
+commands.deny = ["map_neighbours"]

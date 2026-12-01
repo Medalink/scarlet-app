@@ -3,8 +3,6 @@
 import { invoke, el, elText, num, bytes, state, esc, displayName, exactStamp, dayTime, shortDay, stampHtml, makeSwitch, setSwitch, tile, tiles } from "../lib.js";
 import { renderHealth, renderBackups, renderDiagnostic } from "./datacare.js";
 
-const RECENT_PAGE = 25;
-
 let lastStatus = "";
 let lastStatusClass = "status";
 
@@ -149,48 +147,21 @@ function recent(view) {
   t.innerHTML = `<thead><tr><th>Time</th><th>Addon</th><th>Character</th><th>Line</th></tr></thead><tbody></tbody>`;
   const tb = t.querySelector("tbody");
   const note = el("div", "dim");
-  const newer = el("button", "btn", "Newer");
-  newer.type = "button";
-  const older = el("button", "btn", "Older");
-  older.type = "button";
-  const range = el("span", "dim");
-  const pager = el("div", "row recent-pager");
-  pager.append(newer, range, older);
-  let page = 0;
   const draw = () => {
     const hit = view.lines.filter((l) => !pick.value || l.key === pick.value);
-    const pages = Math.max(1, Math.ceil(hit.length / RECENT_PAGE));
-    page = Math.min(page, pages - 1);
-    const start = page * RECENT_PAGE;
-    const shown = hit.slice(start, start + RECENT_PAGE);
-    tb.innerHTML = shown
+    tb.innerHTML = hit
       .map(
         (l) => `<tr><td class="dim" title="${exactStamp(l.ms)}">${dayTime(l.ms)}</td><td>${esc(l.label)}</td>
           <td class="dim">${esc(displayName(l.character))}</td><td>${esc(l.text)}</td></tr>`,
       )
       .join("");
-    pager.hidden = pages === 1;
-    range.textContent = `${num(start + 1)}–${num(start + shown.length)} of ${num(hit.length)}`;
-    newer.disabled = page === 0;
-    older.disabled = page === pages - 1;
     note.textContent =
       view.total > view.lines.length ? `Showing the newest ${num(view.lines.length)} of ${num(view.total)}.` : "";
   };
-  pick.onchange = () => {
-    page = 0;
-    draw();
-  };
-  newer.onclick = () => {
-    page -= 1;
-    draw();
-  };
-  older.onclick = () => {
-    page += 1;
-    draw();
-  };
+  pick.onchange = draw;
   draw();
   wrap.appendChild(t);
-  p.append(pick, wrap, pager, note);
+  p.append(pick, wrap, note);
   return p;
 }
 

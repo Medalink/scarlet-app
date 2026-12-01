@@ -75,7 +75,7 @@ const nextTask = () =>
     channel.port2.postMessage(null);
   });
 
-async function receive(job, live, signal) {
+async function receive(job, live, signal, admit) {
   let map = null;
   const unwanted = () => {
     if (signal?.aborted) throw new DOMException("the map is no longer wanted", "AbortError");
@@ -101,6 +101,7 @@ async function receive(job, live, signal) {
         await live.ready;
         await live.settled(signal);
         unwanted();
+        if (admit && !admit(part)) throw new DOMException("the map was not admitted", "AbortError");
         map = live.begin(part);
         slice = performance.now();
         continue;
@@ -119,7 +120,7 @@ async function receive(job, live, signal) {
   }
 }
 
-async function prepare(live, raw, signal) {
+async function prepare(live, raw, signal, admit) {
   const w = workerOf();
   if (!w) throw new Error("no worker");
   const id = ++nextJob;
@@ -132,7 +133,7 @@ async function prepare(live, raw, signal) {
   signal?.addEventListener("abort", stop, { once: true });
   try {
     w.postMessage({ id, bytes: raw }, [raw.buffer ?? raw]);
-    return await receive(job, live, signal);
+    return await receive(job, live, signal, admit);
   } catch (e) {
     if (!signal?.aborted) w.postMessage({ id, cancel: true });
     throw e;
@@ -146,15 +147,16 @@ async function prepare(live, raw, signal) {
  * The map's GPU handle, or null when the map has no detail file, it does not decode, there is no WebGL2 or Worker,
  * or `signal` aborted (the map is no longer wanted; whatever was uploaded is freed). A handle belongs to the
  * renderer that made it; one that loses its context during the open is tried once more on a new renderer.
+ * `admit(head)` sees the sizes the file will take on the GPU before anything is allocated; returning false stops the open.
  */
-export async function openLive(map, signal) {
+export async function openLive(map, signal, admit) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const live = shared();
     if (!live || signal?.aborted) return null;
     try {
       const raw = await invoke("map_detail", { map });
       if (!raw.byteLength || signal?.aborted) return null;
-      const made = await prepare(live, raw, signal);
+      const made = await prepare(live, raw, signal, admit);
       return made && { live, map: made };
     } catch {
       if (!live.lost()) return null;
@@ -174,19 +176,26 @@ export function liveGone(handle) {
   return handle.live.lost() || handle.live !== renderer;
 }
 
+/** How many cells in from its edge the handle's map still has its contour lines bent by the edge, at `cellsPerPixel`. */
+export function edgeReach(handle, cellsPerPixel) {
+  return handle.live.calmReach(handle.map, cellsPerPixel);
+}
+
 /**
  * Paints the map's rectangle, `left`..`right` by `top`..`bottom` in device pixels of `ctx`'s canvas, and returns
- * whether it did. A handle that fails to draw is for the caller to drop.
+ * whether it did. A handle that fails to draw is for the caller to drop. `opts.tone` ({ lo, hi }) paints in another
+ * map's tone range; `opts.clip` ([left, top, right, bottom] in device pixels) paints only that part of the rectangle.
  */
-export function paintLive(ctx, handle, left, top, right, bottom) {
+export function paintLive(ctx, handle, left, top, right, bottom, opts = {}) {
   if (liveGone(handle)) return false;
   const live = handle.live;
   const W = ctx.canvas.width, H = ctx.canvas.height;
-  const x0 = Math.max(0, Math.ceil(left)), x1 = Math.min(W, Math.floor(right));
-  const y0 = Math.max(0, Math.ceil(top)), y1 = Math.min(H, Math.floor(bottom));
+  const [cx0, cy0, cx1, cy1] = opts.clip ?? [0, 0, W, H];
+  const x0 = Math.max(0, Math.ceil(Math.max(left, cx0))), x1 = Math.min(W, Math.floor(Math.min(right, cx1)));
+  const y0 = Math.max(0, Math.ceil(Math.max(top, cy0))), y1 = Math.min(H, Math.floor(Math.min(bottom, cy1)));
   if (x1 - x0 < 1 || y1 - y0 < 1) return true;
   const w = right - left, h = bottom - top;
-  const at = live.draw(handle.map, { width: x1 - x0, height: y1 - y0, u0: (x0 - left) / w, v0: (y0 - top) / h, u1: (x1 - left) / w, v1: (y1 - top) / h });
+  const at = live.draw(handle.map, { width: x1 - x0, height: y1 - y0, u0: (x0 - left) / w, v0: (y0 - top) / h, u1: (x1 - left) / w, v1: (y1 - top) / h, tone: opts.tone });
   ctx.drawImage(live.canvas, at.x, at.y, at.width, at.height, x0, y0, at.width, at.height);
   return true;
 }

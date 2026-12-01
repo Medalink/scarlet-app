@@ -138,6 +138,52 @@ pub async fn map_detail(app: AppHandle, map: u32) -> tauri::ipc::Response {
     tauri::ipc::Response::new(bytes.unwrap_or_default())
 }
 
+const CONTINENT_MAP_MIN_SQUARE_YARDS: f64 = 100e6;
+
+/// A map's rectangle in world yards, named as in a detail file's header.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Frame {
+    x_north: f64,
+    x_south: f64,
+    y_west: f64,
+    y_east: f64,
+}
+
+#[derive(Serialize)]
+pub struct Neighbour {
+    id: u32,
+    frame: Frame,
+}
+
+/// The other maps on `map`'s continent that can have a detail file (a continent's own map cannot), each with the
+/// rectangle the game's table gives it. Empty for a map the table does not place. The view picks the ones that lie
+/// around the map and opens their files itself.
+#[tauri::command(async)]
+pub fn map_neighbours(map: u32) -> Vec<Neighbour> {
+    let table = openmap::maps();
+    let Some((continent, _)) = table.iter().find(|e| e.id == map).and_then(openmap::place) else {
+        return Vec::new();
+    };
+    table
+        .iter()
+        .filter(|e| e.id != map)
+        .filter_map(|e| {
+            let (c, [south, east, north, west]) = openmap::place(e)?;
+            let area = (north - south).abs() * (west - east).abs();
+            (c == continent && area < CONTINENT_MAP_MIN_SQUARE_YARDS).then_some(Neighbour {
+                id: e.id,
+                frame: Frame {
+                    x_north: north,
+                    x_south: south,
+                    y_west: west,
+                    y_east: east,
+                },
+            })
+        })
+        .collect()
+}
+
 /// Opens OpenMap's page in the default browser. Takes no address, so the page cannot open anything else.
 #[tauri::command(async)]
 pub fn open_openmap_page() -> Result<(), String> {

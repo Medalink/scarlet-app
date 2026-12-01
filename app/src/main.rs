@@ -10,6 +10,7 @@ mod browse;
 mod card_extras;
 mod classpage;
 mod commands;
+mod copilot;
 mod diagnostic;
 mod digest;
 mod digest_book;
@@ -169,6 +170,7 @@ fn main() {
             mapart::map_image_openmap,
             mapart::map_image_dark,
             mapart::map_detail,
+            mapart::map_neighbours,
             mapart::open_openmap_page,
             commands::charts,
             commands::trends,
@@ -248,6 +250,9 @@ fn main() {
             share::share_card_save,
             feats::feats_get,
             feats::feats_seen,
+            copilot::copilot,
+            copilot::open_copilot_window,
+            copilot::copilot_on_top,
             spotlight::spotlight,
             hotkey::set_spotlight_hotkey,
             hotkey::hotkey_error,
@@ -262,6 +267,7 @@ fn main() {
         ])
         .on_window_event(|window, event| {
             placement::on_event(window, event);
+            copilot::on_event(window, event);
         })
         .setup(move |app| {
             let mut window = tauri::WebviewWindowBuilder::new(

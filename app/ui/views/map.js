@@ -14,6 +14,7 @@ import { placesScope } from "./professions.js";
 import { createReplay } from "./replay.js";
 import { momentsOf, momentCard, lightbox } from "../shots.js";
 import { openLive, closeLive, paintLive, warmLive, liveGone } from "./maplive.js";
+import { createNeighbours } from "./mapneighbours.js";
 
 const CREDIT = "Map art © Blizzard Entertainment, read from your OpenMap install";
 
@@ -42,6 +43,8 @@ function releaseLive(found) {
   found.abort?.abort();
   found.abort = undefined;
   found.opening = null;
+  found.nb?.dispose();
+  found.nb = undefined;
   if (found.live) {
     closeLive(found.live);
     found.live = undefined;
@@ -312,7 +315,9 @@ export async function render(body, sub) {
 
   async function showLive(found) {
     await startLive(found, current);
-    if (!ac.signal.aborted && found === art) draw();
+    if (ac.signal.aborted || found !== art) return;
+    if (found.live && !found.nb && status.live) found.nb = createNeighbours(found, current, draw);
+    draw();
   }
 
   // The credit while OpenMap's art shows; else, when OpenMap is the chosen art and not installed, that.
@@ -409,6 +414,7 @@ export async function render(body, sub) {
   // While zooming or dragging the paths draw without the blur glow (the costly part);
   // the full glow comes back once input stops for 150 ms.
   let frame = 0, moving = false, settle = 0;
+  let nearby = [];
   function schedule(interacting) {
     if (interacting) {
       moving = true;
@@ -423,11 +429,15 @@ export async function render(body, sub) {
     const drawn = paint(ctx, canvas.width, canvas.height, !!replay);
     if (drawn) canvas.dataset.live = drawn;
     else delete canvas.dataset.live;
+    if (nearby.length) canvas.dataset.neighbours = nearby.join(",");
+    else delete canvas.dataset.neighbours;
+    if (!moving && status.live && look === "survey") art?.nb?.pump();
     replay?.frame();
   }
 
   function paint(c, W, H, bare) {
     let drawn = "";
+    nearby = [];
     if (!view) return drawn;
     const sx = W / view.w, sy = H / view.h;
     const X = (x) => (x - view.x) * sx;
@@ -438,10 +448,21 @@ export async function render(body, sub) {
         const a = aroundRect({ x: 0, y: 0, width: 100, height: 100 * art.asp });
         c.drawImage(art.around, X(a.x), Y(a.y), X(a.x + a.width) - X(a.x), Y(a.y + a.height) - Y(a.y));
       }
+      nearby = art.nb && art.live && look === "survey" && status.live ? art.nb.paint(c, X, Y, W, H) : [];
+      if (nearby.length) {
+        c.save();
+        c.beginPath();
+        c.rect(Math.ceil(X(0)), Math.ceil(Y(0)), Math.floor(X(100)) - Math.ceil(X(0)), Math.floor(Y(100 * art.asp)) - Math.ceil(Y(0)));
+        c.clip();
+      }
       c.drawImage(art.img, X(0), Y(0), X(100) - X(0), Y(100 * art.asp) - Y(0));
+      if (nearby.length) c.restore();
       if (art.live && look === "survey" && status.live) {
         try {
-          if (paintLive(c, art.live, X(0), Y(0), X(100), Y(100 * art.asp))) drawn = "live";
+          if (paintLive(c, art.live, X(0), Y(0), X(100), Y(100 * art.asp))) {
+            drawn = "live";
+            if (art.nb) nearby = [...new Set([...nearby, ...art.nb.paintBand(c, X, Y)])];
+          }
         } catch {
           if (!liveGone(art.live)) {
             closeLive(art.live);

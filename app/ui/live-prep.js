@@ -10,8 +10,35 @@ const BLUR_BLOCK = 8;
 const SMOOTH_YARDS = 40;
 const AROUND_YARDS = 60;
 const NO_ROOF = -1e9;
+const ALIGN = 32;
 
 const encodeDepth = (yards) => Math.max(0, Math.min(65535, Math.round(yards / DEPTH_STEP) + DEPTH_ZERO));
+
+/**
+ * The ground and water grids padded at their west and north edges, by repeating the edge cells, so a grid's cells
+ * count from a multiple of `ALIGN` cells of the world lattice every map is drawn on. Two maps then halve their cells
+ * (`levelsOf`) into the same blocks, and the smoothed heights the contour lines read agree where the maps meet.
+ */
+export function alignedGrids(ground, water) {
+  const lattice = (origin) => ((Math.round(-origin / ground.cell) % ALIGN) + ALIGN) % ALIGN;
+  const padRows = lattice(ground.originX);
+  const padColumns = lattice(ground.originY);
+  if (!padRows && !padColumns) return { ground, water };
+  const columns = ground.columns + padColumns;
+  const rows = ground.rows + padRows;
+  const pad = (grid) => {
+    const values = new Uint16Array(columns * rows);
+    for (let r = 0; r < rows; r++) {
+      const from = Math.max(0, r - padRows) * grid.columns;
+      for (let c = 0; c < columns; c++) values[r * columns + c] = grid.values[from + Math.max(0, c - padColumns)];
+    }
+    return { ...grid, columns, rows, values };
+  };
+  return {
+    ground: { ...pad(ground), originX: ground.originX + padRows * ground.cell, originY: ground.originY + padColumns * ground.cell },
+    water: pad(water),
+  };
+}
 
 /** The halves of a 16-bit grid, level 0 first: each level averages the 2 by 2 cells above it, down to 4 cells or fewer across. */
 export function levelsOf(values, columns, rows) {

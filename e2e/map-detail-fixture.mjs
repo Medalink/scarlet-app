@@ -1,42 +1,64 @@
 // An invented map detail file for the e2e run: a tilted plain with a hill, a lake and one box building, over the
-// frame of the map with id `map`. Written with the encoder tools/terrain/detail.mjs exports; no game data.
+// rectangle the app's own table gives a map (app/src/openmap_maps.json). Written with the encoder
+// tools/terrain/detail.mjs exports; no game data. The lake and the building sit off the centre on both axes, so a
+// map drawn flipped or shifted shows them in the wrong place.
 
+import fs from "node:fs";
 import { assemble, buildingsPart, groundPart, ownPart, waterPart } from "../tools/terrain/detail.mjs";
 
-const FRAME = { map: 0, zone: 12, xNorth: -7939.583, xSouth: -10254.166, yWest: 1535.4166, yEast: -1935.4166 };
+const TABLE = JSON.parse(fs.readFileSync(new URL("../app/src/openmap_maps.json", import.meta.url), "utf8")).maps;
 const CELL = 2.0833333;
 const OWN_CELL = 1600 / 3 / 16 / 8;
+const REFERENCE_SIDE = 2300;
 
-const xMid = (FRAME.xNorth + FRAME.xSouth) / 2, yMid = (FRAME.yWest + FRAME.yEast) / 2;
-const lake = { x: xMid - 300, y: yMid + 400, radius: 220 };
-const hill = (x, y) => 40 * Math.exp(-((x - xMid) ** 2 + (y - yMid) ** 2) / (2 * 300 ** 2));
-const tilt = (x) => 0.3 * (x - FRAME.xSouth);
-const shelf = tilt(lake.x);
-const level = shelf - 8;
-const building = { x: xMid + 200, y: yMid - 200, halfX: 25, halfY: 18 };
-
-function terrainAt(x, y) {
-  const d = Math.hypot(x - lake.x, y - lake.y);
-  const dent = d < lake.radius ? 40 * Math.cos((d / lake.radius) * (Math.PI / 2)) ** 2 : 0;
-  const t = Math.min(Math.max((d - 1.6 * lake.radius) / (0.8 * lake.radius), 0), 1);
-  const height = shelf + (tilt(x) - shelf) * t * t * (3 - 2 * t) + hill(x, y) - dent;
-  const wet = d < 1.5 * lake.radius && height < level;
-  return { height, wet, depth: wet ? level - height : 0 };
+function frameOf(map) {
+  const entry = TABLE.find((m) => m.id === map);
+  if (!entry?.r) throw new Error(`the map table gives map ${map} no rectangle`);
+  const [xSouth, yEast, xNorth, yWest] = entry.r;
+  return { map: entry.c, zone: 12, xNorth, xSouth, yWest, yEast };
 }
 
-/** Where the invented map's features lie, in the game's coordinates (x runs north to south, y east to west). */
-export const FEATURES = {
-  frame: { xNorth: FRAME.xNorth, xSouth: FRAME.xSouth, yWest: FRAME.yWest, yEast: FRAME.yEast },
-  lake,
-  building,
-  wet: (x, y) => terrainAt(x, y).wet,
-};
+function worldOf(map) {
+  const frame = frameOf(map);
+  const k = Math.min(1, Math.min(frame.xNorth - frame.xSouth, frame.yWest - frame.yEast) / REFERENCE_SIDE);
+  const xMid = (frame.xNorth + frame.xSouth) / 2, yMid = (frame.yWest + frame.yEast) / 2;
+  const lake = { x: xMid - 300 * k, y: yMid + 400 * k, radius: 220 * k };
+  const hill = (x, y) => 40 * Math.exp(-((x - xMid) ** 2 + (y - yMid) ** 2) / (2 * (300 * k) ** 2));
+  const tilt = (x) => 0.3 * (x - frame.xSouth);
+  const shelf = tilt(lake.x);
+  const level = shelf - 8;
+  const building = { x: xMid + 200 * k, y: yMid - 200 * k, halfX: 25 * k, halfY: 18 * k };
+  const terrainAt = (x, y) => {
+    const d = Math.hypot(x - lake.x, y - lake.y);
+    const dent = d < lake.radius ? 40 * Math.cos((d / lake.radius) * (Math.PI / 2)) ** 2 : 0;
+    const t = Math.min(Math.max((d - 1.6 * lake.radius) / (0.8 * lake.radius), 0), 1);
+    const height = shelf + (tilt(x) - shelf) * t * t * (3 - 2 * t) + hill(x, y) - dent;
+    const wet = d < 1.5 * lake.radius && height < level;
+    return { height, wet, depth: wet ? level - height : 0 };
+  };
+  return { frame, lake, building, hill, tilt, terrainAt };
+}
+
+/** Where the invented features of `map` lie, in the game's coordinates (x runs north to south, y east to west). */
+export function featuresOf(map) {
+  const { frame, lake, building, terrainAt } = worldOf(map);
+  return {
+    frame: { xNorth: frame.xNorth, xSouth: frame.xSouth, yWest: frame.yWest, yEast: frame.yEast },
+    lake,
+    building,
+    wet: (x, y) => terrainAt(x, y).wet,
+  };
+}
+
+/** The features of the first map the e2e run draws, Elwynn Forest. */
+export const FEATURES = featuresOf(1429);
 
 /** The bytes of the invented detail file for `map`; with `building: false` the same map without its building. */
 export function inventedDetail(map, { building: withBuilding = true } = {}) {
-  const columns = Math.ceil((FRAME.yWest - FRAME.yEast) / CELL) + 3;
-  const rows = Math.ceil((FRAME.xNorth - FRAME.xSouth) / CELL) + 4;
-  const grid = { columns, rows, cell: CELL, originX: FRAME.xNorth + 2 * CELL, originY: FRAME.yWest + CELL };
+  const { frame, building, hill, tilt, terrainAt } = worldOf(map);
+  const columns = Math.ceil((frame.yWest - frame.yEast) / CELL) + 3;
+  const rows = Math.ceil((frame.xNorth - frame.xSouth) / CELL) + 4;
+  const grid = { columns, rows, cell: CELL, originX: frame.xNorth + 2 * CELL, originY: frame.yWest + CELL };
   const heights = new Float64Array(columns * rows);
   const depth = new Float64Array(columns * rows);
   const water = new Uint8Array(columns * rows);
@@ -53,11 +75,11 @@ export function inventedDetail(map, { building: withBuilding = true } = {}) {
     }
   }
   const ownGrid = {
-    columns: Math.ceil((FRAME.yWest - FRAME.yEast) / OWN_CELL),
-    rows: Math.ceil((FRAME.xNorth - FRAME.xSouth) / OWN_CELL),
+    columns: Math.ceil((frame.yWest - frame.yEast) / OWN_CELL),
+    rows: Math.ceil((frame.xNorth - frame.xSouth) / OWN_CELL),
     cell: OWN_CELL,
-    originX: FRAME.xNorth - OWN_CELL / 2,
-    originY: FRAME.yWest - OWN_CELL / 2,
+    originX: frame.xNorth - OWN_CELL / 2,
+    originY: frame.yWest - OWN_CELL / 2,
   };
   const own = new Float64Array(ownGrid.columns * ownGrid.rows).fill(1);
   const bx = building.x, by = building.y, hx = building.halfX, hy = building.halfY;
@@ -76,5 +98,5 @@ export function inventedDetail(map, { building: withBuilding = true } = {}) {
     own: ownPart(ownGrid, own),
     buildings: buildingsPart(Float64Array.from(withBuilding ? tris : [])),
   };
-  return assemble(map, FRAME, parts).bytes;
+  return assemble(map, frame, parts).bytes;
 }

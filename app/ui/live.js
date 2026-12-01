@@ -13,7 +13,10 @@
 //   for (const _ of live.upload(map, part)) …   // one "level", "blur", "roofs" or "walls" message; each step of the loop is one
 //                                         // small GPU upload, so the caller may yield between steps
 //   live.finish(map);                     // after the last part: throws when a part is missing or the GPU refused one
-//   const at = live.draw(map, { width, height, u0, v0, u1, v1 });   // paints width by height device pixels of live.canvas
+//   const at = live.draw(map, { width, height, u0, v0, u1, v1, tone });   // paints width by height device pixels of live.canvas;
+//                                         // `tone` ({ lo, hi }) replaces the map's own tone range, so a neighbouring map can be toned like this one
+//   live.calmReach(map, cellsPerPixel);   // how many cells in from the map's edge the contour lines are still bent by the edge, for a
+//                                         // draw at that many grid cells per device pixel
 //   live.close(map);                      // frees the map's GPU resources (also for a map that never finished)
 //
 // The heights keep their mip levels from the second on: the shader never reads the grid's own level, because
@@ -31,6 +34,7 @@ import { GROUND, ROOF, WALL_LINE } from "./live-shaders.js";
 
 const SHAPE_LOD = 1.0;
 const CALM_LOD = 2.3;
+const CALM_REACH = 3;
 const FINE_FROM = 0.3;
 const FINE_FULL = 0.15;
 const WALL_HALF = 0.75;
@@ -245,7 +249,7 @@ export function createLive() {
     if (u.uView) gl.uniform4f(u.uView, view.col0, view.row0, view.perPixelCol, view.perPixelRow);
     if (u.uCanvas) gl.uniform2f(u.uCanvas, view.width, view.height);
     if (u.uHeightScale) gl.uniform2f(u.uHeightScale, map.ground.base, map.ground.scale);
-    if (u.uTone) gl.uniform2f(u.uTone, map.tone.lo, map.tone.hi);
+    if (u.uTone) gl.uniform2f(u.uTone, view.tone.lo, view.tone.hi);
     if (u.uCell) gl.uniform1f(u.uCell, map.ground.cell);
     if (u.uYards) gl.uniform1f(u.uYards, view.yards);
     if (u.uBlurGrid) gl.uniform3f(u.uBlurGrid, ...map.blurGrid);
@@ -280,6 +284,7 @@ export function createLive() {
     const view = {
       width,
       height,
+      tone: rect.tone ?? map.tone,
       col0: colWest + rect.u0 * cols,
       row0: rowNorth + rect.v0 * rows,
       perPixelCol,
@@ -335,9 +340,14 @@ export function createLive() {
     return { x: 0, y: gl.drawingBufferHeight - height, width, height };
   }
 
+  function calmReach(map, cellsPerPixel) {
+    const calm = Math.min(Math.max(CALM_LOD, Math.log2(Math.max(cellsPerPixel, 1e-6)) + 1.5), map.levels - 2);
+    return CALM_REACH * 2 ** Math.ceil(calm);
+  }
+
   function close(map) {
     if (!gone()) release(map);
   }
 
-  return { canvas, gl, ready, begin, upload, finish, draw, close, lost: gone, broken: () => broken, settled };
+  return { canvas, gl, ready, begin, upload, finish, draw, calmReach, close, lost: gone, broken: () => broken, settled };
 }

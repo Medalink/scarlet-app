@@ -1,7 +1,7 @@
 {
   "identifier": "default",
   "description": "Scarlet main window",
-  "windows": ["main"],
+  "windows": ["main", "copilot"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
@@ -46,6 +46,7 @@
     "allow-map-image-openmap",
     "allow-map-image-dark",
     "allow-map-detail",
+    "allow-map-neighbours",
     "allow-open-openmap-page",
     "allow-charts",
     "allow-trends",
@@ -62,6 +63,9 @@
     "allow-treasury-flow",
     "allow-treasury-banks",
     "allow-lifetime",
+    "allow-copilot",
+    "allow-open-copilot-window",
+    "allow-copilot-on-top",
     "allow-spotlight",
     "allow-set-spotlight-hotkey",
     "allow-hotkey-error",
