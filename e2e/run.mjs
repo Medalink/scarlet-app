@@ -14,7 +14,7 @@ import { AROUND } from "../app/ui/around.js";
 import { launch } from "./cdp.mjs";
 import { impactChecks } from "./impact-checks.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, writeLedger } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, LEDGER_KILLS, writeLedger } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const debugDir = (crate) => path.join(path.resolve(process.env.CARGO_TARGET_DIR || path.join(REPO, crate, "target")), "debug");
@@ -25,6 +25,17 @@ const PROBE = CHARACTERS[1].name;
 const SHOWN = { testa: TESTA.replace("-", " "), probe: PROBE.replace("-", " "), grind: GRIND.name.replace("-", " "), alt: ALT.name.replace("-", " ") };
 const OTHER_GRIND = new RegExp(SHOWN.alt);
 const OTHER_CHARACTER = new RegExp(`${SHOWN.probe}|Kobold Vermin`);
+function ledgerSite(ctx) {
+  const s = ctx.site.ledger;
+  if (!ctx.ledgerExported) {
+    fs.mkdirSync(s.home, { recursive: true });
+    writeLedger(s.wow);
+    expectEqual("exporting the ledger fixture", exportSite(ctx, s).code, 0);
+    ctx.ledgerExported = true;
+  }
+  return s;
+}
+
 const OTHER_CHARACTER_ONLY = new Set(["character", "sessions", "log", "ledger", "map", "loot", "data"]);
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -2099,9 +2110,14 @@ const CHECKS = [
 
       await click("Every epic looted");
       await app.until(`/Nothing matches this query\\./.test(${BODY}) && ${rows} === 0`, "no epic in the fixture shows the empty state");
-      await set("Quality at least", 1);
+      await set("Quality match", "false");
+      await set("Quality", 1);
       await app.until(`${rows} > 0 && !/Nothing matches/.test(${BODY})`, "common or better lists the loot");
       expectEqual("common loot rows", await app.evaluate(rows), 3);
+      const loot = (quality, exact) => ask({ ch: TESTA, subject: "loot", filters: [{ type: "min_quality", quality, exact }], group: null, sort: { by: "time", desc: true }, limit: null });
+      const [atLeastCommon, onlyCommon, atLeastUncommon, onlyEpic, atLeastEpic] = [await loot(1, false), await loot(1, true), await loot(2, false), await loot(4, true), await loot(4, false)];
+      expectEqual("exactly common and uncommon or better add up to common or better", onlyCommon.total_count + atLeastUncommon.total_count, atLeastCommon.total_count);
+      expectEqual("epic loot exactly and at least", [onlyEpic.total_count, atLeastEpic.total_count], [0, 0]);
       await set("Add filter", "item");
       await set("Item name or ID", "boar", "input");
       await app.until(`${rows} === 1 && /Chunk of Boar Meat/.test(${BODY}) && !/Linen Cloth/.test(${BODY})`, "an item filter narrows the loot");
@@ -2143,10 +2159,7 @@ const CHECKS = [
     lane: "app",
     name: "the ledger keeps a goal it cannot read in settings.json, lists it for removal and loads every other setting",
     async run(ctx) {
-      const s = ctx.site.ledger;
-      fs.mkdirSync(s.home, { recursive: true });
-      writeLedger(s.wow);
-      expectEqual("exporting the ledger fixture", exportSite(ctx, s).code, 0);
+      const s = ledgerSite(ctx);
       const query = { ch: null, subject: "deaths", filters: [], group: null, sort: { by: "time", desc: true }, limit: null };
       const newerKind = { id: "gnewer", title: "Season rank", ch: null, kind: { type: "season_rank", rank: 3 } };
       const newerFilter = { id: "gfilter", title: "Phase of the moon", ch: null, kind: { type: "count", query: { ...query, subject: "loot", filters: [{ type: "phase_of_moon", phase: 2 }] }, target: 3 } };
@@ -2177,6 +2190,58 @@ const CHECKS = [
         await app.evaluate(`[...document.querySelectorAll("#body .ld-goal")].find((g) => /Season rank/.test(g.textContent)).querySelector("button").click()`);
         await app.until(`document.querySelectorAll("#body .ld-goal").length === 2 && !/Season rank/.test(${BODY})`, "removing the goal this build cannot read lists the rest");
         expectEqual("the goals left after the removal", JSON.parse(read(file)).custom_goals.map((g) => g.id).filter((id) => id !== written.custom_goals[2].id), ["gfilter"]);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
+    name: "the ledger adds up one fights meter at the recorded rate, counts a death written twice once, counts each fact once under a grouping and reports the rows past the cut",
+    async run(ctx) {
+      const s = ledgerSite(ctx);
+      const file = path.join(s.home, "settings.json");
+      fs.writeFileSync(file, JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        const ask = (subject, rest = {}) =>
+          app.evaluate(`(async () => (await import("/bridge.js")).invoke("ledger_query", { q: ${JSON.stringify({ ch: LEDGER.name, subject, filters: [], group: null, sort: { by: "time", desc: true }, limit: null, ...rest })} }))()`);
+        const meter = (key) => ({ filters: [{ type: "meter", meter: key }] });
+
+        const fights = await ask("fights");
+        expectEqual("fights with no meter chosen: rows, total and name", [fights.rows.length, fights.total_value, fights.value_name], [2, 13050, "Damage"]);
+        expectEqual("the rate each damage fight recorded, newest first", fights.rows.map((r) => r.rate), [40, 90.5]);
+        const healing = await ask("fights", meter("h"));
+        expectEqual("fights of the healing meter: rows, total and name", [healing.rows.length, healing.total_value, healing.value_name], [2, 7200, "Healing"]);
+        expectEqual("the healing rates", healing.rows.map((r) => r.rate), [60, 12]);
+        const byDay = await ask("fights", { group: "day" });
+        expectEqual("fights grouped by day: one day at the time-weighted rate", [byDay.rows.length, byDay.rows[0].rate, byDay.total_value], [1, 65.25, 13050]);
+
+        const loot = (quality, exact) => ask("loot", { filters: [{ type: "min_quality", quality, exact }] }).then((r) => r.total_count);
+        expectEqual(
+          "loot of an epic and a common: epic exactly, epic at least, common exactly, common at least, uncommon exactly",
+          [await loot(4, true), await loot(4, false), await loot(1, true), await loot(1, false), await loot(2, true)],
+          [1, 1, 1, 2, 0],
+        );
+
+        const deaths = await ask("deaths");
+        expectEqual("a death the addon wrote twice, and another death", [deaths.rows.length, deaths.total_count], [2, 2]);
+
+        const runs = await ask("runs");
+        const byMember = await ask("runs", { group: "member" });
+        const bram = await ask("runs", { group: "member", filters: [{ type: "member", member: "Bram" }] });
+        expectEqual("runs grouped by member count each run once", [byMember.total_count, byMember.total_value], [runs.total_count, runs.total_value]);
+        expectEqual("a run of four members is four rows and one run", [bram.rows.length, bram.total_count], [4, 1]);
+
+        const allKills = LEDGER_KILLS + 1;
+        const kills = await ask("kills", { limit: 5000 });
+        expectEqual("kills past the cut: rows shown, rows, total", [kills.rows.length, kills.rows_total, kills.total_count], [5000, allKills, allKills]);
+        const shown = await ask("kills");
+        expectEqual("kills with the default cut", [shown.rows.length, shown.rows_total], [500, allKills]);
+        const creatures = await ask("kills", { group: "creature", limit: 1 });
+        expectEqual("a grouping with one row shown", [creatures.rows.length, creatures.rows_total, creatures.total_count], [1, 2, allKills]);
         expectEqual("exceptions, console errors and failed requests", app.problems, []);
       } finally {
         if ((await app.close()) === 3) ctx.breach = true;

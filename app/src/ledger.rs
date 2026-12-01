@@ -4,9 +4,10 @@ use crate::commands::{blocking, with_store};
 use crate::session_groups::{self, SessionMode};
 use crate::store::{Row as Event, Store};
 use chrono::{Datelike, Local, NaiveDate, TimeZone};
-use scarlet::events::name_key;
+use scarlet::events::{Deaths, environmental_killer, name_key};
+use scarlet::overview::{Ev, repair_transfers};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tauri::AppHandle;
 
 const FACT_ROWS: usize = 500;
@@ -14,14 +15,15 @@ const MOST_ROWS: usize = 5000;
 const OPTIONS_SHOWN: usize = 200;
 const DEATH_RECAP_MS: i64 = 15_000;
 const QUALITIES: [&str; 6] = ["poor", "common", "uncommon", "rare", "epic", "legendary"];
-const METERS: [(&str, &str); 6] = [
-    ("d", "Damage done"),
-    ("h", "Healing done"),
-    ("t", "Damage taken"),
-    ("a", "Absorbs"),
-    ("i", "Interrupts"),
-    ("x", "Dispels"),
+const METERS: [(&str, &str, &str); 6] = [
+    ("d", "Damage done", "Damage"),
+    ("h", "Healing done", "Healing"),
+    ("t", "Damage taken", "Damage taken"),
+    ("a", "Absorbs", "Absorbed"),
+    ("i", "Interrupts", "Interrupts"),
+    ("x", "Dispels", "Dispels"),
 ];
+const DEFAULT_METER: &str = "d";
 
 /// What a query is about: one table of the history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,16 +199,41 @@ impl Subject {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Filter {
-    Item { text: String },
-    MinQuality { quality: i64 },
-    Creature { text: String },
-    Zone { zone: String },
-    Member { member: String },
-    Environmental { kind: String },
-    Meter { meter: String },
-    Level { min: Option<i64>, max: Option<i64> },
-    Dates { from: Option<i64>, to: Option<i64> },
-    MinCount { count: i64 },
+    Item {
+        text: String,
+    },
+    /// Loot of this quality or better, or of exactly this quality; an item with no quality on record never matches.
+    MinQuality {
+        quality: i64,
+        #[serde(default)]
+        exact: bool,
+    },
+    Creature {
+        text: String,
+    },
+    Zone {
+        zone: String,
+    },
+    Member {
+        member: String,
+    },
+    Environmental {
+        kind: String,
+    },
+    Meter {
+        meter: String,
+    },
+    Level {
+        min: Option<i64>,
+        max: Option<i64>,
+    },
+    Dates {
+        from: Option<i64>,
+        to: Option<i64>,
+    },
+    MinCount {
+        count: i64,
+    },
 }
 
 impl Filter {
@@ -265,13 +292,13 @@ pub enum Row {
         text: String,
         count: i64,
         value: i64,
-        rate: i64,
+        rate: f64,
     },
     Group {
         label: String,
         count: i64,
         value: i64,
-        rate: i64,
+        rate: f64,
         first: i64,
         last: i64,
     },
@@ -280,10 +307,13 @@ pub enum Row {
 #[derive(Serialize)]
 pub struct LedgerResult {
     pub rows: Vec<Row>,
+    /// How many rows the question has, before the first `limit` of them were kept.
     pub rows_total: usize,
     pub total_count: i64,
     pub total_value: i64,
     pub value_kind: ValueKind,
+    /// What the value is called when it depends on the query: the meter a fights query adds up.
+    pub value_name: Option<&'static str>,
 }
 
 #[derive(Serialize, Default)]
@@ -298,7 +328,7 @@ pub struct Options {
 #[derive(Serialize)]
 pub struct Schema {
     subjects: &'static [SubjectSpec],
-    meters: Vec<[&'static str; 2]>,
+    meters: Vec<[&'static str; 3]>,
     qualities: &'static [&'static str],
 }
 
@@ -364,6 +394,7 @@ struct Raw {
     count: i64,
     value: i64,
     secs: i64,
+    rate: f64,
     tag: u32,
     env: u32,
     members: Vec<u32>,
@@ -383,7 +414,7 @@ struct Plan {
     members: Vec<String>,
     environmental: Vec<String>,
     meters: Vec<String>,
-    min_quality: i64,
+    qualities: Vec<(i64, bool)>,
     level: (i64, i64),
     dates: (i64, i64),
     min_count: i64,
@@ -398,7 +429,7 @@ impl Plan {
             members: Vec::new(),
             environmental: Vec::new(),
             meters: Vec::new(),
-            min_quality: i64::MIN,
+            qualities: Vec::new(),
             level: (i64::MIN, i64::MAX),
             dates: (i64::MIN, i64::MAX),
             min_count: 0,
@@ -409,7 +440,7 @@ impl Plan {
             }
             match filter {
                 Filter::Item { text } => plan.items.push(text.trim().to_lowercase()),
-                Filter::MinQuality { quality } => plan.min_quality = plan.min_quality.max(*quality),
+                Filter::MinQuality { quality, exact } => plan.qualities.push((*quality, *exact)),
                 Filter::Creature { text } => plan.creatures.push(text.trim().to_lowercase()),
                 Filter::Zone { zone } => plan.zones.push(zone.trim().to_lowercase()),
                 Filter::Member { member } => plan.members.push(member.trim().to_lowercase()),
@@ -428,7 +459,18 @@ impl Plan {
                 Filter::MinCount { count } => plan.min_count = plan.min_count.max(*count),
             }
         }
+        if spec.key == Subject::Fights && plan.meters.is_empty() {
+            plan.meters.push(DEFAULT_METER.to_string());
+        }
         plan
+    }
+
+    fn value_name(&self, spec: &SubjectSpec) -> Option<&'static str> {
+        if spec.key != Subject::Fights {
+            return None;
+        }
+        let meter = self.meters.first()?;
+        METERS.iter().find(|m| m.0 == meter).map(|m| m.2)
     }
 }
 
@@ -455,8 +497,24 @@ fn day_label(day: i32) -> String {
         .map_or_else(String::new, |d| d.format("%Y-%m-%d").to_string())
 }
 
-fn rate(value: i64, secs: i64) -> i64 {
-    if secs > 0 { value / secs } else { 0 }
+fn per_second(value: i64, secs: i64) -> f64 {
+    if secs > 0 {
+        value as f64 / secs as f64
+    } else {
+        0.0
+    }
+}
+
+fn recorded(f: &[String], i: usize) -> Option<f64> {
+    field(f, i)
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+}
+
+fn by_rate(rate: f64) -> i64 {
+    (rate * 100.0).round() as i64
 }
 
 struct Pass<'a> {
@@ -469,6 +527,9 @@ struct Pass<'a> {
     raws: Vec<Raw>,
     quality: HashMap<i64, i64>,
     state: Vec<CharState>,
+    gates: Vec<Deaths>,
+    moved: Vec<HashMap<usize, i64>>,
+    seen: Vec<usize>,
     joined: Vec<(i64, u32, u32)>,
     runs: Vec<(i64, i64)>,
 }
@@ -492,6 +553,9 @@ impl<'a> Pass<'a> {
             raws: Vec::new(),
             quality: HashMap::new(),
             state: vec![CharState::default(); st.chars.len()],
+            gates: Vec::new(),
+            moved: Vec::new(),
+            seen: Vec::new(),
             joined: Vec::new(),
             runs: Vec::new(),
         })
@@ -499,12 +563,37 @@ impl<'a> Pass<'a> {
 
     fn walk(&mut self) {
         let st = self.st;
+        match self.spec.key {
+            Subject::Deaths => self.gates.resize_with(st.chars.len(), Deaths::default),
+            Subject::Money => self.find_transfers(),
+            _ => {}
+        }
         for event in &st.events {
             self.read(event);
         }
         if self.spec.key == Subject::Runs {
             self.read_runs();
         }
+    }
+
+    fn find_transfers(&mut self) {
+        let st = self.st;
+        let own = st.own_names();
+        let mut lines: Vec<Vec<Ev<'_>>> = vec![Vec::new(); st.chars.len()];
+        for event in &st.events {
+            if self.scope.is_some_and(|c| c != event.ch) {
+                continue;
+            }
+            if let Some(list) = lines.get_mut(event.ch as usize) {
+                list.push((event.ms, event.code.as_str(), event.fields.as_slice()));
+            }
+        }
+        self.moved = lines
+            .iter()
+            .zip(&st.chars)
+            .map(|(list, me)| repair_transfers(list, me, &own))
+            .collect();
+        self.seen = vec![0; st.chars.len()];
     }
 
     fn push(&mut self, event: &Event, mut raw: Raw) -> Option<usize> {
@@ -533,6 +622,10 @@ impl<'a> Pass<'a> {
             return;
         }
         let at = event.ch as usize;
+        let line = self.seen.get_mut(at).map(|n| {
+            *n += 1;
+            *n - 1
+        });
         match code {
             "Z" => {
                 let zone = self.strings.intern(field(f, 4));
@@ -579,6 +672,9 @@ impl<'a> Pass<'a> {
                 }
             }
             (Subject::Deaths, "D") => {
+                if !self.gates.get_mut(at).is_some_and(|g| g.died(event.ms)) {
+                    return;
+                }
                 let made = self.push(
                     event,
                     Raw {
@@ -593,9 +689,10 @@ impl<'a> Pass<'a> {
             (Subject::Deaths, "DR") => self.read_blow(event),
             (Subject::Fights, "DM") => {
                 let total = int(f, 1).unwrap_or(0);
+                let said = recorded(f, 2).filter(|p| *p > 0.0);
                 let mut secs = int(f, 3).unwrap_or(0);
                 if secs == 0 {
-                    secs = int(f, 2).filter(|p| *p > 0).map_or(0, |p| total / p);
+                    secs = said.map_or(0, |p| (total as f64 / p).round() as i64);
                 }
                 let tag = self.strings.intern(&field(f, 0).to_lowercase());
                 self.push(
@@ -603,6 +700,7 @@ impl<'a> Pass<'a> {
                     Raw {
                         value: total,
                         secs,
+                        rate: said.unwrap_or_else(|| per_second(total, secs)),
                         count: 1,
                         tag,
                         ..Raw::default()
@@ -631,7 +729,10 @@ impl<'a> Pass<'a> {
                 }
             }
             (Subject::Money, "M") => {
-                let net = int(f, 0).unwrap_or(0) - int(f, 1).unwrap_or(0);
+                let moved = int(f, 1)
+                    .filter(|t| *t != 0)
+                    .or_else(|| line.and_then(|i| self.moved.get(at)?.get(&i).copied()));
+                let net = int(f, 0).unwrap_or(0) - moved.unwrap_or(0);
                 if net != 0 {
                     self.push(
                         event,
@@ -662,6 +763,18 @@ impl<'a> Pass<'a> {
 
     fn read_blow(&mut self, event: &Event) {
         let f = event.fields.as_slice();
+        if field(f, 4) != "1" {
+            return;
+        }
+        let named = environmental_killer(f).is_some() || !matches!(field(f, 2), "" | "?");
+        if named
+            && !self
+                .gates
+                .get_mut(event.ch as usize)
+                .is_some_and(|g| g.killing_blow(event.ms))
+        {
+            return;
+        }
         let Some((at, died)) = self
             .state
             .get(event.ch as usize)
@@ -669,7 +782,7 @@ impl<'a> Pass<'a> {
         else {
             return;
         };
-        if field(f, 4) != "1" || event.ms - died > DEATH_RECAP_MS {
+        if event.ms - died > DEATH_RECAP_MS {
             return;
         }
         let killer = self.strings.intern(field(f, 2));
@@ -692,10 +805,14 @@ impl<'a> Pass<'a> {
         self.joined.sort_by_key(|j| j.0);
         for g in &groups {
             let chars = g.chars();
+            let from = self.joined.partition_point(|j| j.0 < g.from);
+            let to = self.joined.partition_point(|j| j.0 <= g.to);
             let mut members: Vec<u32> = self
                 .joined
+                .get(from..to)
+                .unwrap_or_default()
                 .iter()
-                .filter(|j| j.0 >= g.from && j.0 <= g.to && chars.contains(&j.1))
+                .filter(|j| chars.contains(&j.1))
                 .map(|j| j.2)
                 .collect();
             members.sort_by(|a, b| self.strings.get(*a).cmp(self.strings.get(*b)));
@@ -715,7 +832,6 @@ impl<'a> Pass<'a> {
                 zone,
                 count: 1,
                 value: g.played(),
-                secs: g.played(),
                 members,
                 ..Raw::default()
             });
@@ -763,13 +879,14 @@ impl<'a> Pass<'a> {
         if plan.zones.iter().any(|z| *z != zone) {
             return false;
         }
-        if plan.min_quality > i64::MIN
-            && self
-                .quality
-                .get(&raw.id)
-                .is_none_or(|q| *q < plan.min_quality)
-        {
-            return false;
+        if !plan.qualities.is_empty() {
+            let have = self.quality.get(&raw.id);
+            let fits = |(want, exact): &(i64, bool)| {
+                have.is_some_and(|q| if *exact { q == want } else { q >= want })
+            };
+            if !plan.qualities.iter().all(fits) {
+                return false;
+            }
         }
         for text in &plan.items {
             let named = self.names.shown('i', raw.id).to_lowercase();
@@ -891,9 +1008,20 @@ enum Key {
 struct Bucket {
     count: i64,
     value: i64,
-    secs: i64,
+    weight: f64,
+    rated: f64,
     first: i64,
     last: i64,
+}
+
+impl Bucket {
+    fn rate(&self) -> f64 {
+        if self.weight > 0.0 {
+            self.rated / self.weight
+        } else {
+            0.0
+        }
+    }
 }
 
 impl Pass<'_> {
@@ -980,6 +1108,7 @@ fn empty(subject: Subject) -> LedgerResult {
         total_count: 0,
         total_value: 0,
         value_kind: subject.spec().value,
+        value_name: None,
     }
 }
 
@@ -990,19 +1119,18 @@ pub fn run(st: &Store, q: &Query) -> LedgerResult {
     };
     let by = q.group.filter(|g| pass.spec.groups.contains(g));
     let raws = std::mem::take(&mut pass.raws);
-    let (mut rows, total_count, total_value) = match by {
-        Some(by) => grouped(&mut pass, &raws, &kept, by, &plan, q.sort),
-        None => facts(&mut pass, &raws, &kept, q.sort),
-    };
-    let rows_total = rows.len();
     let cap = q.limit.unwrap_or(FACT_ROWS).clamp(1, MOST_ROWS);
-    rows.truncate(cap);
+    let answer = match by {
+        Some(by) => grouped(&mut pass, &raws, &kept, by, &plan, q.sort, cap),
+        None => facts(&mut pass, &raws, &kept, q.sort, cap),
+    };
     LedgerResult {
-        rows,
-        rows_total,
-        total_count,
-        total_value,
+        rows: answer.rows,
+        rows_total: answer.rows_total,
+        total_count: answer.count,
+        total_value: answer.value,
         value_kind: pass.spec.value,
+        value_name: plan.value_name(pass.spec),
     }
 }
 
@@ -1014,20 +1142,27 @@ fn sorted<T>(rows: &mut [T], sort: Sort, key: impl Fn(&T, SortBy) -> (i64, i64))
     });
 }
 
-fn facts(pass: &mut Pass<'_>, raws: &[Raw], kept: &[usize], sort: Sort) -> (Vec<Row>, i64, i64) {
+struct Answer {
+    rows: Vec<Row>,
+    rows_total: usize,
+    count: i64,
+    value: i64,
+}
+
+fn facts(pass: &mut Pass<'_>, raws: &[Raw], kept: &[usize], sort: Sort, cap: usize) -> Answer {
     let mut chosen: Vec<&Raw> = kept.iter().filter_map(|i| raws.get(*i)).collect();
-    let total_count = chosen.iter().map(|r| r.count).sum();
-    let total_value = chosen.iter().map(|r| r.value).sum();
+    let count = chosen.iter().map(|r| r.count).sum();
+    let value = chosen.iter().map(|r| r.value).sum();
     sorted(&mut chosen, sort, |r, by| match by {
         SortBy::Count => (r.count, r.ms),
         SortBy::Value => (r.value, r.ms),
-        SortBy::PerSecond => (rate(r.value, r.secs), r.ms),
+        SortBy::PerSecond => (by_rate(r.rate), r.ms),
         SortBy::Time => (r.ms, 0),
     });
-    let shown = chosen.len().min(MOST_ROWS);
+    let rows_total = chosen.len();
     let rows = chosen
         .into_iter()
-        .take(shown)
+        .take(cap)
         .map(|raw| {
             let zone = pass.strings.get(raw.zone).to_string();
             Row::Fact {
@@ -1037,11 +1172,16 @@ fn facts(pass: &mut Pass<'_>, raws: &[Raw], kept: &[usize], sort: Sort) -> (Vec<
                 text: pass.text(raw),
                 count: raw.count,
                 value: raw.value,
-                rate: rate(raw.value, raw.secs),
+                rate: raw.rate,
             }
         })
         .collect();
-    (rows, total_count, total_value)
+    Answer {
+        rows,
+        rows_total,
+        count,
+        value,
+    }
 }
 
 fn grouped(
@@ -1051,9 +1191,11 @@ fn grouped(
     by: GroupBy,
     plan: &Plan,
     sort: Sort,
-) -> (Vec<Row>, i64, i64) {
+    cap: usize,
+) -> Answer {
     let mut buckets: HashMap<Key, Bucket> = HashMap::new();
     for raw in kept.iter().filter_map(|i| raws.get(*i)) {
+        let weight = if raw.secs > 0 { raw.secs as f64 } else { 1.0 };
         for key in pass.keys(raw, by) {
             let b = buckets.entry(key).or_insert_with(|| Bucket {
                 first: raw.ms,
@@ -1062,7 +1204,10 @@ fn grouped(
             });
             b.count += raw.count;
             b.value += raw.value;
-            b.secs += raw.secs;
+            if raw.rate > 0.0 {
+                b.weight += weight;
+                b.rated += raw.rate * weight;
+            }
             b.first = b.first.min(raw.ms);
             b.last = b.last.max(raw.ms);
         }
@@ -1071,27 +1216,39 @@ fn grouped(
         .into_iter()
         .filter(|(_, b)| b.count >= plan.min_count)
         .collect();
-    let total_count = rows.iter().map(|(_, b)| b.count).sum();
-    let total_value = rows.iter().map(|(_, b)| b.value).sum();
+    let shown: HashSet<Key> = rows.iter().map(|(key, _)| *key).collect();
+    let (mut count, mut value) = (0, 0);
+    for raw in kept.iter().filter_map(|i| raws.get(*i)) {
+        if pass.keys(raw, by).iter().any(|key| shown.contains(key)) {
+            count += raw.count;
+            value += raw.value;
+        }
+    }
     sorted(&mut rows, sort, |(_, b), by| match by {
         SortBy::Count => (b.count, b.last),
         SortBy::Value => (b.value, b.last),
-        SortBy::PerSecond => (rate(b.value, b.secs), b.last),
+        SortBy::PerSecond => (by_rate(b.rate()), b.last),
         SortBy::Time => (b.last, 0),
     });
+    let rows_total = rows.len();
     let rows = rows
         .into_iter()
-        .take(MOST_ROWS)
+        .take(cap)
         .map(|(key, b)| Row::Group {
             label: pass.label(key, by),
             count: b.count,
             value: b.value,
-            rate: rate(b.value, b.secs),
+            rate: b.rate(),
             first: b.first,
             last: b.last,
         })
         .collect();
-    (rows, total_count, total_value)
+    Answer {
+        rows,
+        rows_total,
+        count,
+        value,
+    }
 }
 
 /// What `q` adds up to and when the running total first reached `target`; groupings and limits are ignored.

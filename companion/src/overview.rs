@@ -1383,7 +1383,9 @@ fn is_own(who: &str, me: &str, own: &[String]) -> bool {
     })
 }
 
-fn repair_transfers(evs: &[Ev], me: &str, own: &[String]) -> HashMap<usize, i64> {
+/// The money one character sent to or got from the player's other characters by mail or trade, for the `M` lines
+/// that did not record it: the index of the line in `evs` and the copper that moved.
+pub fn repair_transfers(evs: &[Ev], me: &str, own: &[String]) -> HashMap<usize, i64> {
     let mut moves: Vec<(i64, i64)> = Vec::new();
     for &(ms, code, f) in evs {
         let who = f.get(1).map(String::as_str).unwrap_or("");

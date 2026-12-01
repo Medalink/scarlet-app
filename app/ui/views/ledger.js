@@ -11,6 +11,7 @@ const QUALITY_TEXT = /^(.*) \((poor|common|uncommon|rare|epic|legendary)\)$/;
 const GROUP_NAMES = { item: "Item", creature: "Creature", zone: "Zone", day: "Day", run: "Run", member: "Member", killer: "Killer" };
 const VALUE_NAMES = { copper: "Money", xp: "Experience", damage: "Damage", seconds: "Duration", count: "Count" };
 const SORT_NAMES = { time: "Time", count: "Count", per_second: "Per second" };
+const rateText = (v) => (v >= 100 ? num(Math.round(v)) : v.toFixed(1));
 const VALUE_HTML = { copper: (v) => moneyHtml(v), xp: (v) => `${num(v)} XP`, damage: num, seconds: dur, count: num };
 const TARGET_UNITS = {
   count: { label: "Target", mult: 1 },
@@ -21,7 +22,7 @@ const TARGET_UNITS = {
 };
 
 const PRESETS = [
-  { label: "Every epic looted", subject: "loot", filters: [{ type: "min_quality", quality: 4 }] },
+  { label: "Every epic looted", subject: "loot", filters: [{ type: "min_quality", quality: 4, exact: true }] },
   { label: "Every fall-damage death", subject: "deaths", filters: [{ type: "environmental", kind: "Falling" }] },
   { label: "Top 20 fights by DPS", subject: "fights", filters: [{ type: "meter", meter: "d" }], sort: { by: "per_second", desc: true }, limit: 20 },
   { label: "Runs grouped by member", subject: "runs", group: "member", sort: { by: "count", desc: true } },
@@ -38,7 +39,9 @@ const optionsFor = new Map();
 
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const specOf = () => schema.subjects.find((s) => s.key === model.subject);
-const sortName = (by, spec) => (by === "value" ? VALUE_NAMES[spec.value] : SORT_NAMES[by]);
+const meterNoun = () => schema.meters.find((m) => m[0] === (model.filters.find((f) => f.type === "meter")?.meter ?? "d"))?.[2];
+const valueName = (spec, result) => result?.value_name ?? (spec.key === "fights" ? meterNoun() : null) ?? VALUE_NAMES[spec.value];
+const sortName = (by, spec) => (by === "value" ? valueName(spec) : SORT_NAMES[by]);
 const dayStart = (text) => new Date(`${text}T00:00:00`).getTime();
 const dayEnd = (text) => new Date(`${text}T23:59:59.999`).getTime();
 const dayText = (ms) => {
@@ -124,9 +127,12 @@ function dateControl(f, key, end, label, onChange) {
 const FILTER_UI = {
   item: { label: "Item", blank: { text: "" }, draw: (f, c) => [textControl(f, "text", "Item name or ID", c.changed)] },
   min_quality: {
-    label: "Quality at least",
-    blank: { quality: 2 },
-    draw: (f, c) => [pickControl(f, "quality", c.schema.qualities.map((q, i) => [i, cap(q)]), c.changed, { numeric: true, label: "Quality at least" })],
+    label: "Quality",
+    blank: { quality: 2, exact: false },
+    draw: (f, c) => [
+      pickControl(f, "exact", [["false", "At least"], ["true", "Exactly"]], () => ((f.exact = f.exact === "true" || f.exact === true), c.changed()), { label: "Quality match" }),
+      pickControl(f, "quality", c.schema.qualities.map((q, i) => [i, cap(q)]), c.changed, { numeric: true, label: "Quality" }),
+    ],
   },
   creature: { label: "Creature", blank: { text: "" }, draw: (f, c) => [textControl(f, "text", "Creature name", c.changed, c.opts.creatures.concat(c.opts.killers))] },
   zone: { label: "Zone", blank: { zone: "" }, draw: (f, c) => [pickControl(f, "zone", c.opts.zones.map((z) => [z, z]), c.changed, { blank: "Choose a zone", label: "Zone" })] },
@@ -136,7 +142,7 @@ const FILTER_UI = {
     blank: { kind: "" },
     draw: (f, c) => [pickControl(f, "kind", c.opts.environmental.map((k) => [k, k]), c.changed, { blank: "Choose a cause", label: "Cause" })],
   },
-  meter: { label: "Meter", blank: { meter: "d" }, draw: (f, c) => [pickControl(f, "meter", c.schema.meters, c.changed, { label: "Meter" })] },
+  meter: { label: "Meter", blank: { meter: "d" }, draw: (f, c) => [pickControl(f, "meter", c.schema.meters, c.redraw, { label: "Meter" })] },
   level: { label: "Level", blank: { min: null, max: null }, draw: (f, c) => [numberControl(f, "min", "From", c.changed), numberControl(f, "max", "To", c.changed)] },
   dates: {
     label: "Dates",
@@ -171,13 +177,14 @@ function setSubject(subject) {
   model.filters = model.filters.filter((f) => f.type in FILTER_UI && spec.filters.includes(f.type));
   if (!spec.groups.includes(model.group)) model.group = model.minCount = null;
   if (!spec.sorts.includes(model.sort.by)) model.sort = { by: "time", desc: true };
+  if (subject === "fights" && !model.filters.some((f) => f.type === "meter")) model.filters.push({ type: "meter", meter: "d" });
 }
 
 const GOAL_KINDS = {
   count: { label: "Count", unit: () => TARGET_UNITS.count, build: (f) => ({ type: "count", query: pinnedQuery(), target: Math.round(f.target) }) },
   sum: {
     label: "Sum",
-    unit: () => TARGET_UNITS[specOf().value],
+    unit: () => ({ ...TARGET_UNITS[specOf().value], label: specOf().key === "fights" ? meterNoun() : TARGET_UNITS[specOf().value].label }),
     build: (f, unit) => ({ type: "sum", query: pinnedQuery(), target: Math.round(f.target * unit.mult) }),
   },
   net_worth: { label: "Net worth", unit: () => TARGET_UNITS.copper, build: (f, unit) => ({ type: "net_worth", target_copper: Math.round(f.target * unit.mult) }) },
@@ -240,17 +247,18 @@ function quality(text) {
 function resultTable(result) {
   const grouped = result.rows[0]?.kind === "group";
   const kind = result.value_kind;
+  const valueLabel = valueName(specOf(), result);
   const showValue = kind !== "count";
   const showRate = result.rows.some((r) => r.rate > 0);
   const showCount = grouped || result.rows.some((r) => r.count !== 1);
   const showWho = !grouped && !state.ch;
   const value = VALUE_HTML[kind];
   const head = grouped
-    ? [[GROUP_NAMES[model.group], ""], ["Count", "num"], ...(showValue ? [[VALUE_NAMES[kind], "num"]] : []), ...(showRate ? [["Per second", "num"]] : []), ["First", "gap"], ["Last", ""]]
-    : [["Time", ""], ...(showWho ? [["Character", ""]] : []), ["Entry", ""], ["Zone", ""], ...(showCount ? [["Count", "num"]] : []), ...(showValue ? [[VALUE_NAMES[kind], "num"]] : []), ...(showRate ? [["Per second", "num"]] : [])];
+    ? [[GROUP_NAMES[model.group], ""], ["Count", "num"], ...(showValue ? [[valueLabel, "num"]] : []), ...(showRate ? [["Per second", "num"]] : []), ["First", "gap"], ["Last", ""]]
+    : [["Time", ""], ...(showWho ? [["Character", ""]] : []), ["Entry", ""], ["Zone", ""], ...(showCount ? [["Count", "num"]] : []), ...(showValue ? [[valueLabel, "num"]] : []), ...(showRate ? [["Per second", "num"]] : [])];
   const cells = (r) =>
     grouped
-      ? [[esc(r.label), ""], [num(r.count), "num"], ...(showValue ? [[value(r.value), "num"]] : []), ...(showRate ? [[r.rate > 0 ? value(r.rate) : "", "num"]] : []), [dayTime(r.first), "gap dim"], [dayTime(r.last), "dim"]]
+      ? [[esc(r.label), ""], [num(r.count), "num"], ...(showValue ? [[value(r.value), "num"]] : []), ...(showRate ? [[r.rate > 0 ? rateText(r.rate) : "", "num"]] : []), [dayTime(r.first), "gap dim"], [dayTime(r.last), "dim"]]
       : [
           [dayTime(r.ms), "dim"],
           ...(showWho ? [[esc(displayName(r.who)), "dim"]] : []),
@@ -258,7 +266,7 @@ function resultTable(result) {
           [esc(r.zone), "dim"],
           ...(showCount ? [[num(r.count), "num"]] : []),
           ...(showValue ? [[value(r.value), "num"]] : []),
-          ...(showRate ? [[r.rate > 0 ? value(r.rate) : "", "num"]] : []),
+          ...(showRate ? [[r.rate > 0 ? rateText(r.rate) : "", "num"]] : []),
         ];
   const table = el("table");
   table.innerHTML = `<thead><tr>${head.map(([h, c]) => `<th class="${c}">${h}</th>`).join("")}</tr></thead><tbody>${result.rows
@@ -392,7 +400,15 @@ export async function render(body) {
   async function drawBuilder() {
     await loadOptions();
     const spec = specOf();
-    const ctx = { schema, opts: optionsNow(), changed: schedule };
+    const ctx = {
+      schema,
+      opts: optionsNow(),
+      changed: schedule,
+      redraw: async () => {
+        await drawBuilder();
+        run();
+      },
+    };
     builder.innerHTML = "";
     builder.append(elText("h3", "", "Query"));
 
@@ -522,7 +538,7 @@ export async function render(body) {
       return;
     }
     const list = [tile("Rows", num(result.rows_total)), tile(model.group ? "Total count" : "Total", num(result.total_count))];
-    if (spec.value !== "count") list.push(tile(`Total ${VALUE_NAMES[spec.value].toLowerCase()}`, VALUE_HTML[spec.value](result.total_value)));
+    if (spec.value !== "count") list.push(tile(`Total ${valueName(spec, result).toLowerCase()}`, VALUE_HTML[spec.value](result.total_value)));
     results.append(tiles(list, list.length), resultTable(result));
     if (result.rows_total > result.rows.length) results.append(elText("div", "note-line", `Showing the first ${num(result.rows.length)} of ${num(result.rows_total)} rows.`));
   }
