@@ -2033,8 +2033,8 @@ const SHOTS_RUN = 175;
 const twoDigits = (n) => String(n).padStart(2, "0");
 
 /** The name the client gives a screenshot taken `at` seconds into `SHOTS`, from the local clock. */
-export const shotFile = (at, ext) => {
-  const d = new Date((SHOTS_START + at) * 1000);
+export const shotFile = (at, ext, start = SHOTS_START) => {
+  const d = new Date((start + at) * 1000);
   return `WoWScrnShot_${twoDigits(d.getMonth() + 1)}${twoDigits(d.getDate())}${twoDigits(d.getFullYear() % 100)}_${twoDigits(d.getHours())}${twoDigits(d.getMinutes())}${twoDigits(d.getSeconds())}.${ext}`;
 };
 
@@ -2220,4 +2220,67 @@ export function writeShare(wow) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, savedVariables(CLEARED, null));
   return wow;
+}
+
+const JOURNEY_START = new Date(2026, 10, 23, 12).getTime() / 1000;
+const JOURNEY_RUN = 120;
+const journeyShot = (at, ext) => shotFile(at, ext, JOURNEY_START);
+
+const journeySession = () =>
+  session(JOURNEY_START, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 1, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 1, 3600, 0, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    ...walk(5, ELWYNN, [[4210, 6580, 0], [4260, 6620, 14], [4320, 6660, 13], [4390, 6700, 13], [4450, 6760, 12], [4510, 6830, 12], [4600, 6880, 11], [4700, 6900, 10], [4800, 6860, 9], [4880, 6800, 8], [4940, 6700, 7]]),
+    [22, "L", 2],
+    [23, "SS", journeyShot(23, "png"), "", "lv"],
+    [32, "D"],
+    [32, "DL", ELWYNN, 4800, 6860],
+    [32, ...hit(1, { amount: 300, source: "Defias Thug", over: 5, hp: 0, kind: "c", level: 5, rank: "normal", hits: 1, event: "SWING_DAMAGE", flags: "ad", npc: 38 })],
+    [42, "B", 2001, "Foreman Ashgrove"],
+    [43, "SS", journeyShot(43, "png"), "", "bk"],
+    [58, "Z", WESTFALL, 0, "none", 0, "Westfall", "Sentinel Hill"],
+    ...walk(60, WESTFALL, [[5650, 4760, 0], [5600, 4900, 1], [5520, 5050, 2], [5420, 5200, 3], [5300, 5300, 3], [5180, 5280, 4], [5080, 5160, 5], [5020, 5000, 6], [5100, 4860, 7], [5240, 4780, 8]]),
+    [70, "IN", 2802, "Fixture Blade of Embers"],
+    [70, "IQ", 2802, 4],
+    [70, "O", 2802, 1, 0, "", ""],
+    [71, "SS", journeyShot(71, "jpg"), "", "ep"],
+    [88, "PN", WESTFALL, 5080, 5160, 82, 113, 40, "Lookout over the farm"],
+    [JOURNEY_RUN, "ES"],
+  ]);
+
+/** A character whose recorded path crosses Elwynn Forest into Westfall with a level-up, a death, a boss kill, an epic item and a pin; the death has no screenshot, the pin none of its own. */
+export const JOURNEY = { name: "Trail-Lane", account: "E2EJOURNEY", sessions: [journeySession()] };
+
+/** A character with a session and a level-up but no path points, so it has no journey. */
+export const NO_PATH = {
+  name: "Still-Lane",
+  account: "E2ESTILL",
+  sessions: [
+    session(JOURNEY_START + 3600, [
+      [0, "S", "1.15.8", "MAGE", "Gnome", 3, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 1, 3600, 0, 60],
+      [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+      [20, "L", 4],
+      [60, "ES"],
+    ]),
+  ],
+};
+
+/**
+ * Writes a World of Warcraft folder that holds `JOURNEY`, `NO_PATH` and the pictures for the level-up, the boss kill
+ * and the epic item. Returns their names in that order.
+ */
+export function writeJourney(wow) {
+  for (const who of [JOURNEY, NO_PATH]) {
+    const file = savedVariablesPath(wow, who);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, savedVariables(who, null));
+  }
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  const shots = path.join(wow, "_forever_", "Screenshots");
+  fs.mkdirSync(shots, { recursive: true });
+  const names = [journeyShot(23, "png"), journeyShot(43, "png"), journeyShot(71, "jpg")];
+  fs.writeFileSync(path.join(shots, names[0]), shotPng([40, 60, 200]));
+  fs.writeFileSync(path.join(shots, names[1]), shotPng([180, 50, 60]));
+  fs.writeFileSync(path.join(shots, names[2]), shotJpeg([60, 150, 80]));
+  return names;
 }
