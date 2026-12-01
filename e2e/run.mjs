@@ -3019,7 +3019,7 @@ const CHECKS = [
           expectEqual(`${k.kind}: the card has no error`, await app.evaluate(`${box(".share-status")}.dataset.how`), "");
           expectEqual(`${k.kind}: focus is on Copy share card`, await app.evaluate(`document.activeElement?.textContent`), "Copy share card");
           expectEqual(`${k.kind}: the backdrop switch shows only with a screenshot`, await app.evaluate(`!${box(".switch")}.hidden`), k.shot);
-          await sleep(300);
+          await app.until(`${box(".share-status")}.textContent === ""`, `${k.kind}: the card is drawn`, 5000);
           const card = await app.evaluate(sample);
           const png = Buffer.from(card.png, "base64");
           fs.writeFileSync(path.join(ctx.dir, `share-${k.kind}.png`), png);
@@ -3032,7 +3032,7 @@ const CHECKS = [
           if (!k.route && card.routeRed !== 0) throw mismatch(`${k.kind}: a card without a route draws none`, "no red samples on the map", String(card.routeRed));
           if (k.shot) {
             await app.evaluate(`${box(".switch")}.click()`);
-            await sleep(300);
+            await app.until(`${box(".switch")}.classList.contains("on")`, `${k.kind}: the backdrop switch is on`, 5000);
             const behind = await app.evaluate(sample);
             expectEqual(`${k.kind}: the screenshot as backdrop changes the card`, behind.sum !== card.sum, true);
             expectEqual(`${k.kind}: the backdrop is still 1200 by 675`, [behind.width, behind.height], [1200, 675]);
