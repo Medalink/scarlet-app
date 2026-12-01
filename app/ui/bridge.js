@@ -6,8 +6,8 @@ const bridge = window.__TAURI_INTERNALS__;
 const WEB_COMMANDS = new Set(["upload_set_enabled", "upload_set_server", "upload_link", "upload_delete_all"]);
 let linkedBefore;
 
-export async function invoke(cmd, args) {
-  const answer = await bridge.invoke(cmd, args ?? {});
+export async function invoke(cmd, args, options) {
+  const answer = await bridge.invoke(cmd, args ?? {}, options);
   let changed = WEB_COMMANDS.has(cmd);
   if (cmd === "upload_linked") {
     changed = linkedBefore !== undefined && answer !== linkedBefore;

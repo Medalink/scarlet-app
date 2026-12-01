@@ -3094,6 +3094,7 @@ dependencies = [
  "fleet-updater",
  "image",
  "minisign-verify",
+ "percent-encoding",
  "scarlet",
  "semver",
  "serde",

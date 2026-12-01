@@ -301,10 +301,16 @@ function paint(canvas, spec, parts, backdrop) {
 
 const toBlob = (canvas) => new Promise((done, fail) => canvas.toBlob((b) => (b ? done(b) : fail(new Error("The share card could not be made."))), "image/png"));
 
-/** Copies the PNG `blob` to the Windows clipboard through the app's own command. */
-export async function copyPng(blob) {
-  const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
-  await invoke("share_card_copy", { bytes });
+const pngBytes = async (blob) => new Uint8Array(await blob.arrayBuffer());
+
+async function copyPng(blob) {
+  await invoke("share_card_copy", await pngBytes(blob));
+}
+
+/** Saves the PNG `blob` into the existing `folder` as a new file for a card of `kind`; resolves the file's path. */
+export async function savePng(blob, folder, kind) {
+  const headers = { "x-share-folder": encodeURIComponent(folder), "x-share-name": encodeURIComponent(kind) };
+  return invoke("share_card_save", await pngBytes(blob), { headers });
 }
 
 let open = null;
@@ -388,8 +394,7 @@ export function shareCard(spec) {
     try {
       const folder = await invoke("browse_data", { purpose: "share" });
       if (folder) {
-        const bytes = Array.from(new Uint8Array(await (await toBlob(canvas)).arrayBuffer()));
-        const path = await invoke("share_card_save", { folder, name: built.kind, bytes });
+        const path = await savePng(await toBlob(canvas), folder, built.kind);
         say(`Saved to ${path}`, "saved");
       }
     } catch (e) {

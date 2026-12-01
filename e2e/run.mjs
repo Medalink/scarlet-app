@@ -3042,10 +3042,10 @@ const CHECKS = [
           if (k.kind === "recap" || k.kind === "dungeon") await app.screenshot(path.join(ctx.dir, `share-${k.kind}-preview.png`));
 
           const file = await app.evaluate(`(async () => {
-            const { invoke } = await import("/bridge.js");
+            const { savePng } = await import("/sharecard.js");
             const canvas = ${box(".share-canvas")};
             const blob = await new Promise((done) => canvas.toBlob(done, "image/png"));
-            return invoke("share_card_save", { folder: ${JSON.stringify(cards)}, name: ${JSON.stringify(k.kind)}, bytes: Array.from(new Uint8Array(await blob.arrayBuffer())) });
+            return savePng(blob, ${JSON.stringify(cards)}, ${JSON.stringify(k.kind)});
           })()`);
           expectMatch(`${k.kind}: the saved file's name`, path.basename(file), new RegExp(`^Scarlet-${k.kind}-\\d{8}-\\d{6}\\.png$`));
           const onDisk = fs.readFileSync(file);

@@ -2,10 +2,12 @@
 
 use crate::commands::{blocking, with_store};
 use chrono::Local;
+use percent_encoding::percent_decode_str;
 use scarlet::recap::CardMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
+use tauri::ipc::{InvokeBody, Request};
 use windows_sys::Win32::Foundation::{GlobalFree, HANDLE};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
@@ -20,6 +22,8 @@ const DIB_HEADER_BYTES: usize = 40;
 const STAMP: &str = "%Y%m%d-%H%M%S";
 const NAME_MAX: usize = 40;
 const PNG_MAX_BYTES: usize = 8 * 1024 * 1024;
+const FOLDER_HEADER: &str = "x-share-folder";
+const NAME_HEADER: &str = "x-share-name";
 
 const CARD_WIDTH: u32 = 1200;
 const CARD_HEIGHT: u32 = 675;
@@ -136,10 +140,28 @@ fn copy(png: &[u8]) -> Result<(), String> {
     done
 }
 
-/// Puts the PNG `bytes` on the Windows clipboard as an image.
+fn png_of(request: &Request<'_>) -> Result<Vec<u8>, String> {
+    match request.body() {
+        InvokeBody::Raw(bytes) if bytes.len() <= PNG_MAX_BYTES => Ok(bytes.clone()),
+        InvokeBody::Raw(_) => Err("The share card is too large.".into()),
+        InvokeBody::Json(_) => Err("The share card must be sent as raw PNG bytes.".into()),
+    }
+}
+
+fn header(request: &Request<'_>, name: &str) -> String {
+    request
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| percent_decode_str(v).decode_utf8_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Puts the PNG sent as the raw request body on the Windows clipboard as an image.
 #[tauri::command]
-pub async fn share_card_copy(bytes: Vec<u8>) -> Result<(), String> {
-    blocking(move || copy(&bytes)).await
+pub async fn share_card_copy(request: Request<'_>) -> Result<(), String> {
+    let png = png_of(&request)?;
+    blocking(move || copy(&png)).await
 }
 
 fn file_slug(name: &str) -> String {
@@ -174,13 +196,12 @@ fn save(folder: &Path, name: &str, png: &[u8]) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Writes the PNG `bytes` into the existing absolute folder `folder` as `Scarlet-<name>-<date>-<time>.png` and returns its path.
+/// Writes the PNG sent as the raw request body into the existing absolute folder named by the percent-encoded
+/// `x-share-folder` header as `Scarlet-<x-share-name>-<date>-<time>.png` and returns its path.
 #[tauri::command]
-pub async fn share_card_save(
-    folder: String,
-    name: String,
-    bytes: Vec<u8>,
-) -> Result<String, String> {
-    let folder = PathBuf::from(folder.trim());
-    blocking(move || save(&folder, &name, &bytes).map(|p| p.display().to_string())).await
+pub async fn share_card_save(request: Request<'_>) -> Result<String, String> {
+    let png = png_of(&request)?;
+    let folder = PathBuf::from(header(&request, FOLDER_HEADER).trim());
+    let name = header(&request, NAME_HEADER);
+    blocking(move || save(&folder, &name, &png).map(|p| p.display().to_string())).await
 }
