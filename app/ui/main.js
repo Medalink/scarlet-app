@@ -315,7 +315,7 @@ async function boot() {
     await loadState();
     headStats();
     await refreshCharSelector();
-    if (location.hash.startsWith("#settings")) return;
+    if (location.hash.startsWith("#settings") || current === "journey") return;
     if (current === "ledger" && (await ledger.refresh())) return;
     await setView();
   });
