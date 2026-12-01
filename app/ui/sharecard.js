@@ -383,7 +383,7 @@ export function shareCard(spec) {
     say("Copying", "copying");
     try {
       await copyPng(await toBlob(canvas));
-      say("Copied. Paste it into a chat.", "copied");
+      say("Copied", "copied");
     } catch (e) {
       say(`Could not copy: ${e?.message ?? e}`, "error");
     }
