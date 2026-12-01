@@ -179,6 +179,7 @@ const listenUploads = ({ market = null, intel = null, scannedAt = null, credit =
   new Promise((resolve) => {
     const parts = [];
     const stored = [];
+    const storedTexts = new Set();
     const priceCalls = [];
     const keys = new Map();
     const bodyOf = (request) =>
@@ -281,7 +282,10 @@ const listenUploads = ({ market = null, intel = null, scannedAt = null, credit =
         for (let at = 0; at < raw.length; at += 4 + raw.readUInt32LE(at)) {
           const part = raw.subarray(at + 4, at + 4 + raw.readUInt32LE(at));
           here.push(part.toString());
-          stored.push(part);
+          if (!storedTexts.has(here.at(-1))) {
+            storedTexts.add(here.at(-1));
+            stored.push(part);
+          }
         }
         parts.push(...here);
         return reply({ stored: here.map((_, i) => i) });
