@@ -653,13 +653,14 @@ export function drawMark(ctx, kind, x, y) {
   else if (kind === "paths") ring(() => { ctx.beginPath(); ctx.moveTo(-5, 3.5); ctx.quadraticCurveTo(-1, -6, 1, 0); ctx.quadraticCurveTo(3, 4, 5, -3.5); }, "rgb(255,45,85)", 1.5);
   else if (kind === "met") { const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 5.5); g.addColorStop(0, `rgba(${FG},0.9)`); g.addColorStop(1, `rgba(${FG},0)`); ctx.fillStyle = g; ctx.fillRect(-6, -6, 12, 12); }
   else if (kind === "best") ring(() => { ctx.beginPath(); ctx.arc(0, 0, 4.6, 0, 6.3); }, "rgb(255,45,85)", 1.6);
+  else if (kind === "pin") { ring(() => { ctx.beginPath(); ctx.rect(-4.4, -3.4, 8.8, 6.8); }, "rgb(255,45,85)", 1.4); ctx.fillStyle = `rgba(${FG},0.9)`; ctx.beginPath(); ctx.arc(0, 0, 1.5, 0, 6.3); ctx.fill(); }
   else if (kind === "names") ring(() => { ctx.beginPath(); ctx.moveTo(-4.5, -2.5); ctx.lineTo(4.5, -2.5); ctx.moveTo(-4.5, 2.5); ctx.lineTo(2, 2.5); }, `rgba(${FG},0.85)`, 1.4);
   ctx.restore();
 }
 
 export const LAYERS = [
   ["paths", "Paths"], ["travel", "Flights and teleports"], ["deaths", "Deaths"], ["met", "Creatures met"], ["gather", "Gathering and fishing"],
-  ["people", "NPCs"], ["quests", "Quests"], ["found", "Discovered"], ["camps", "Camps"], ["names", "Names"], ["best", "Best places"],
+  ["people", "NPCs"], ["quests", "Quests"], ["found", "Discovered"], ["camps", "Camps"], ["names", "Names"], ["best", "Best places"], ["pins", "Pins"],
 ];
 
 function drawPin(ctx, x, y, rank) {
@@ -760,6 +761,7 @@ export function drawLayers(ctx, data, X, Y, on = {}, labels = [], o = {}) {
   if (on.found) for (const f of data.found || []) drawMark(ctx, "found", X(f.x), Y(f.y));
   if (on.camps) marks(data.camps, "camp");
   if (on.deaths) marks(data.deaths, "death");
+  if (on.pins) marks(data.pins, "pin");
   if (on.best) for (const p of [...(data.best || [])].reverse()) drawPin(ctx, X(p.x), Y(p.y), p.rank);
   ctx.restore();
 }

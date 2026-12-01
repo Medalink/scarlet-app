@@ -11,6 +11,7 @@ import { surveyArt, restyle } from "./mapart.js";
 import { aroundRect } from "../around.js";
 import { placesScope } from "./professions.js";
 import { createReplay } from "./replay.js";
+import { momentsOf, momentCard, lightbox } from "../shots.js";
 
 const CREDIT = "Map art © Blizzard Entertainment, read from your OpenMap install";
 
@@ -23,13 +24,13 @@ const LOOK_KEY = "scarlet.mapLook";
 
 // Which layers the survey look draws, by LAYERS key.
 const LAYERS_KEY = "scarlet.mapLayers";
-const layersOn = { paths: true, names: true, travel: true, deaths: true, met: false, gather: true, people: false, quests: false, found: true, camps: true, best: false };
+const layersOn = { paths: true, names: true, travel: true, deaths: true, met: false, gather: true, people: false, quests: false, found: true, camps: true, best: false, pins: false };
 try {
   const saved = JSON.parse(localStorage.getItem(LAYERS_KEY) || "{}");
   for (const [k] of LAYERS) if (k !== "best" && typeof saved[k] === "boolean") layersOn[k] = saved[k];
 } catch {}
 // The mark drawn on a layer's button; the others have none.
-const SWATCH = { paths: "paths", met: "met", names: "names", travel: "teleport", deaths: "death", gather: "gather", people: "npc", quests: "quest", found: "found", camps: "camp", best: "best" };
+const SWATCH = { paths: "paths", met: "met", names: "names", travel: "teleport", deaths: "death", gather: "gather", people: "npc", quests: "quest", found: "found", camps: "camp", best: "best", pins: "pin" };
 
 let replayOn = false, replayMap = null, lastBody = null;
 
@@ -53,11 +54,13 @@ export async function render(body, sub) {
   layersOn.best = asked !== null;
   // Ask first and clear after, so the page this one replaces is not emptied for a render that is
   // then stacked under another.
-  const [status, walked, zone] = await Promise.all([
+  const [status, walked, zone, moments] = await Promise.all([
     invoke("map_art_status").catch(() => ({ art: "dark", installed: false })),
     invoke("map_list", { ch: state.ch }).catch(() => state.store?.maps ?? []),
     asked === null ? null : bestPlaces(asked),
+    momentsOf(state.ch),
   ]);
+  const pinList = moments.some((m) => m.file) ? moments.filter((m) => m.kind === "pin" && m.map != null && m.x != null && m.y != null) : [];
   const maps = asked === null || walked.some((m) => m.id === asked) ? walked : [{ id: asked, name: zone?.zone ?? `Map ${asked}`, seconds: 0 }, ...walked];
   body.innerHTML = "";
   if (!maps.length) {
@@ -97,6 +100,7 @@ export async function render(body, sub) {
   toggles.setAttribute("aria-label", "Map layers");
   toggles.hidden = look !== "survey";
   for (const [key, label] of LAYERS) {
+    if (key === "pins" && !pinList.length) continue;
     const b = el("button", "", label);
     b.type = "button";
     b.setAttribute("aria-pressed", String(layersOn[key]));
@@ -385,7 +389,7 @@ export async function render(body, sub) {
       c.save();
       c.scale(k, k);
       const pins = layersOn.best && best ? best.pins.map((p) => ({ rank: p.rank, x: p.x * 100, y: p.y * 100 })) : [];
-      drawLayers(c, { ...layers, walks: layersOn.paths && !bare ? walks : [], best: pins }, rx, ry, moving ? { ...layersOn, met: false } : layersOn, names, { glow: !moving });
+      drawLayers(c, { ...layers, walks: layersOn.paths && !bare ? walks : [], best: pins, pins: layersOn.pins ? pinsHere().map((p) => [p.x, p.y]) : [] }, rx, ry, moving ? { ...layersOn, met: false } : layersOn, names, { glow: !moving });
       if (layersOn.names) drawLabels(c, names, rx, ry, [0, 0, cw, ch]);
       c.restore();
       return;
@@ -415,6 +419,44 @@ export async function render(body, sub) {
     c.setLineDash([]);
   }
 
+  const pinsHere = () => pinList.filter((p) => p.map === current);
+  const pop = el("div", "map-pin");
+  pop.hidden = true;
+  stage.appendChild(pop);
+  let popOf = null;
+
+  function pinAt(e) {
+    if (!layersOn.pins || look !== "survey" || !art || !view) return null;
+    const r = canvas.getBoundingClientRect();
+    const mx = e.clientX - r.left, my = e.clientY - r.top;
+    let hit = null, near = 12;
+    for (const p of pinsHere()) {
+      const px = ((p.x / 10000 * 100 - view.x) / view.w) * r.width;
+      const py = ((p.y / 10000 * 100 * art.asp - view.y) / view.h) * r.height;
+      const d = Math.hypot(px - mx, py - my);
+      if (d <= near) { near = d; hit = { p, px, py }; }
+    }
+    return hit;
+  }
+
+  function hover(e) {
+    const hit = pinAt(e);
+    canvas.style.cursor = hit?.p.file ? "pointer" : "";
+    if (!hit) {
+      pop.hidden = true;
+      popOf = null;
+      return;
+    }
+    if (popOf !== hit.p) {
+      popOf = hit.p;
+      pop.replaceChildren(momentCard(hit.p, () => {}));
+    }
+    pop.hidden = false;
+    const left = hit.px + 16 + pop.offsetWidth > stage.clientWidth ? hit.px - 16 - pop.offsetWidth : hit.px + 16;
+    pop.style.left = `${Math.max(4, left)}px`;
+    pop.style.top = `${Math.max(4, Math.min(hit.py - 12, stage.clientHeight - pop.offsetHeight - 4))}px`;
+  }
+
   function zoomBy(k, fx = 0.5, fy = 0.5) {
     if (!view) return;
     const mx = view.x + fx * view.w, my = view.y + fy * view.h;
@@ -434,9 +476,21 @@ export async function render(body, sub) {
   };
 
   let drag = null;
-  canvas.onmousedown = (e) => (drag = [e.clientX, e.clientY]);
+  let down = null;
+  canvas.onmousedown = (e) => {
+    down = [e.clientX, e.clientY];
+    drag = [e.clientX, e.clientY];
+  };
+  canvas.onclick = (e) => {
+    if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
+    const hit = pinAt(e);
+    if (!hit?.p.file) return;
+    const shots = pinsHere().filter((p) => p.file);
+    lightbox(shots, shots.indexOf(hit.p));
+  };
   canvas.onmousemove = (e) => {
     if (!view) return;
+    if (!drag) hover(e);
     const r = canvas.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const mx = view.x + ((e.clientX - r.left) / r.width) * view.w;
@@ -449,7 +503,7 @@ export async function render(body, sub) {
       readout.hidden = true;
     }
   };
-  canvas.onmouseleave = () => { readout.hidden = true; };
+  canvas.onmouseleave = () => { readout.hidden = true; pop.hidden = true; popOf = null; };
 
   const ac = new AbortController();
   window.addEventListener("mousemove", (e) => {
