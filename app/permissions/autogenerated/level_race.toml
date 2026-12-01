@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-level-race"
+description = "Enables the level_race command without any pre-configured scope."
+commands.allow = ["level_race"]
+
+[[permission]]
+identifier = "deny-level-race"
+description = "Denies the level_race command without any pre-configured scope."
+commands.deny = ["level_race"]

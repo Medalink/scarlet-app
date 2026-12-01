@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-race-characters"
+description = "Enables the race_characters command without any pre-configured scope."
+commands.allow = ["race_characters"]
+
+[[permission]]
+identifier = "deny-race-characters"
+description = "Denies the race_characters command without any pre-configured scope."
+commands.deny = ["race_characters"]

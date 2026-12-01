@@ -29,6 +29,7 @@ mod placement;
 mod playtime;
 mod prices;
 mod professions;
+mod race;
 mod recap;
 mod roster;
 mod run;
@@ -126,6 +127,8 @@ fn main() {
             run::take_wow_run,
             commands::heatmap,
             playtime::playtime,
+            race::level_race,
+            race::race_characters,
             commands::timeline,
             commands::sessions,
             commands::session_cards,

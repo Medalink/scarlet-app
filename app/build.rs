@@ -14,6 +14,8 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "take_wow_run",
             "heatmap",
             "playtime",
+            "level_race",
+            "race_characters",
             "timeline",
             "sessions",
             "session_cards",

@@ -81,6 +81,11 @@ const VIEWS = [
     shows: /^(?=.*Export now .* 2 files .* Payloads .* [1-9]\d* events loaded)(?=.*Lines from other addons .* GatherMate2 1 .* GatherMate2 Testa Fixture \(2447\) map 1429 at 43\.9, 67\.0)/,
     never: /Data folder .* · 0 events loaded|No lines from other addons/,
   },
+  {
+    key: "race",
+    shows: /^(?=.*Testa Fixture · 6)(?=.*Probe Lane · 3)(?=.*Level)(?=.*Gold)(?=.*Experience by source)/,
+    never: /No characters recorded yet|No levels recorded yet|could not be drawn|undefined|NaN/,
+  },
   { key: "settings", shows: /WoW folders .* E2EONE .* E2ETWO/, never: /No game accounts yet/ },
 ];
 
@@ -1759,6 +1764,30 @@ const CHECKS = [
       expectNoMatch(`${hash} shows its empty state`, await app.evaluate(BODY), never);
     },
   })),
+  {
+    lane: "app",
+    name: "the leveling race draws a line per character, a pin per death, gold and experience by source",
+    async run(ctx) {
+      const app = running(ctx);
+      await open(app, "race", /^(?=.*Testa Fixture · 6)(?=.*Probe Lane · 3)/);
+      const drawn = await app.evaluate(
+        `(() => { const [level, gold] = [...document.querySelectorAll("#body .chart-wrap")]; return { lines: level.querySelectorAll("svg path[stroke-width]").length, pins: level.querySelectorAll(".race-pin").length, goldLines: gold.querySelectorAll("svg path[stroke-width]").length, bars: document.querySelectorAll("#body .race-xp").length, key: document.querySelector("#body .race-key").innerText.replace(/\\s+/g, " ") }; })()`,
+      );
+      expectEqual("lines in the level chart", drawn.lines, 2);
+      expectEqual("death pins in the level chart", drawn.pins, 4);
+      expectEqual("lines in the gold chart", drawn.goldLines, 2);
+      expectEqual("experience bars", drawn.bars, 2);
+      expectNoMatch("the key says no played time is estimated", drawn.key, /estimated|Hardcore/);
+      await app.evaluate(`document.querySelector("#body .race-pin").dispatchEvent(new PointerEvent("pointerenter"))`);
+      expectMatch("a pin's readout", await app.evaluate(`document.querySelector("#body .chart-readout").textContent`), /^(Testa Fixture|Probe Lane) died at level [36], .* played$/);
+      expectEqual("a character cannot be unpicked below two", await app.evaluate(`[...document.querySelectorAll("#body .race-pick .chip")].every((b) => b.disabled === (b.classList.contains("active")))`), true);
+      await app.screenshot(path.join(ctx.dir, "race.png"));
+      await app.evaluate(`document.querySelector("#body").scrollTop = document.querySelector("#body").scrollHeight`);
+      await app.screenshot(path.join(ctx.dir, "race-lower.png"));
+      await app.evaluate(`document.querySelector("#body").scrollTop = 0`);
+      expectEqual("exceptions, console errors and failed requests", app.problems, []);
+    },
+  },
   {
     lane: "app",
     name: "old addresses land on the view that replaced them",

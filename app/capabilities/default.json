@@ -21,6 +21,8 @@
     "allow-take-wow-run",
     "allow-heatmap",
     "allow-playtime",
+    "allow-level-race",
+    "allow-race-characters",
     "allow-timeline",
     "allow-sessions",
     "allow-session-cards",
