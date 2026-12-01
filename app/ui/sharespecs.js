@@ -29,7 +29,10 @@ function classOf(ch) {
   return classes.get(ch);
 }
 
-const routeOf = (ch, from, to) => invoke("share_route", { ch, from, to }).catch(() => null);
+const routeOf = async (ch, from, to) => {
+  const route = await invoke("share_route", { ch, from, to }).catch(() => null);
+  return route?.points?.length >= 4 ? route : null;
+};
 
 async function shotAt(ch, code, ms) {
   const list = await momentsOf(ch, ms - SHOT_WINDOW_MS, ms + SHOT_WINDOW_MS);
@@ -145,14 +148,14 @@ export async function overviewSpec(name, ov, identity, played) {
 /** The card of reaching level `lv`: the route of the level, from the previous level-up. `l` is its row of the overview. */
 export async function levelSpec(name, ov, lv, l, playedText) {
   const at = l.at * MS;
-  const before = ov.levels?.[lv - 1]?.at;
-  const from = before ? before * MS : at - (l.complete ? (l.p || 0) * MS : 0);
-  const [route, screenshot] = await Promise.all([from < at ? routeOf(name, from, at) : null, shotAt(name, "lv", at)]);
+  const next = ov.levels?.[lv + 1]?.at;
+  const to = (next ?? l.at + (l.p || 0)) * MS;
+  const [route, screenshot] = await Promise.all([at < to ? routeOf(name, at, to) : null, shotAt(name, "lv", at)]);
   return {
     kind: "level",
     name,
     class: ov.class,
-    title: `Reached level ${lv}`,
+    title: `Level ${lv}`,
     where: l.zone,
     at,
     figures: figuresOf([

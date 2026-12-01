@@ -26,6 +26,7 @@ const MAP_BOX = { x: 500, y: 80, width: 650, height: 515 };
 const MIN_SPAN = 160;
 const LINE = 2;
 const FIGURES_MAX = 4;
+const WEB_COPY_MS = 2500;
 const CRESTS_MAX = 5;
 const CREST_SIZE = 72;
 const CREST_RENDER = 144;
@@ -304,13 +305,19 @@ const toBlob = (canvas) => new Promise((done, fail) => canvas.toBlob((b) => (b ?
 
 /** Copies the PNG `blob` to the clipboard: the page's own clipboard first, the Windows clipboard when the page is refused. Resolves `web` or `native`. */
 export async function copyPng(blob) {
+  let timer = 0;
   try {
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+    const refused = new Promise((_, no) => {
+      timer = setTimeout(() => no(new Error("The page's clipboard did not answer.")), WEB_COPY_MS);
+    });
+    await Promise.race([navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]), refused]);
     return "web";
   } catch {
     const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
     await invoke("share_card_copy", { bytes });
     return "native";
+  } finally {
+    clearTimeout(timer);
   }
 }
 
