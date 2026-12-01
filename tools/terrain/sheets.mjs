@@ -1,5 +1,5 @@
 // node tools/terrain/sheets.mjs <files dir> <out dir> [ids|all] [--format webp|png] [--quality 0.7]
-//                               [--width N] [--buildings off] [--neighbours 1] [--grid <dir>]
+//                               [--width N] [--buildings off] [--neighbours 1] [--grid <dir>] [--tones <file>]
 //
 // Draws the dark Survey sheet of each map from the game's own terrain heights: one image per map id,
 // <out dir>/<id>.<format>. A zone or a city shows the terrain tiles of its rectangle with its buildings;
@@ -16,7 +16,9 @@
 // Sheets are 2004 x 1336 (1024 x 1024 for a square map); --width sets the width. --buildings off draws the
 // bare terrain. --neighbours (0 to 1, default 1) is how much contrast land outside the sheet's own zone keeps;
 // below 1 the zone stands out against its neighbours. --grid <dir> also writes each frame's heights as
-// <id>-<n>.f32 (little-endian floats).
+// <id>-<n>.f32 (little-endian floats). --tones <file> writes the land tone range of each frame drawn, as JSON
+// { "<id>": [ { "map": <continent id>, "lo": yards, "hi": yards } ] }; a frame drawn at 8 yards a pixel or more has
+// { "map", "peak" } in place of lo and hi. The pixels are the same with or without it.
 // WebP is encoded in a headless Edge (see tools/terrain/encode.mjs); --quality is its setting above 0, up to 1.
 // A sheet whose buildings lack model files is still drawn; its line lists the missing model ids, and the run
 // exits 1. Exit 2 is a usage error.
@@ -27,7 +29,7 @@ import { EncoderGone, encodePng, openWebp } from "./encode.mjs";
 import { readTable, takeAbsentModels } from "./files.mjs";
 import { CITIES_IN_A_MODEL, allIds, sheetFor } from "./frames.mjs";
 import { sampleGround } from "./ground.mjs";
-import { OPEN_SEA, survey } from "./relief.mjs";
+import { OPEN_SEA, survey, toneOf } from "./relief.mjs";
 
 const args = process.argv.slice(2);
 const flags = {};
@@ -39,7 +41,7 @@ for (let i = 0; i < args.length; i++) {
 const [filesDir, outDir, which = "all"] = rest;
 const usage = (why) => {
   if (why) console.error(why);
-  console.error("usage: node tools/terrain/sheets.mjs <files dir> <out dir> [ids|all] [--format webp|png] [--quality 0.7] [--width N] [--buildings off] [--neighbours 0..1] [--grid <dir>]");
+  console.error("usage: node tools/terrain/sheets.mjs <files dir> <out dir> [ids|all] [--format webp|png] [--quality 0.7] [--width N] [--buildings off] [--neighbours 0..1] [--grid <dir>] [--tones <file>]");
   process.exit(2);
 };
 if (!filesDir || !outDir) usage();
@@ -54,7 +56,7 @@ const neighbours = flags.neighbours === undefined ? 1 : Number(flags.neighbours)
 if (!(flags.neighbours === undefined || (flags.neighbours.trim() !== "" && neighbours >= 0 && neighbours <= 1))) usage(`--neighbours is a number from 0 to 1, not ${flags.neighbours}`);
 const buildings = flags.buildings !== "off";
 
-function compose(sheet) {
+function compose(sheet, tones) {
   const { width, height } = sheet;
   const rgba = new Uint8Array(width * height * 4);
   for (let i = 0; i < rgba.length; i += 4) rgba.set([...OPEN_SEA, 255], i);
@@ -63,7 +65,9 @@ function compose(sheet) {
     const y0 = Math.round(frame.top * height), y1 = Math.round(frame.bottom * height);
     const ground = sampleGround(filesDir, frame, x1 - x0, y1 - y0, { buildings });
     if (flags.grid) fs.writeFileSync(path.join(flags.grid, `${sheet.id}-${n}.f32`), Buffer.from(ground.heights.buffer));
-    const pixels = survey(ground, neighbours);
+    const tone = toneOf(ground);
+    tones.push({ map: frame.map, ...tone });
+    const pixels = survey(ground, neighbours, tone);
     for (let y = 0; y < y1 - y0; y++) {
       rgba.set(pixels.subarray(y * (x1 - x0) * 4, (y + 1) * (x1 - x0) * 4), ((y0 + y) * width + x0) * 4);
     }
@@ -89,6 +93,7 @@ async function main() {
   if (flags.grid) fs.mkdirSync(flags.grid, { recursive: true });
   const webp = format === "webp" ? await openWebp(quality) : null;
   let failed = 0;
+  const toneTable = {};
   const lacking = new Set();
   let lackingSheets = 0;
   const start = Date.now();
@@ -105,8 +110,10 @@ async function main() {
       const t0 = Date.now();
       try {
         const sheet = sheetFor(table, id, width);
-        const png = encodePng(compose(sheet), sheet.width, sheet.height);
+        const tones = [];
+        const png = encodePng(compose(sheet, tones), sheet.width, sheet.height);
         fs.writeFileSync(path.join(outDir, `${id}.${format}`), webp ? await webp.encode(png) : png);
+        if (flags.tones) toneTable[id] = tones;
         console.log(`${id} ${sheet.width}x${sheet.height} ${((Date.now() - t0) / 1000).toFixed(1)}s`);
       } catch (e) {
         if (e instanceof EncoderGone) throw e;
@@ -118,6 +125,7 @@ async function main() {
   } finally {
     await webp?.close();
   }
+  if (flags.tones) fs.writeFileSync(flags.tones, `${JSON.stringify(toneTable, null, 1)}\n`);
   console.log(`${ids.length - failed} sheets, ${failed} failed, ${((Date.now() - start) / 1000).toFixed(1)}s`);
   if (lackingSheets) console.log(`${lackingSheets} sheets lacked building models, ${lacking.size} models in all`);
   return failed || lackingSheets ? 1 : 0;
