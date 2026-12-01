@@ -118,7 +118,7 @@ pub fn portable() -> bool {
     *CELL.get_or_init(|| home_override().is_none() && exe_dir().join("settings.json").is_file())
 }
 
-fn known_folder(id: &GUID) -> Option<PathBuf> {
+pub fn known_folder(id: &GUID) -> Option<PathBuf> {
     let mut p: PWSTR = std::ptr::null_mut();
     // SAFETY: SHGetKnownFolderPath fills `p` with a CoTaskMem string that we free below.
     let hr = unsafe { SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut p) };

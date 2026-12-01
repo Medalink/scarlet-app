@@ -12,9 +12,13 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 use windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+use windows_sys::Win32::UI::Shell::FOLDERID_Profile;
 use zip::write::SimpleFileOptions;
 
 const REMOVED: &str = "(removed)";
+const PROFILE_TOKEN: &str = "%USERPROFILE%";
+const APP_FOLDERS: [&str; 3] = ["maps", "openmap", "openmap-dungeons"];
+const CHARACTER_FOLDERS: &str = "character folders";
 const LOG_TAIL_BYTES: u64 = 1 << 20;
 const PREFIX: &str = "Scarlet-diagnostic-";
 const SECRET_PARTS: [&str; 10] = [
@@ -71,6 +75,62 @@ fn scrub(value: &mut Value, names_are_data: bool) {
     }
 }
 
+fn profile_prefixes() -> Vec<String> {
+    let known = settings::known_folder(&FOLDERID_Profile);
+    let env = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    let mut out: Vec<String> = Vec::new();
+    for profile in [known, env].into_iter().flatten() {
+        if profile.parent().and_then(Path::parent).is_none() {
+            continue;
+        }
+        let text = profile
+            .to_string_lossy()
+            .trim_end_matches(['\\', '/'])
+            .to_ascii_lowercase();
+        for form in [text.replace('/', "\\"), text.replace('\\', "/")] {
+            if !out.contains(&form) {
+                out.push(form);
+            }
+        }
+    }
+    out.sort_by_key(|p| std::cmp::Reverse(p.len()));
+    out
+}
+
+fn hide_profile(text: &str, prefixes: &[String]) -> String {
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < text.len() {
+        let hit = prefixes.iter().find(|p| {
+            lower[at..].starts_with(p.as_str())
+                && lower[at + p.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+        });
+        if let Some(p) = hit {
+            out.push_str(PROFILE_TOKEN);
+            at += p.len();
+        } else if let Some(c) = text[at..].chars().next() {
+            out.push(c);
+            at += c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn hide_profile_in(value: &mut Value, prefixes: &[String]) {
+    match value {
+        Value::String(text) => *text = hide_profile(text, prefixes),
+        Value::Array(items) => items.iter_mut().for_each(|v| hide_profile_in(v, prefixes)),
+        Value::Object(map) => map.values_mut().for_each(|v| hide_profile_in(v, prefixes)),
+        _ => {}
+    }
+}
+
 fn dir_bytes(dir: &Path) -> u64 {
     let Ok(read) = fs::read_dir(dir) else {
         return 0;
@@ -116,20 +176,29 @@ fn saved_settings() -> Value {
 }
 
 fn folder_sizes(data: &Path) -> Value {
-    let mut parts = BTreeMap::new();
+    let mut parts: BTreeMap<String, u64> = BTreeMap::new();
+    let mut loose_files = 0;
     if let Ok(read) = fs::read_dir(data) {
         for e in read.filter_map(Result::ok) {
-            if e.file_type().is_ok_and(|t| t.is_dir()) {
-                parts.insert(
-                    e.file_name().to_string_lossy().into_owned(),
-                    dir_bytes(&e.path()),
-                );
+            let name = e.file_name().to_string_lossy().into_owned();
+            match e.file_type() {
+                Ok(t) if t.is_dir() => {
+                    let key = if APP_FOLDERS.contains(&name.as_str()) {
+                        name
+                    } else {
+                        CHARACTER_FOLDERS.to_string()
+                    };
+                    *parts.entry(key).or_default() += dir_bytes(&e.path());
+                }
+                Ok(_) => loose_files += e.metadata().map_or(0, |m| m.len()),
+                Err(_) => {}
             }
         }
     }
     json!({
         "data_folder": dir_bytes(data),
         "data_subfolders": parts,
+        "data_loose_files": loose_files,
         "settings_file": file_bytes(&settings::path()),
         "log_file": file_bytes(&settings::log_path()),
     })
@@ -183,7 +252,7 @@ fn report(app: &AppHandle) -> Value {
             .collect();
         (characters, serde_json::to_value(crate::health::rows(st)))
     });
-    json!({
+    let mut value = json!({
         "app": {
             "version": crate::updater::version(app).to_string(),
             "track": crate::updater::track(app).key(),
@@ -194,12 +263,16 @@ fn report(app: &AppHandle) -> Value {
         "sizes": folder_sizes(&data),
         "characters": characters,
         "health": health.unwrap_or(Value::Null),
-    })
+    });
+    hide_profile_in(&mut value, &profile_prefixes());
+    value
 }
 
 fn save(app: &AppHandle, folder: &Path) -> Result<PathBuf, String> {
     let text = serde_json::to_string_pretty(&report(app)).map_err(|e| e.to_string())?;
-    let log = log_tail(&settings::log_path());
+    let prefixes = profile_prefixes();
+    let log = log_tail(&settings::log_path())
+        .map(|bytes| hide_profile(&String::from_utf8_lossy(&bytes), &prefixes).into_bytes());
     write_zip(folder, PREFIX, |zip, opts: SimpleFileOptions| {
         let zip_error = |e: zip::result::ZipError| e.to_string();
         zip.start_file("diagnostic.json", opts).map_err(zip_error)?;

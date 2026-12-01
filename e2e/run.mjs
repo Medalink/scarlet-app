@@ -1941,6 +1941,9 @@ const CHECKS = [
       const planted = JSON.parse(read(settingsFile));
       planted.api_key = "TOP-SECRET-KEY";
       planted.upload = { ...planted.upload, token: "TOP-SECRET-TOKEN", server: "https://alice:TOP-SECRET-PASSWORD@example.test/up?key=TOP-SECRET-QUERY" };
+      const profile = os.homedir();
+      planted.more_wow = [path.join(profile, "Games", "Wow")];
+      planted.backup = { ...planted.backup, folder: path.join(profile, "Backups") };
       fs.writeFileSync(settingsFile, JSON.stringify(planted));
       const diagnostics = path.join(ctx.dir, "diagnostic");
       const saved = await call("diagnostic_save", { folder: diagnostics });
@@ -1958,6 +1961,13 @@ const CHECKS = [
       expectEqual("the data health result is included", report.health.length, CHARACTERS.length);
       expectEqual("the report names the app version, track and system", [typeof report.app.version, typeof report.app.track, typeof report.os], ["string", "string", "string"]);
       expectEqual("folder sizes are counted", report.sizes.data_folder > 0, true);
+      const accounts = [...new Set([path.basename(profile), process.env.USERNAME].filter(Boolean).map((a) => a.toLowerCase()))];
+      for (const [name, bytes] of diag) {
+        for (const account of accounts) expectEqual(`${name} in the diagnostic file does not hold the account name ${account.length} characters long`, bytes.toString("latin1").toLowerCase().includes(account), false);
+      }
+      expectEqual("paths under the user profile are written with %USERPROFILE%", [report.settings.more_wow[0], report.settings.backup.folder], ["%USERPROFILE%\\Games\\Wow", "%USERPROFILE%\\Backups"]);
+      expectEqual("folder sizes name only the folders the app makes", Object.keys(report.sizes.data_subfolders).every((k) => ["maps", "openmap", "openmap-dungeons", "character folders"].includes(k)), true);
+      expectNoMatch("folder sizes hold no character folder name", JSON.stringify(report.sizes), new RegExp(CHARACTERS.map((c) => c.name).join("|")));
 
       await app.evaluate(`location.hash = "overview"`);
       await open(app, "data", /Backups/);
