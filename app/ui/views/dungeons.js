@@ -596,6 +596,7 @@ function parseRoute(sub, list) {
 }
 
 let token = { stale: false };
+let kept = null;
 
 export async function render(body, sub) {
   token.stale = true;
@@ -642,5 +643,15 @@ export async function render(body, sub) {
   main.append(content);
   page.append(side, main);
   body.append(page);
+  if (kept?.href === location.hash) {
+    side.scrollTop = kept.list;
+    body.scrollTop = Math.max(0, page.offsetTop - kept.offset);
+  }
+  kept = null;
+  page.addEventListener("click", (e) => {
+    const link = e.target.closest('a[href^="#dungeons/"]');
+    const href = link?.getAttribute("href");
+    if (href && href !== location.hash) kept = { href, list: side.scrollTop, offset: side.getBoundingClientRect().top - body.getBoundingClientRect().top };
+  });
   play(page);
 }
