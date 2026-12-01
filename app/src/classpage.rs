@@ -55,7 +55,7 @@ pub async fn class_page_get(character: String) -> ClassPageState {
     .await
 }
 
-fn site() -> String {
+pub fn site() -> String {
     config::site(&settings::load().upload.server)
 }
 

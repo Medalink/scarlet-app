@@ -32,8 +32,8 @@ export const FEATURES = {
   wet: (x, y) => terrainAt(x, y).wet,
 };
 
-/** The bytes of the invented detail file for `map`. */
-export function inventedDetail(map) {
+/** The bytes of the invented detail file for `map`; with `building: false` the same map without its building. */
+export function inventedDetail(map, { building: withBuilding = true } = {}) {
   const columns = Math.ceil((FRAME.yWest - FRAME.yEast) / CELL) + 3;
   const rows = Math.ceil((FRAME.xNorth - FRAME.xSouth) / CELL) + 4;
   const grid = { columns, rows, cell: CELL, originX: FRAME.xNorth + 2 * CELL, originY: FRAME.yWest + CELL };
@@ -74,7 +74,7 @@ export function inventedDetail(map) {
     ground: groundPart(grid, heights),
     water: waterPart(grid, { heights, depth, water }),
     own: ownPart(ownGrid, own),
-    buildings: buildingsPart(Float64Array.from(tris)),
+    buildings: buildingsPart(Float64Array.from(withBuilding ? tris : [])),
   };
   return assemble(map, FRAME, parts).bytes;
 }

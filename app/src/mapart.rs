@@ -1,6 +1,7 @@
 //! Where the Map view's art comes from: Scarlet's own dark sheets, or the player's OpenMap addon.
 
 use crate::commands::state;
+use crate::mapdetail;
 use crate::openmap::{self, Install};
 use crate::settings;
 use serde::Serialize;
@@ -114,32 +115,22 @@ pub fn map_image_dark(app: AppHandle, map: u32, around: Option<bool>) -> tauri::
     tauri::ipc::Response::new(bytes.unwrap_or_default())
 }
 
-const DETAIL_CAP: u64 = 64 * 1024 * 1024;
-
-/// A map's detail file (`<map>.detail`, the format `tools/terrain/detail.mjs` writes) from the
-/// `map-detail` folder beside the data folder, else from the app's `detail` resource folder; empty
-/// when neither has it. Nothing is downloaded.
+/// A map's detail file (the format `tools/terrain/detail.mjs` writes) from the `map-detail` folder
+/// beside the data folder, else from the app's `detail` resource folder; empty when neither has it.
+/// With `live_map` on, a map the folder lacks is downloaded into it first (see `mapdetail`).
 #[tauri::command]
 pub async fn map_detail(app: AppHandle, map: u32) -> tauri::ipc::Response {
-    let data = state(&app)
-        .settings
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .data
-        .clone();
-    let resources = app.path().resource_dir().ok();
+    let (data, live) = {
+        let s = state(&app)
+            .settings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        (s.data.clone(), s.live_map)
+    };
+    let resources = app.path().resource_dir().ok().map(|d| d.join("detail"));
     let bytes = tauri::async_runtime::spawn_blocking(move || {
-        let name = format!("{map}.detail");
         let beside = data.parent().unwrap_or(&data).join("map-detail");
-        [Some(beside), resources.map(|d| d.join("detail"))]
-            .into_iter()
-            .flatten()
-            .map(|d| d.join(&name))
-            .find_map(|p| {
-                (std::fs::metadata(&p).ok()?.len() <= DETAIL_CAP)
-                    .then(|| std::fs::read(p).ok())
-                    .flatten()
-            })
+        mapdetail::detail(&beside, resources.as_deref(), live, map)
     })
     .await
     .ok()

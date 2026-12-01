@@ -35,6 +35,7 @@ mod legacy;
 mod lifetime;
 mod loot;
 mod mapart;
+mod mapdetail;
 mod openmap;
 mod ops;
 mod placement;

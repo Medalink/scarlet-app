@@ -164,12 +164,26 @@ const listenWebsite = () =>
   new Promise((resolve) => {
     const seen = [];
     const icons = [];
+    const maps = { log: [], answer: () => null };
     const server = http.createServer((request, answer) => {
+      if (request.url.startsWith("/map-tiles/")) {
+        maps.log.push(request.url);
+        const reply = maps.answer(request.url);
+        if (!reply) {
+          answer.statusCode = 404;
+          return answer.end();
+        }
+        answer.statusCode = reply.status ?? 200;
+        answer.setHeader("content-length", reply.body.length);
+        if (reply.cut === undefined) return answer.end(reply.body);
+        answer.write(reply.body.subarray(0, reply.cut));
+        return setTimeout(() => answer.socket.destroy(), 30);
+      }
       (request.method === "GET" && /^\/spell-icons\/\d+\.png$/.test(request.url) ? icons : seen).push(`${request.method} ${request.url}`);
       answer.statusCode = 404;
       answer.end();
     });
-    server.listen(0, "127.0.0.1", () => resolve({ server, seen, icons, url: `http://127.0.0.1:${server.address().port}` }));
+    server.listen(0, "127.0.0.1", () => resolve({ server, seen, icons, maps, url: `http://127.0.0.1:${server.address().port}` }));
   });
 
 const SPKI_ED25519 = Buffer.from("302a300506032b6570032100", "hex");
@@ -3828,6 +3842,214 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "with live_map on a map's detail file is downloaded once from the website, kept across restarts, fetched again only when the website lists other bytes, and never trusted when it fails a check; with live_map off nothing is asked for",
+    async run(ctx) {
+      const s = ctx.site.download;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeWow(s.wow);
+      expectEqual("exporting the download fixture", exportSite(ctx, s).code, 0);
+      const folder = path.join(path.dirname(s.out), "map-detail");
+      const web = ctx.website.maps;
+      const LISTING = "/map-tiles/detail/manifest.json";
+      const hash = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
+      const nameOf = (id, bytes) => `${id}.${hash(bytes).slice(0, 16)}.bin`;
+      const entryOf = (id, bytes) => ({ bytes: bytes.length, sha256: hash(bytes), continent: 0, frame: { xNorth: 0, xSouth: 0, yWest: 0, yEast: 0 }, file: nameOf(id, bytes) });
+      let listing = null;
+      const bodies = new Map();
+      const faults = new Map();
+      let down = false;
+      web.answer = (url) => {
+        if (down) return { status: 503, body: Buffer.alloc(0) };
+        if (url === LISTING) return listing === null ? null : { body: Buffer.from(listing) };
+        const name = url.slice("/map-tiles/detail/".length);
+        const body = bodies.get(name);
+        if (!body) return null;
+        return faults.get(name)?.(body) ?? { body };
+      };
+      const publish = (files) => {
+        listing = JSON.stringify({ format: 1, maps: Object.fromEntries(Object.entries(files).map(([id, bytes]) => [id, entryOf(id, bytes)])) });
+        for (const [id, bytes] of Object.entries(files)) bodies.set(nameOf(id, bytes), bytes);
+      };
+      const asked = () => web.log.splice(0);
+      asked();
+      const files = () => (fs.existsSync(folder) ? fs.readdirSync(folder).sort() : []);
+      const clear = () => files().forEach((name) => fs.rmSync(path.join(folder, name)));
+      const setting = (on, server = ctx.website.url) => fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, live_map: on, upload: { enabled: false, server } }));
+      const marker = `document.querySelector("#map-canvas").dataset.live ?? null`;
+      const covered = `(() => {
+        const canvas = document.querySelector("#map-canvas");
+        const px = canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height).data;
+        let seen = 0, total = 0;
+        for (let i = 3; i < px.length; i += 4 * 61) { total++; if (px[i] > 0) seen++; }
+        return seen / total;
+      })()`;
+      const goTo = (name) => `[...document.querySelectorAll("#body .map-item")].find((b) => b.textContent.includes(${JSON.stringify(name)})).click()`;
+      const roof = async (app) => {
+        const { frame, building } = FEATURES;
+        await app.evaluate(`(() => {
+          window.__sheet = null;
+          const real = CanvasRenderingContext2D.prototype.drawImage;
+          CanvasRenderingContext2D.prototype.drawImage = function (img, x, y, w, h) {
+            if (this.canvas.id === "map-canvas" && img.width > 100 && !(img instanceof HTMLCanvasElement)) window.__sheet = [x, y, w, h];
+            return real.apply(this, arguments);
+          };
+          document.querySelector("#map-canvas").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+        })()`);
+        await sleep(600);
+        const u = (frame.yWest - building.y) / (frame.yWest - frame.yEast), v = (frame.xNorth - building.x) / (frame.xNorth - frame.xSouth);
+        await app.evaluate(`(async () => {
+          const c = document.querySelector("#map-canvas");
+          const r = c.getBoundingClientRect();
+          const [x, y, w, h] = window.__sheet;
+          const tx = r.left + (x + ${u} * w) / devicePixelRatio, ty = r.top + (y + ${v} * h) / devicePixelRatio;
+          const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+          const at = (type, px, py) => new MouseEvent(type, { clientX: px, clientY: py, bubbles: true, cancelable: true });
+          c.dispatchEvent(at("mousedown", tx, ty));
+          window.dispatchEvent(at("mousemove", (tx + cx) / 2, (ty + cy) / 2));
+          window.dispatchEvent(at("mousemove", cx, cy));
+          window.dispatchEvent(at("mouseup", cx, cy));
+          const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          await frame();
+          for (let i = 0; i < 90; i++) {
+            const have = window.__sheet[2] / c.width;
+            if (Math.abs(Math.log(have / 16)) < 0.07) break;
+            c.dispatchEvent(new WheelEvent("wheel", { deltaY: have < 16 ? -100 : 100, clientX: cx, clientY: cy, cancelable: true, bubbles: true }));
+            await frame();
+          }
+          await new Promise((done) => setTimeout(done, 500));
+          await frame();
+        })()`);
+        return app.evaluate(`(() => {
+          const c = document.querySelector("#map-canvas");
+          const px = c.getContext("2d", { willReadFrequently: true }).getImageData(Math.round(c.width / 2) - 2, Math.round(c.height / 2) - 2, 5, 5).data;
+          let sum = 0;
+          for (let i = 0; i < px.length; i += 4) sum += 0.3 * px[i] + 0.59 * px[i + 1] + 0.11 * px[i + 2];
+          return sum / (px.length / 4);
+        })()`);
+      };
+      const session = async (on, run, server) => {
+        setting(on, server);
+        const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+        try {
+          await booted(app);
+          await selectCharacter(app, TESTA);
+          await open(app, "map", /Elwynn Forest 2m 9s Westfall 2m 4s/);
+          await app.until(`${covered} > 0.5`, "the Map view draws art over most of its canvas", 15000);
+          const got = await run(app);
+          expectEqual("exceptions, console errors and failed requests", app.problems, []);
+          return got;
+        } finally {
+          if ((await app.close()) === 3) ctx.breach = true;
+        }
+      };
+      const live = (app) => app.until(`${marker} === "live"`, "the Map view draws the map live", 20000);
+      const stays = async (app) => {
+        await sleep(2500);
+        expectEqual("the live marker when nothing should draw live", await app.evaluate(marker), null);
+      };
+      const eventually = async (what, test) => {
+        for (let waited = 0; waited < 15000; waited += 100) {
+          if (test()) return;
+          await sleep(100);
+        }
+        throw mismatch(what, "it to happen", "it did not");
+      };
+      const only = (list, what) => list.filter((url) => (what === "file" ? url !== LISTING : url === LISTING));
+
+      const elwynn = inventedDetail(ELWYNN);
+      const bare = inventedDetail(ELWYNN, { building: false });
+      const westfall = inventedDetail(WESTFALL);
+      const elwynnFile = nameOf(ELWYNN, elwynn);
+      const westfallFile = nameOf(WESTFALL, westfall);
+      const base = `/map-tiles/detail/`;
+      const brightRoof = 65;
+
+      publish({ [ELWYNN]: elwynn, [WESTFALL]: westfall });
+      await session(true, async (app) => {
+        await live(app);
+        if ((await roof(app)) <= brightRoof) throw mismatch("the downloaded file's building at 16x", "a roof", "no roof");
+        await app.evaluate(goTo("Westfall"));
+        await eventually("the second map in the cache folder", () => files().includes(westfallFile));
+      });
+      expectEqual("the requests of the first open (one listing, one file each)", asked(), [LISTING, base + elwynnFile, base + westfallFile]);
+      expectEqual("the cache folder after the first open", files(), [elwynnFile, "manifest.json", westfallFile].sort());
+      expectEqual("the cached file's bytes", hash(fs.readFileSync(path.join(folder, elwynnFile))), hash(elwynn));
+
+      await session(true, async (app) => {
+        await live(app);
+        await app.evaluate(goTo("Westfall"));
+        await sleep(2000);
+      });
+      expectEqual("the requests after a restart on the same folders (no file)", only(asked(), "file"), []);
+
+      publish({ [ELWYNN]: bare, [WESTFALL]: westfall });
+      const bareFile = nameOf(ELWYNN, bare);
+      await session(true, async (app) => {
+        await live(app);
+        if ((await roof(app)) > brightRoof) throw mismatch("the new file's map at 16x where the old one had a building", "no roof", "a roof");
+        await app.evaluate(goTo("Westfall"));
+        await sleep(2000);
+      });
+      expectEqual("the files asked for after the website listed other bytes (one new file, the unchanged map not again)", only(asked(), "file"), [base + bareFile]);
+      expectEqual("the cache folder after the update (the old file gone)", files(), [bareFile, "manifest.json", westfallFile].sort());
+
+      fs.writeFileSync(path.join(folder, `${ELWYNN}.detail`), elwynn);
+      await session(true, async (app) => {
+        await live(app);
+        if ((await roof(app)) <= brightRoof) throw mismatch("a hand-placed file against the cached one at 16x", "the hand-placed file's roof", "no roof");
+      });
+      expectEqual("the requests of a map with a hand-placed file", asked(), []);
+      fs.rmSync(path.join(folder, `${ELWYNN}.detail`));
+
+      clear();
+      await session(false, async (app) => {
+        await stays(app);
+        expectEqual("map_detail with live_map off", await app.evaluate(`(async () => (await (await import("/bridge.js")).invoke("map_detail", { map: ${ELWYNN} })).byteLength)()`), 0);
+      });
+      expectEqual("the requests with live_map off", asked(), []);
+      expectEqual("the cache folder with live_map off", files(), []);
+
+      publish({ [ELWYNN]: elwynn, [WESTFALL]: westfall });
+      const asking = [["cut short", (body) => ({ body, cut: Math.floor(body.length / 2) })], ["with wrong bytes of the right length", (body) => ({ body: Buffer.from(body.map((b, i) => (i === body.length - 1 ? b ^ 1 : b))) })], ["longer than listed", (body) => ({ body: Buffer.concat([body, Buffer.alloc(16, 1)]) })]];
+      for (const [what, fault] of asking) {
+        faults.set(elwynnFile, fault);
+        await session(true, stays);
+        expectEqual(`the file requests when the website sends it ${what}`, only(asked(), "file").length >= 1, true);
+        expectEqual(`the cache folder when the website sends the file ${what}`, files().filter((name) => name !== "manifest.json"), []);
+      }
+      faults.clear();
+      await session(true, live);
+      expectEqual("the cache folder after a good answer following the bad ones", files(), [elwynnFile, "manifest.json"].sort());
+      asked();
+
+      const offline = async (app) => {
+        await live(app);
+        await app.evaluate(goTo("Westfall"));
+        await stays(app);
+      };
+      down = true;
+      await session(true, offline);
+      down = false;
+      asked();
+      await session(true, offline, "http://127.0.0.1:9");
+      expectEqual("the cache folder after the website was down", files(), [elwynnFile, "manifest.json"].sort());
+
+      clear();
+      const hostile = { format: 1, maps: { [ELWYNN]: { ...entryOf(ELWYNN, elwynn), file: "../../x.bin" }, [WESTFALL]: { ...entryOf(WESTFALL, westfall), bytes: 10 * 1024 ** 3 }, "01": { ...entryOf(1, elwynn), file: `01.${hash(elwynn).slice(0, 16)}.bin` }, [IRONFORGE]: entryOf(IRONFORGE, westfall) } };
+      listing = JSON.stringify(hostile);
+      await session(true, async (app) => {
+        await stays(app);
+        await app.evaluate(goTo("Westfall"));
+        await stays(app);
+        expectEqual("map_detail for the map listed as 01", await app.evaluate(`(async () => (await (await import("/bridge.js")).invoke("map_detail", { map: 1 })).byteLength)()`), 0);
+      });
+      expectEqual("the requests of a manifest with hostile entries (the listing only)", asked(), [LISTING]);
+      expectEqual("the cache folder after a manifest with hostile entries", files(), ["manifest.json"]);
+      expectEqual("a file written outside the cache folder", [path.join(folder, "..", "x.bin"), path.join(folder, "..", "..", "x.bin")].some((p) => fs.existsSync(p)), false);
+    },
+  },
+  {
+    lane: "app",
     name: "the Map view keeps its layers and draws nothing of the best places until that layer is switched on",
     async run(ctx) {
       const layerButtons = `[...document.querySelectorAll("#body .map-layers button")].map((b) => [b.textContent.trim(), b.getAttribute("aria-pressed")])`;
@@ -6010,7 +6232,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };
