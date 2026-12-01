@@ -15,7 +15,7 @@ import { launch } from "./cdp.mjs";
 import { impactChecks } from "./impact-checks.mjs";
 import { FEATURES, inventedDetail } from "./map-detail-fixture.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariables, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots, DIGEST, writeDigest, SHARE, CLEARED, writeShare, JOURNEY, NO_PATH, writeJourney } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariables, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots, DIGEST, writeDigest, SHARE, CLEARED, writeShare, JOURNEY, NO_PATH, writeJourney, LONG, writeLong } from "./scenario.mjs";
 import { ROUTE, writeRoute } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
@@ -3156,6 +3156,8 @@ const CHECKS = [
         await app.until(`location.hash === "#character" && document.querySelector("#body .jy") === null`, "Escape leaves the journey for the Overview", 15000);
         expectEqual("the sidebar is live again", await app.evaluate(`document.getElementById("nav").hasAttribute("inert")`), false);
         await app.until(`document.querySelector("#body")?.dataset.ready === "1" && document.querySelector("#body .jy-open")`, "the Overview is back with its button", 15000);
+        await app.until(`document.activeElement?.classList.contains("jy-open")`, "the Play journey button has focus", 5000);
+        expectEqual("the death's place, from its own death line", await app.evaluate(`window.__TAURI_INTERNALS__.invoke("journey", { character: ${JSON.stringify(JOURNEY.name)} }).then((d) => d.stops.map((t) => [t.moment, t.map, t.x, t.y]).filter((t) => t[0] === "de")[0])`), ["de", 1429, 4800, 6860]);
 
         await app.evaluate(`window.__frames = 0; const raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = (cb) => (window.__frames++, raf(cb))`);
         await play(app);
@@ -3201,6 +3203,106 @@ const CHECKS = [
         expectEqual("the zone at the end", await app.evaluate(attr("zone")), "Westfall");
         await app.evaluate(key("Escape"));
         await app.until(`location.hash === "#character" && document.querySelector("#body .jy") === null`, "Escape leaves the journey", 15000);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
+    name: "Play Journey stays correct and light for a long character: a thinned trail that keeps its shape, stops where they happened, one merged card for two boss kills, and an Overview that does not build the journey",
+    async run(ctx) {
+      const s = ctx.site.long;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeLong(s.wow);
+      expectEqual("exporting the long journey fixture", exportSite(ctx, s).code, 0);
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const J = `document.querySelector("#body .jy")`;
+      const attr = (name) => `${J}?.dataset.${name}`;
+      const key = (name) => `document.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(name)}, bubbles: true, cancelable: true }))`;
+      const asked = `(document.documentElement.dataset.asked ?? "").split(" ")`;
+      const ready = `document.querySelector("#body")?.dataset.ready === "1" && document.querySelector("#body .jy-open")`;
+      const app = await launch({ exe: ctx.exe, home: s.home });
+      try {
+        await booted(app);
+        await app.evaluate(`(() => {
+          const real = window.fetch.bind(window);
+          window.fetch = (input, ...rest) => {
+            const url = String(input?.url ?? input);
+            document.documentElement.dataset.asked = (document.documentElement.dataset.asked ?? "") + " " + url.split("/").pop();
+            return real(input, ...rest);
+          };
+          window.__ghosts = 0;
+          new MutationObserver((list) => list.forEach((m) => m.addedNodes.forEach((n) => n.classList?.contains("jy-ghost") && window.__ghosts++))).observe(document.body, { subtree: true, childList: true });
+        })()`);
+        await selectCharacter(app, LONG.name);
+        await app.evaluate(`location.hash = "character"`);
+        await app.until(ready, "the Play journey button shows on the Overview of the long character", 15000);
+        expectEqual("commands the Overview asked for",[await app.evaluate(`${asked}.includes("overview")`), await app.evaluate(`${asked}.includes("journey")`)], [true, false]);
+        await app.screenshot(path.join(ctx.dir, "journey-long-overview.png"));
+
+        const shape = await app.evaluate(`(async () => {
+          const d = await window.__TAURI_INTERNALS__.invoke("journey", { character: ${JSON.stringify(LONG.name)} });
+          let points = 0;
+          let longest = 0;
+          let drift = 0;
+          for (const [k, seg] of d.segments.entries()) {
+            points += seg.t.length;
+            for (let i = 0; i < seg.t.length; i++) {
+              if (k === 0) drift = Math.max(drift, Math.abs(Math.hypot(seg.x[i] - 5000, seg.y[i] - 5000) - 3000));
+              if (i > 0 && !seg.breaks.includes(i)) longest = Math.max(longest, Math.hypot(seg.x[i] - seg.x[i - 1], seg.y[i] - seg.y[i - 1]));
+            }
+          }
+          return {
+            points, longest: Math.round(longest), drift: Math.round(drift), bytes: JSON.stringify(d).length,
+            segments: d.segments.map((seg) => ({ map: seg.map, zone: seg.zone, n: seg.t.length, first: [seg.x[0], seg.y[0]], last: [seg.x.at(-1), seg.y.at(-1)] })),
+            stops: d.stops.map((st) => ({ moment: st.moment, label: st.label, zone: st.zone, map: st.map, x: st.x, y: st.y })),
+          };
+        })()`);
+        console.log(`  long journey: ${shape.points} points in ${shape.segments.length} segments, longest step ${shape.longest}, ${shape.bytes} bytes of JSON`);
+        expectEqual("the long journey's segments", shape.segments.map((g) => [g.map, g.zone]), [[1429, "Elwynn Forest"], [1436, "Westfall"]]);
+        expectEqual("the trail was thinned under the point budget", shape.points <= 3300 && shape.points >= 1500, true);
+        expectEqual("the longest step stays within 2% of the map", shape.longest <= 200, true);
+        expectEqual("the thinned trail stays on the circle it walked", shape.drift <= 40, true);
+        expectEqual("the Westfall walk keeps both ends", [shape.segments[1].first, shape.segments[1].last], [[5000, 4000], [6990, 4995]]);
+        expectEqual("the stops", shape.stops.map((t) => [t.moment, t.zone, t.map, t.x, t.y]), [
+          ["lv", "Elwynn Forest", 1429, shape.stops[0].x, shape.stops[0].y],
+          ["bk", "The Deadmines", null, null, null],
+          ["bk", "The Deadmines", null, null, null],
+          ["de", shape.stops[3].zone, 1581, 2500, 3500],
+        ]);
+        expectMatch("the death's caption", shape.stops[3].label, /^Killed by Defias Thug$/);
+
+        await app.evaluate(`document.querySelector("#body .jy-open").click()`);
+        await app.until(`${attr("state")} && ${attr("state")} !== "loading"`, "the long journey starts playing", 30000);
+        expectEqual("stops and cards", [await app.evaluate(attr("stops")), await app.evaluate(attr("cards"))], ["4", "3"]);
+        await app.evaluate(`${J}.querySelector('.jy-speed [data-speed="4"]').click()`);
+        await app.until(`${attr("state")} === "done"`, "the long journey plays to the end at 4x", 90000);
+        expectEqual("stops seen, in order", await app.evaluate(attr("seen")), "0 1 2 3");
+        expectEqual("crossfades for a trail that crosses one border", await app.evaluate(`window.__ghosts <= 1`), true);
+        await app.evaluate(key("Escape"));
+        await app.until(`location.hash === "#character" && document.querySelector("#body .jy") === null`, "Escape leaves the long journey", 15000);
+        await app.until(`${ready} && document.activeElement?.classList.contains("jy-open")`, "the Play journey button has focus after the Overview redraws", 15000);
+
+        await app.evaluate(`document.querySelector("#body .jy-open").click()`);
+        await app.until(`${attr("state")} && ${attr("state")} !== "loading"`, "the long journey plays again", 30000);
+        await app.until(`${attr("stop")} === "0"`, "the level-up card shows", 60000);
+        await app.evaluate(key(" "));
+        await app.until(`${attr("state")} === "pause"`, "Space pauses on the level-up");
+        await app.evaluate(key("ArrowRight"));
+        await app.until(`${attr("stop")} === "1" && ${attr("state")} === "pause"`, "the right arrow steps to the merged boss card");
+        expectEqual("the zone on the boss card", await app.evaluate(attr("zone")), "The Deadmines");
+        expectMatch("the merged boss card's caption", await app.evaluate(`${J}.querySelector(".jy-cap").innerText.replace(/\\s+/g, " ")`), /Mr\. Smite and 1 more/);
+        await app.screenshot(path.join(ctx.dir, "journey-long-bosses.png"));
+        await app.evaluate(key("ArrowRight"));
+        await app.until(`${attr("stop")} === "3" && ${attr("state")} === "pause"`, "the right arrow skips the merged boss kill to the death");
+        expectEqual("the zone on the death card", await app.evaluate(attr("zone")), shape.stops[3].zone);
+        expectMatch("the death's caption", await app.evaluate(`${J}.querySelector(".jy-cap").innerText.replace(/\\s+/g, " ")`), /Killed by Defias Thug/);
+        await app.screenshot(path.join(ctx.dir, "journey-long-death.png"));
+        await app.evaluate(key("Escape"));
+        await app.until(`location.hash === "#character" && document.querySelector("#body .jy") === null`, "Escape leaves the long journey again", 15000);
+        expectEqual("the commands that built a journey", await app.evaluate(`${asked}.filter((c) => c === "journey").length`), 3);
         expectEqual("exceptions, console errors and failed requests", app.problems, []);
       } finally {
         if ((await app.close()) === 3) ctx.breach = true;
@@ -5908,7 +6010,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

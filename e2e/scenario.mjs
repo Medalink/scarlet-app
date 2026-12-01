@@ -2251,6 +2251,48 @@ const journeySession = () =>
 /** A character whose recorded path crosses Elwynn Forest into Westfall with a level-up, a death, a boss kill, an epic item and a pin; the death has no screenshot, the pin none of its own. */
 export const JOURNEY = { name: "Trail-Lane", account: "E2EJOURNEY", sessions: [journeySession()] };
 
+const LONG_VISITS = 1600;
+const LONG_DUNGEON = 1581;
+
+const longSession = () => {
+  const lines = [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 1, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 1, 3600, 0, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+  ];
+  let at = 2;
+  let n = 0;
+  const circle = (i) => {
+    const angle = (i * 25) / 3000;
+    return [Math.round(5000 + 3000 * Math.cos(angle)), Math.round(5000 + 3000 * Math.sin(angle)), i % 7];
+  };
+  for (let v = 0; v < LONG_VISITS; v++) {
+    for (let k = 0; k < 5; k++, n++) lines.push([at++, "P", ELWYNN, ...circle(n)]);
+    const [x, y, f] = circle(n);
+    if (v < LONG_VISITS - 1) for (let k = 0; k < 2 + (v % 2); k++) lines.push([at++, "P", WESTFALL, x, y, f]);
+    if (v === 20) lines.push([at++, "L", 2]);
+  }
+  lines.push([at++, "Z", WESTFALL, 0, "none", 0, "Westfall", "Sentinel Hill"]);
+  for (let k = 0; k < 200; k++) lines.push([at++, "P", WESTFALL, 5000 + k * 10, 4000 + k * 5, k % 8]);
+  lines.push([at++, "Z", LONG_DUNGEON, 36, "party", 1, "The Deadmines", "The Deadmines"]);
+  lines.push([at + 5, "B", 2001, "Mr. Smite"], [at + 7, "B", 2002, "Cookie"]);
+  at += 30;
+  lines.push([at, "D"], [at, "DL", LONG_DUNGEON, 2500, 3500]);
+  lines.push([at, ...hit(1, { amount: 300, source: "Defias Thug", over: 5, hp: 0, kind: "c", level: 5, rank: "normal", hits: 1, event: "SWING_DAMAGE", flags: "ad", npc: 38 })]);
+  lines.push([at + 40, "ES"]);
+  return session(JOURNEY_START + 7200, lines);
+};
+
+/** A character with years of play in miniature: thousands of path points in one zone with border flicker into the next, a real walk, then a dungeon with no path rows where two bosses fall and the character dies. */
+export const LONG = { name: "Long-Lane", account: "E2ELONG", sessions: [longSession()] };
+
+/** Writes a World of Warcraft folder that holds `LONG`. */
+export function writeLong(wow) {
+  const file = savedVariablesPath(wow, LONG);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(LONG, null));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+}
+
 /** A character with a session and a level-up but no path points, so it has no journey. */
 export const NO_PATH = {
   name: "Still-Lane",
