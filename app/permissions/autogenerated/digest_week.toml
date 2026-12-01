@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-digest-week"
+description = "Enables the digest_week command without any pre-configured scope."
+commands.allow = ["digest_week"]
+
+[[permission]]
+identifier = "deny-digest-week"
+description = "Denies the digest_week command without any pre-configured scope."
+commands.deny = ["digest_week"]

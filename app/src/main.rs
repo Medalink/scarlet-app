@@ -12,6 +12,8 @@ mod classpage;
 mod commands;
 mod copilot;
 mod diagnostic;
+mod digest;
+mod digest_book;
 mod discover;
 mod dungeon_maps;
 mod dungeons;
@@ -235,6 +237,8 @@ fn main() {
             planner::plan_view,
             shots::moments,
             shots::screenshot_image,
+            digest::digest_week,
+            digest::digest_journey,
             feats::feats_get,
             feats::feats_seen,
             copilot::copilot,
