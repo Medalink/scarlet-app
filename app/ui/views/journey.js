@@ -99,8 +99,11 @@ export async function render(body) {
   root.focus({ preventScroll: true });
 }
 
+const typing = (e) => Boolean(e.target?.closest?.("select, input, textarea"));
+const plain = (e) => !(e.ctrlKey || e.metaKey || e.altKey || typing(e));
+
 function escapeOnly(e) {
-  if (e.key === "Escape") leave();
+  if (e.key === "Escape" && plain(e)) leave();
 }
 
 function flatten(data) {
@@ -651,10 +654,8 @@ function play(root, data) {
     sync();
   }
 
-  const typing = (e) => Boolean(e.target?.closest?.("select, input, textarea"));
-
   function onKey(e) {
-    if (e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
+    if (!plain(e)) return;
     if (e.key === "Escape") {
       leave();
     } else if (e.key === " ") {

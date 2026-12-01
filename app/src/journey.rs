@@ -6,7 +6,7 @@ use crate::digest::field;
 use crate::digest_book::killer;
 use crate::shots::{Moment, moments_in};
 use crate::store::Store;
-use scarlet::events::{Deaths, name_key};
+use scarlet::events::{Deaths, environmental_killer, name_key};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use tauri::AppHandle;
@@ -207,6 +207,25 @@ impl Walker<'_> {
     }
 }
 
+fn blow_caption(st: &Store, f: &[String]) -> Option<String> {
+    if let Some(world) = environmental_killer(f) {
+        let said = match world {
+            "Fall" => "Fell",
+            "Drowning" => "Drowned",
+            "Fatigue" => "Died of fatigue",
+            "Fire" => "Burned to death",
+            "Lava" => "Died in lava",
+            "Slime" => "Died in slime",
+            _ => "Died to the environment",
+        };
+        return Some(said.to_string());
+    }
+    if field(f, 10) == "p" {
+        return Some("Killed by a player".to_string());
+    }
+    killer(st, f).map(|k| format!("Killed by {}", k.name))
+}
+
 fn item_name(st: &Store, id: i64) -> String {
     st.names
         .get(&name_key('i', &id.to_string()))
@@ -320,10 +339,9 @@ fn events(st: &Store, ch: u32, points: &[Point]) -> Cursor {
             }
             "DR" if field(&r.fields, 4) == "1" => {
                 if cur.deaths.killing_blow(r.ms)
-                    && let (Some(by), Some(s)) =
-                        (killer(st, &r.fields).map(|k| k.name), cur.death_of(r.ms))
+                    && let (Some(said), Some(s)) = (blow_caption(st, &r.fields), cur.death_of(r.ms))
                 {
-                    s.label = format!("Killed by {by}");
+                    s.label = said;
                 }
             }
             "IQ" => {
