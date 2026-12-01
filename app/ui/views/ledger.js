@@ -49,22 +49,30 @@ const dayText = (ms) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
-function pickControl(f, key, choices, onChange, { numeric = false, blank = "", label = "" } = {}) {
+function pickControl(f, key, choices, onChange, { numeric = false, blank = "", label = "", source = null, opts = null } = {}) {
   const select = el("select");
   if (label) select.setAttribute("aria-label", label);
-  const have = new Set();
-  const add = (value, label) => {
-    const o = el("option");
-    o.value = String(value);
-    o.textContent = label;
-    select.append(o);
-    have.add(String(value).toLowerCase());
+  const fill = (list) => {
+    select.innerHTML = "";
+    const have = new Set();
+    const add = (value, text) => {
+      const o = el("option");
+      o.value = String(value);
+      o.textContent = text;
+      select.append(o);
+      have.add(String(value).toLowerCase());
+    };
+    if (blank) add("", blank);
+    for (const [value, text] of list) add(value, text);
+    const current = f[key];
+    if (current !== "" && current != null && !have.has(String(current).toLowerCase())) add(current, String(current));
+    select.value = current == null ? "" : String(current);
   };
-  if (blank) add("", blank);
-  for (const [value, label] of choices) add(value, label);
-  const current = f[key];
-  if (current !== "" && current != null && !have.has(String(current).toLowerCase())) add(current, String(current));
-  select.value = current == null ? "" : String(current);
+  fill(source ? source(opts) : choices);
+  if (source) {
+    select.source = source;
+    select.refill = fill;
+  }
   select.onchange = () => {
     f[key] = numeric ? Number(select.value) : select.value;
     onChange();
@@ -72,7 +80,9 @@ function pickControl(f, key, choices, onChange, { numeric = false, blank = "", l
   return select;
 }
 
-function textControl(f, key, placeholder, onChange, listed = []) {
+let listSeq = 0;
+
+function textControl(f, key, placeholder, onChange, { source = null, opts = null } = {}) {
   const input = el("input");
   input.value = f[key] ?? "";
   input.placeholder = placeholder;
@@ -81,29 +91,42 @@ function textControl(f, key, placeholder, onChange, listed = []) {
     f[key] = input.value;
     onChange();
   };
-  if (!listed.length) return input;
+  if (!source) return input;
   const list = el("datalist");
-  list.id = `ld-list-${key}-${listed.length}`;
-  for (const value of listed) list.append(Object.assign(el("option"), { value }));
+  list.id = `ld-list-${++listSeq}`;
+  list.source = source;
+  list.refill = (values) => list.replaceChildren(...values.map((value) => Object.assign(el("option"), { value })));
+  list.refill(source(opts));
   input.setAttribute("list", list.id);
   const host = el("span");
   host.append(input, list);
   return host;
 }
 
+const WHOLE_NUMBER = /^\d+$/;
+
 function numberControl(f, key, placeholder, onChange) {
   const input = el("input");
   input.type = "number";
   input.min = "0";
+  input.step = "1";
   input.style.width = "110px";
   input.placeholder = placeholder;
   input.setAttribute("aria-label", placeholder);
   input.value = f[key] ?? "";
   input.oninput = () => {
-    f[key] = input.value === "" ? null : Number(input.value);
+    const text = input.value.trim();
+    const bad = text !== "" && !WHOLE_NUMBER.test(text);
+    input.setAttribute("aria-invalid", String(bad));
+    if (bad) return;
+    f[key] = text === "" ? null : Number(text);
     onChange();
   };
   return input;
+}
+
+function refreshOptionControls(root, opts) {
+  for (const node of root.querySelectorAll("select, datalist")) if (node.refill) node.refill(node.source(opts));
 }
 
 function labeled(text, input) {
@@ -134,13 +157,21 @@ const FILTER_UI = {
       pickControl(f, "quality", c.schema.qualities.map((q, i) => [i, cap(q)]), c.changed, { numeric: true, label: "Quality" }),
     ],
   },
-  creature: { label: "Creature", blank: { text: "" }, draw: (f, c) => [textControl(f, "text", "Creature name", c.changed, c.opts.creatures.concat(c.opts.killers))] },
-  zone: { label: "Zone", blank: { zone: "" }, draw: (f, c) => [pickControl(f, "zone", c.opts.zones.map((z) => [z, z]), c.changed, { blank: "Choose a zone", label: "Zone" })] },
-  member: { label: "Group member", blank: { member: "" }, draw: (f, c) => [textControl(f, "member", "Player name", c.changed, c.opts.members)] },
+  creature: {
+    label: "Creature",
+    blank: { text: "" },
+    draw: (f, c) => [textControl(f, "text", "Creature name", c.changed, { source: (o) => o.creatures.concat(o.killers), opts: c.opts })],
+  },
+  zone: {
+    label: "Zone",
+    blank: { zone: "" },
+    draw: (f, c) => [pickControl(f, "zone", [], c.changed, { blank: "Choose a zone", label: "Zone", source: (o) => o.zones.map((z) => [z, z]), opts: c.opts })],
+  },
+  member: { label: "Group member", blank: { member: "" }, draw: (f, c) => [textControl(f, "member", "Player name", c.changed, { source: (o) => o.members, opts: c.opts })] },
   environmental: {
     label: "Cause",
     blank: { kind: "" },
-    draw: (f, c) => [pickControl(f, "kind", c.opts.environmental.map((k) => [k, k]), c.changed, { blank: "Choose a cause", label: "Cause" })],
+    draw: (f, c) => [pickControl(f, "kind", [], c.changed, { blank: "Choose a cause", label: "Cause", source: (o) => o.environmental.map((k) => [k, k]), opts: c.opts })],
   },
   meter: { label: "Meter", blank: { meter: "d" }, draw: (f, c) => [pickControl(f, "meter", c.schema.meters, c.redraw, { label: "Meter" })] },
   level: { label: "Level", blank: { min: null, max: null }, draw: (f, c) => [numberControl(f, "min", "From", c.changed), numberControl(f, "max", "To", c.changed)] },
@@ -181,17 +212,17 @@ function setSubject(subject) {
 }
 
 const GOAL_KINDS = {
-  count: { label: "Count", unit: () => TARGET_UNITS.count, build: (f) => ({ type: "count", query: pinnedQuery(), target: Math.round(f.target) }) },
+  count: { label: "Count", unit: () => TARGET_UNITS.count, build: (f) => ({ type: "count", query: f.query, target: f.target }) },
   sum: {
     label: "Sum",
-    unit: () => ({ ...TARGET_UNITS[specOf().value], label: specOf().key === "fights" ? meterNoun() : TARGET_UNITS[specOf().value].label }),
-    build: (f, unit) => ({ type: "sum", query: pinnedQuery(), target: Math.round(f.target * unit.mult) }),
+    unit: (f) => ({ ...TARGET_UNITS[f.spec.value], label: f.spec.key === "fights" ? f.meterNoun : TARGET_UNITS[f.spec.value].label }),
+    build: (f, unit) => ({ type: "sum", query: f.query, target: f.target * unit.mult }),
   },
-  net_worth: { label: "Net worth", unit: () => TARGET_UNITS.copper, build: (f, unit) => ({ type: "net_worth", target_copper: Math.round(f.target * unit.mult) }) },
+  net_worth: { label: "Net worth", unit: () => TARGET_UNITS.copper, build: (f, unit) => ({ type: "net_worth", target_copper: f.target * unit.mult }) },
   dungeon_clear: {
     label: "Dungeon clear",
     unit: () => TARGET_UNITS.seconds,
-    build: (f, unit) => ({ type: "dungeon_clear", instance: Number(f.instance), under_secs: Math.round(f.target * unit.mult) }),
+    build: (f, unit) => ({ type: "dungeon_clear", instance: Number(f.instance), under_secs: f.target * unit.mult }),
   },
 };
 
@@ -283,13 +314,35 @@ function resultTable(result) {
   return wrap;
 }
 
+let live = null;
+
+export const cleanup = () => {
+  live = null;
+};
+
+export async function refresh() {
+  if (!live) return false;
+  await live();
+  return true;
+}
+
 export async function render(body) {
+  live = null;
   schema ??= await invoke("ledger_schema");
   const dungeonChoices = { list: null };
+  let goals = [];
   const view = el("div", "ld-wrap");
   const goalsPanel = el("div", "panel");
+  const goalHead = el("div", "ld-head");
+  const formHost = el("div");
+  const listHost = el("div", "ld-goals");
   const builder = el("div", "panel");
   const results = el("div", "panel");
+  const add = el("button", "btn", "New goal");
+  add.type = "button";
+  add.onclick = () => openForm("net_worth");
+  goalHead.append(elText("h3", "", "Goals"), add);
+  goalsPanel.append(goalHead, formHost, listHost);
   view.append(goalsPanel, builder, results);
   body.innerHTML = "";
   body.append(view);
@@ -302,37 +355,49 @@ export async function render(body) {
     optionsFor.set(key, await invoke("ledger_options", { ch: state.ch ?? null, subject: model.subject }));
   };
 
-  async function drawGoals() {
-    const list = await invoke("ledger_goals", { ch: state.ch ?? null });
-    goalsPanel.innerHTML = "";
-    const head = el("div", "ld-head");
-    const add = el("button", "btn", "New goal");
-    add.type = "button";
-    add.onclick = () => openForm("net_worth");
-    head.append(elText("h3", "", "Goals"), add);
-    goalsPanel.append(head);
-    if (form) goalsPanel.append(formNode());
-    if (!list.length && !form) goalsPanel.append(elText("div", "empty", "No goals yet."));
-    const rows = el("div", "ld-goals");
-    for (const p of list) {
-      rows.append(
+  async function loadGoals() {
+    goals = await invoke("ledger_goals", { ch: state.ch ?? null });
+    drawList();
+  }
+
+  function drawList() {
+    listHost.innerHTML = "";
+    if (!goals.length && !form) listHost.append(elText("div", "empty", "No goals yet."));
+    for (const p of goals) {
+      listHost.append(
         goalRow(p, async (id) => {
           await invoke("ledger_goal_remove", { id });
-          await drawGoals();
+          await loadGoals();
         }),
       );
     }
-    goalsPanel.append(rows);
+  }
+
+  function drawForm() {
+    formHost.innerHTML = "";
+    if (form) formHost.append(formNode());
+    drawList();
   }
 
   function openForm(kind) {
-    form = { kind, title: kind === "net_worth" ? "Net worth" : specOf().label, target: "", instance: "", error: "" };
-    drawGoals();
+    const spec = specOf();
+    form = {
+      kind,
+      title: kind === "net_worth" ? "Net worth" : spec.label,
+      target: "",
+      instance: "",
+      error: "",
+      spec,
+      meterNoun: meterNoun(),
+      query: pinnedQuery(),
+      ch: state.ch ?? null,
+    };
+    drawForm();
   }
 
   function formNode() {
     const box = el("div", "ld-form");
-    const kinds = Object.entries(GOAL_KINDS).filter(([key]) => key !== "sum" || specOf().value !== "count");
+    const kinds = Object.entries(GOAL_KINDS).filter(([key]) => key !== "sum" || form.spec.value !== "count");
     const kindSelect = el("select");
     kindSelect.setAttribute("aria-label", "Goal type");
     for (const [key, k] of kinds) kindSelect.append(Object.assign(el("option"), { value: key, textContent: k.label }));
@@ -340,47 +405,50 @@ export async function render(body) {
     kindSelect.onchange = () => {
       form.kind = kindSelect.value;
       form.target = "";
-      drawGoals();
+      form.error = "";
+      drawForm();
     };
     const title = el("input");
     title.value = form.title;
     title.placeholder = "Goal title";
     title.setAttribute("aria-label", "Goal title");
     title.oninput = () => (form.title = title.value);
-    const unit = GOAL_KINDS[form.kind].unit();
+    const unit = GOAL_KINDS[form.kind].unit(form);
     const target = el("input");
     target.type = "number";
     target.min = "1";
+    target.step = "1";
     target.style.width = "130px";
     target.value = form.target;
     target.placeholder = unit.label;
     target.setAttribute("aria-label", `Goal target, ${unit.label}`);
-    target.oninput = () => (form.target = target.value);
+    target.oninput = () => (form.target = target.value.trim());
     const row = el("div", "row");
     row.append(kindSelect, title, target);
     if (form.kind === "dungeon_clear") row.insertBefore(dungeonSelect(), target);
     const save = el("button", "btn primary", "Save goal");
     save.type = "button";
     save.onclick = async () => {
-      const amount = Number(form.target);
-      if (!(amount > 0)) form.error = `Enter a target in ${unit.label.toLowerCase()}.`;
+      const amount = WHOLE_NUMBER.test(form.target) ? Number(form.target) : 0;
+      if (!(amount > 0) || !Number.isSafeInteger(amount * unit.mult)) form.error = `Enter ${unit.label.toLowerCase()} as a whole number.`;
       else if (form.kind === "dungeon_clear" && !form.instance) form.error = "Choose a dungeon.";
       else {
         try {
-          const kind = GOAL_KINDS[form.kind].build({ target: amount, instance: form.instance }, unit);
-          await invoke("ledger_goal_save", { goal: { id: "", title: form.title, ch: state.ch ?? null, kind } });
+          const kind = GOAL_KINDS[form.kind].build({ target: amount, instance: form.instance, query: form.query }, unit);
+          await invoke("ledger_goal_save", { goal: { id: "", title: form.title, ch: form.ch, kind } });
           form = null;
+          await loadGoals();
         } catch (e) {
           form.error = String(e?.message ?? e);
         }
       }
-      await drawGoals();
+      drawForm();
     };
     const cancel = el("button", "btn", "Cancel");
     cancel.type = "button";
     cancel.onclick = () => {
       form = null;
-      drawGoals();
+      drawForm();
     };
     row.append(save, cancel);
     box.append(row);
@@ -391,16 +459,27 @@ export async function render(body) {
   function dungeonSelect() {
     const select = el("select");
     select.setAttribute("aria-label", "Dungeon");
-    const fill = (list) => {
+    select.dataset.dungeons = "";
+    select.fill = (list) => {
       select.innerHTML = "";
       select.append(Object.assign(el("option"), { value: "", textContent: list.length ? "Choose a dungeon" : "No dungeon runs recorded yet" }));
       for (const d of list) select.append(Object.assign(el("option"), { value: String(d.instance), textContent: d.name }));
       select.value = form?.instance ?? "";
     };
-    fill(dungeonChoices.list ?? []);
-    if (!dungeonChoices.list) invoke("ledger_dungeons", { ch: state.ch ?? null }).then((list) => fill((dungeonChoices.list = list)));
+    select.fill(dungeonChoices.list ?? []);
+    if (!dungeonChoices.list) invoke("ledger_dungeons", { ch: state.ch ?? null }).then((list) => select.fill((dungeonChoices.list = list)));
     select.onchange = () => (form.instance = select.value);
     return select;
+  }
+
+  async function refreshAll() {
+    optionsFor.clear();
+    dungeonChoices.list = null;
+    await loadOptions();
+    refreshOptionControls(builder, optionsNow());
+    const picker = formHost.querySelector("select[data-dungeons]");
+    if (picker) picker.fill((dungeonChoices.list = await invoke("ledger_dungeons", { ch: state.ch ?? null })));
+    await Promise.all([loadGoals(), run()]);
   }
 
   async function drawBuilder() {
@@ -516,9 +595,15 @@ export async function render(body) {
 
   async function run() {
     const mine = ++ticket;
-    const result = await invoke("ledger_query", { q: queryOf() });
+    let result;
+    let failure = "";
+    try {
+      result = await invoke("ledger_query", { q: queryOf() });
+    } catch (e) {
+      failure = String(e?.message ?? e);
+    }
     if (mine !== ticket) return;
-    drawResults(result);
+    drawResults(result, failure);
   }
 
   let timer = 0;
@@ -527,7 +612,7 @@ export async function render(body) {
     timer = setTimeout(run, QUERY_DELAY_MS);
   }
 
-  function drawResults(result) {
+  function drawResults(result, failure) {
     const spec = specOf();
     results.innerHTML = "";
     const head = el("div", "ld-head");
@@ -539,6 +624,10 @@ export async function render(body) {
     };
     head.append(elText("h3", "", "Results"), pin);
     results.append(head);
+    if (failure) {
+      results.append(elText("div", "empty", failure));
+      return;
+    }
     if (!result.rows.length) {
       results.append(elText("div", "empty", "Nothing matches this query."));
       return;
@@ -549,7 +638,9 @@ export async function render(body) {
     if (result.rows_total > result.rows.length) results.append(elText("div", "note-line", `Showing the first ${num(result.rows.length)} of ${num(result.rows_total)} rows.`));
   }
 
-  await drawGoals();
+  await loadGoals();
+  drawForm();
   await drawBuilder();
   await run();
+  live = refreshAll;
 }

@@ -2269,6 +2269,62 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the ledger flags a fraction or a negative number, shows a query the app refuses in the results and keeps an open goal form when the store changes",
+    async run(ctx) {
+      const s = ledgerSite(ctx);
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        const invoke = (command, args) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}))()`);
+        const set = (label, value, event = "input") =>
+          app.evaluate(`(() => { const c = document.querySelector('#body [aria-label=${JSON.stringify(label)}]'); c.value = ${JSON.stringify(String(value))}; c.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true })); })()`);
+        const click = (text, within = "button") => app.evaluate(`[...document.querySelectorAll("#body .ld-wrap ${within}")].find((b) => b.textContent.trim() === ${JSON.stringify(text)}).click()`);
+        const results = `document.querySelector("#body .ld-wrap .panel:last-child").innerText.replace(/\\s+/g, " ")`;
+        await open(app, "ledger", /Results Pin as goal Rows/);
+        await set("Add filter", "level", "change");
+        await app.until(`document.querySelector('#body [aria-label="From"]') !== null`, "the level filter opens");
+        const flagged = () => app.evaluate(`document.querySelector('#body [aria-label="From"]').getAttribute("aria-invalid")`);
+        for (const bad of ["1.5", "-3", "1e3"]) {
+          await set("From", bad);
+          expectEqual(`${bad} in a number box`, await flagged(), "true");
+        }
+        await set("From", "1");
+        expectEqual("a whole number in a number box", await flagged(), "false");
+        await app.until(`/Rows/.test(${results}) && !/Nothing matches/.test(${results})`, "a whole number narrows the results");
+
+        await set("From", "9999999999999999999999");
+        await app.until(`!/Rows/.test(${results}) && /Results/.test(${results})`, "a number the app refuses replaces the table");
+        const refused = await app.evaluate(results);
+        expectMatch("the results after a number the app refuses", refused, /^Results Pin as goal \S/);
+        expectNoMatch("the results after a number the app refuses", refused, /undefined|\[object/);
+        await app.screenshot(path.join(ctx.dir, "ledger-refused.png"));
+        await set("From", "1");
+        await app.until(`/Rows/.test(${results})`, "a whole number brings the table back");
+
+        await invoke("ledger_goal_save", { goal: { id: "", title: "Ten deaths", ch: null, kind: { type: "count", query: { ch: null, subject: "deaths", filters: [], group: null, sort: { by: "time", desc: true }, limit: null }, target: 10 } } });
+        await app.evaluate(`location.hash = "stats"`);
+        await open(app, "ledger", /Ten deaths/);
+        await click("New goal");
+        await app.until(`document.querySelector('#body [aria-label="Goal title"]') !== null`, "the goal form opens");
+        await set("Goal title", "Draft goal");
+        await set("Goal target, Gold", "7");
+        await app.evaluate(`document.querySelector('#body [aria-label="Add filter"]').dataset.keep = "1"; document.querySelector('#body [aria-label="From"]').dataset.keep = "1"; document.querySelector("#body .ld-goal").dataset.stale = "1"`);
+        await invoke("set_settings", { wow: s.wow, data: s.out });
+        await app.until(`document.querySelector("#body .ld-goal") !== null && !document.querySelector("#body .ld-goal").dataset.stale`, "the goal list is drawn again");
+        expectEqual(
+          "the goal form and the builder after the store changed",
+          await app.evaluate(`[document.querySelector('#body [aria-label="Goal title"]').value, document.querySelector('#body [aria-label="Goal target, Gold"]').value, document.querySelector('#body [aria-label="Add filter"]').dataset.keep, document.querySelector('#body [aria-label="From"]').dataset.keep]`),
+          ["Draft goal", "7", "1", "1"],
+        );
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "old addresses land on the view that replaced them",
     async run(ctx) {
       const app = running(ctx);
