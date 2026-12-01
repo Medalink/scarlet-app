@@ -2102,3 +2102,69 @@ a.dg-step:hover { color: var(--fg); text-decoration: underline; }
 .dg-name { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dg-val { color: var(--accent); font-variant-numeric: tabular-nums; }
 .dg-leg { display: block; line-height: 1.2; }
+
+/* Play journey ------------------------------------------------------------ */
+
+.jy-open { margin-top: 12px; }
+.jy {
+  --jy-speed: 1;
+  --jy-ease: calc(350ms / var(--jy-speed));
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  background: #0b0b0d;
+  color: var(--fg);
+  outline: none;
+  overflow: hidden;
+}
+.jy-stage, .jy-map, .jy-ghost { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.jy-ghost { pointer-events: none; }
+.jy-hud { position: absolute; left: 28px; top: 24px; display: grid; gap: 4px; pointer-events: none; text-shadow: 0 0 3px #000, 0 1px 14px #000, 0 0 28px rgba(0, 0, 0, 0.9); }
+.jy-level { font: 800 44px/1 var(--display); color: var(--fg); font-variant-numeric: tabular-nums; }
+.jy-zone { font: 600 20px/1.2 var(--body); color: var(--text); }
+.jy-when { font-size: 14px; color: var(--text); }
+.jy-exit { position: absolute; right: 24px; top: 20px; width: 40px; height: 40px; display: grid; place-items: center; background: rgba(20, 20, 22, 0.7); border: 1px solid var(--line2); border-radius: 3px; color: var(--text); cursor: pointer; }
+.jy-exit:hover { border-color: var(--soft); color: var(--fg); }
+.jy svg { width: 20px; height: 20px; fill: currentColor; }
+.jy svg.line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.jy-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 15px; }
+.jy-stop {
+  position: absolute;
+  inset: 0 0 96px;
+  display: grid;
+  place-items: center;
+  padding: 72px 40px 0;
+  background: rgba(8, 8, 10, 0.62);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity var(--jy-ease) var(--ease-out), visibility 0s linear var(--jy-ease);
+}
+.jy-stop.on { opacity: 1; visibility: visible; transition-delay: 0s; }
+.jy-fig { margin: 0; display: grid; justify-items: center; gap: 12px; transform: scale(0.97); transition: transform var(--jy-ease) var(--ease-out); }
+.jy-stop.on .jy-fig { transform: none; }
+.jy-shot { display: none; max-width: min(78vw, 1200px); max-height: calc(100vh - 360px); border: 1px solid var(--line2); border-radius: 3px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6); }
+.jy-stop.has-shot .jy-shot { display: block; }
+.jy-cap { display: grid; justify-items: center; gap: 4px; text-align: center; text-shadow: 0 1px 12px rgba(0, 0, 0, 0.9); }
+.jy-cap-label { font: 700 26px/1.2 var(--display); color: var(--fg); }
+.jy-cap-meta { font-size: 14px; color: var(--muted); }
+.jy-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.jy-bar { position: absolute; left: 0; right: 0; bottom: 0; display: grid; gap: 14px; padding: 0 28px 22px; }
+.jy-track { position: relative; height: 3px; background: var(--line2); border-radius: 2px; }
+.jy-fill { position: absolute; inset: 0; background: var(--accent); border-radius: 2px; transform-origin: 0 50%; transform: scaleX(0); }
+.jy-tick { position: absolute; top: -3px; width: 3px; height: 9px; margin-left: -1px; border-radius: 1px; }
+.jy-controls { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.jy-btn { width: 40px; height: 40px; display: grid; place-items: center; background: var(--panel); border: 1px solid var(--line2); border-radius: 3px; color: var(--text); cursor: pointer; }
+.jy-btn:hover { border-color: var(--soft); color: var(--fg); }
+.jy-play { background: var(--accent); border-color: var(--accent); color: var(--ink); }
+.jy-play:hover { background: var(--soft); border-color: var(--soft); color: var(--ink); }
+.jy-speed { margin-left: 12px; background: var(--panel); }
+@media (prefers-reduced-motion: no-preference) {
+  .jy-ghost { animation: jy-out calc(700ms / var(--jy-speed)) ease-in-out forwards; }
+}
+@keyframes jy-out { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .jy-stop, .jy-fig { transition: none; }
+}

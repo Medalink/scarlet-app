@@ -127,6 +127,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "share_route",
             "share_card_copy",
             "share_card_save",
+            "journey",
         ]),
     ))?;
     Ok(())

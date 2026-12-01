@@ -18,6 +18,7 @@ import * as dungeons from "./views/dungeons.js";
 import * as digest from "./views/digest.js";
 import * as character from "./views/character.js";
 import * as legacy from "./views/legacy.js";
+import * as journey from "./views/journey.js";
 import * as impact from "./views/impact.js";
 import * as items from "./views/items.js";
 import * as treasury from "./views/treasury.js";
@@ -57,6 +58,7 @@ const VIEWS = {
   professions: ["Professions", professions],
   dungeons: ["Dungeons", dungeons],
   digest: ["Digest", digest],
+  journey: ["Play journey", journey],
   legacy: ["Legacy", legacy],
   impact: ["Impact", impact],
   characters: ["Characters", roster],
@@ -230,7 +232,7 @@ function setView() {
       return;
     }
     body.dataset.ready = "1";
-    if (mine === navSeq && !SOLO) invoke("save_view", { view: known(key) ? route : current });
+    if (mine === navSeq && !SOLO && current !== "journey") invoke("save_view", { view: known(key) ? route : current });
   });
   navTail = run.catch(() => {});
   return run;
