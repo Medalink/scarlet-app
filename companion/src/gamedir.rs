@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The folder WoW Forever installs into, under the World of Warcraft folder.
-const FOREVER: &str = "_forever_";
+pub const FOREVER: &str = "_forever_";
 
 /// A game folder holds the WTF and Interface folders (and `Wow.exe`).
 fn is_game_dir(p: &Path) -> bool {

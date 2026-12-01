@@ -4,6 +4,7 @@
 //! the thumbnails in the data folder.
 
 use crate::commands::{blocking, state, with_store};
+use crate::settings::Settings;
 use chrono::{Duration, Local, NaiveDateTime, TimeZone};
 use scarlet::events::name_key;
 use serde::Serialize;
@@ -46,6 +47,10 @@ fn digits(s: &str, n: usize) -> bool {
     s.len() == n && s.bytes().all(|b| b.is_ascii_digit())
 }
 
+fn digits_any(s: &str) -> bool {
+    (1..=4).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn parts(name: &str) -> Option<(&str, &str)> {
     let rest = name.strip_prefix(PREFIX)?;
     let (stem, ext) = rest.split_once('.')?;
@@ -67,44 +72,98 @@ fn stem_of_ms(ms: i64) -> Option<String> {
     )
 }
 
-fn folders(app: &AppHandle) -> Vec<PathBuf> {
-    let s = state(app)
+fn settings_now(app: &AppHandle) -> Settings {
+    state(app)
         .settings
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    s.folders()
-        .iter()
-        .map(|w| scarlet::gamedir::game_dir(w).join("Screenshots"))
-        .filter(|p| p.is_dir())
-        .collect()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
 }
 
-struct Index(HashMap<String, Vec<String>>);
+/// The `Screenshots` folder of each configured World of Warcraft folder, in settings order, and which of
+/// them sit beside the saved variables of the character asked about.
+struct Folders {
+    shots: Vec<PathBuf>,
+    mine: Vec<bool>,
+}
+
+fn folders(cfg: &Settings, character: Option<&str>) -> Folders {
+    let mut out = Folders {
+        shots: Vec::new(),
+        mine: Vec::new(),
+    };
+    for wow in cfg.folders() {
+        let game = wow.join(scarlet::gamedir::FOREVER);
+        out.mine.push(character.is_some_and(|name| {
+            scarlet::gamedir::account_dirs(&game)
+                .iter()
+                .any(|a| scarlet::gamedir::character_saved_variables(a, name).is_some())
+        }));
+        out.shots.push(game.join("Screenshots"));
+    }
+    out
+}
+
+struct Entry {
+    name: String,
+    dir: usize,
+    first: bool,
+}
+
+impl Entry {
+    fn file(&self) -> String {
+        if self.first {
+            self.name.clone()
+        } else {
+            format!("{}/{}", self.dir, self.name)
+        }
+    }
+}
+
+struct Index(HashMap<String, Vec<Entry>>);
 
 impl Index {
-    fn read(dirs: &[PathBuf]) -> Index {
-        let mut by_stem: HashMap<String, Vec<String>> = HashMap::new();
-        for dir in dirs {
+    fn read(dirs: &Folders) -> Index {
+        let mut homes: HashMap<String, Vec<usize>> = HashMap::new();
+        for (d, dir) in dirs.shots.iter().enumerate() {
             for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
                 let name = e.file_name().to_string_lossy().to_string();
-                if let Some((stem, _)) = parts(&name) {
-                    let files = by_stem.entry(stem.to_string()).or_default();
-                    if !files.contains(&name) {
-                        files.push(name);
-                    }
+                if parts(&name).is_some() {
+                    homes.entry(name).or_default().push(d);
                 }
             }
         }
+        let mut by_stem: HashMap<String, Vec<Entry>> = HashMap::new();
+        for (name, held) in homes {
+            let Some((stem, _)) = parts(&name) else {
+                continue;
+            };
+            let stem = stem.to_string();
+            let dir = held
+                .iter()
+                .copied()
+                .find(|d| dirs.mine[*d])
+                .unwrap_or(held[0]);
+            by_stem.entry(stem).or_default().push(Entry {
+                first: dir == held[0],
+                dir,
+                name,
+            });
+        }
         for files in by_stem.values_mut() {
-            files.sort_by_key(|n| {
-                let ext = parts(n).map_or("", |p| p.1);
-                EXTENSIONS.iter().position(|x| *x == ext)
+            files.sort_by_key(|f| {
+                let ext = parts(&f.name).map_or("", |p| p.1);
+                (
+                    !dirs.mine[f.dir],
+                    EXTENSIONS.iter().position(|x| *x == ext),
+                    f.name.clone(),
+                )
             });
         }
         Index(by_stem)
     }
 
-    fn at(&self, time: NaiveDateTime, secs: i64) -> &[String] {
+    fn at(&self, time: NaiveDateTime, secs: i64) -> &[Entry] {
         let stem = (time + Duration::seconds(secs))
             .format(STEM_FORMAT)
             .to_string();
@@ -146,13 +205,13 @@ fn match_files(index: &Index, wants: &[Option<Want>]) -> Vec<Option<String>> {
                 continue;
             }
             'near: for secs in offsets {
-                for name in index.at(w.time, *secs) {
-                    let ext = parts(name).map_or("", |p| p.1);
+                for f in index.at(w.time, *secs) {
+                    let ext = parts(&f.name).map_or("", |p| p.1);
                     if same && w.ext.as_deref().is_some_and(|e| e != ext) {
                         continue;
                     }
-                    if used.insert(name.as_str()) {
-                        out[i] = Some(name.clone());
+                    if used.insert(f.name.as_str()) {
+                        out[i] = Some(f.file());
                         break 'near;
                     }
                 }
@@ -178,7 +237,7 @@ fn collect(
     character: &str,
     from: Option<i64>,
     to: Option<i64>,
-    dirs: &[PathBuf],
+    index: &Index,
 ) -> Vec<Moment> {
     with_store(app, |st| {
         let Some(ch) = st.char_index(character) else {
@@ -192,16 +251,12 @@ fn collect(
             .take_while(|r| r.ms <= hi)
             .filter(|r| r.ch == ch && matches!(r.code.as_str(), "SS" | "PN"))
             .collect();
-        let index = Index::read(dirs);
-        let shots: Vec<_> = rows.iter().filter(|r| r.code == "SS").collect();
-        let wants: Vec<Option<Want>> = shots
+        let wants: Vec<Option<Want>> = rows
             .iter()
-            .map(|r| {
-                let file = r.fields.first().map_or("", String::as_str);
-                (!dirs.is_empty()).then(|| want(file, r.ms)).flatten()
-            })
+            .filter(|r| r.code == "SS")
+            .map(|r| want(r.fields.first().map_or("", String::as_str), r.ms))
             .collect();
-        let mut files = match_files(&index, &wants).into_iter();
+        let mut files = match_files(index, &wants).into_iter();
         let mut out: Vec<Moment> = Vec::new();
         let mut open_pin: Option<usize> = None;
         for r in rows {
@@ -265,16 +320,25 @@ pub async fn moments(
     from_ms: Option<i64>,
     to_ms: Option<i64>,
 ) -> Vec<Moment> {
+    let cfg = settings_now(&app);
     blocking(move || {
-        let dirs = folders(&app);
-        collect(&app, &character, from_ms, to_ms, &dirs)
+        let index = Index::read(&folders(&cfg, Some(&character)));
+        collect(&app, &character, from_ms, to_ms, &index)
     })
     .await
 }
 
-fn resolve(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
+fn resolve(dirs: &[PathBuf], file: &str) -> Option<PathBuf> {
+    let (dir, name) = match file.split_once('/') {
+        Some((d, name)) if digits_any(d) => (Some(d.parse::<usize>().ok()?), name),
+        Some(_) => return None,
+        None => (None, file),
+    };
     parts(name)?;
-    dirs.iter().map(|d| d.join(name)).find(|p| p.is_file())
+    match dir {
+        Some(d) => Some(dirs.get(d)?.join(name)).filter(|p| p.is_file()),
+        None => dirs.iter().map(|d| d.join(name)).find(|p| p.is_file()),
+    }
 }
 
 struct Gate {
@@ -379,21 +443,16 @@ fn full(path: &Path, name: &str) -> Option<Vec<u8>> {
 /// One screenshot's bytes: `size` is `thumb` (a WebP about 480 px wide, cached in the data folder) or
 /// `full` (JPEG or PNG as they are, TGA as PNG). Takes only a bare file name shaped like the client's
 /// (`WoWScrnShot_MMDDYY_HHMMSS.jpg`, `.jpeg`, `.png` or `.tga`) that sits in a configured World of
-/// Warcraft folder's `Screenshots`; anything else, or a missing file, gives no bytes.
+/// Warcraft folder's `_forever_\Screenshots`; anything else, or a missing file, gives no bytes.
 #[tauri::command]
 pub async fn screenshot_image(app: AppHandle, file: String, size: String) -> tauri::ipc::Response {
-    let data = state(&app)
-        .settings
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .data
-        .clone();
-    let dirs = folders(&app);
+    let cfg = settings_now(&app);
     let bytes = blocking(move || {
-        let path = resolve(&dirs, &file)?;
+        let path = resolve(&folders(&cfg, None).shots, &file)?;
+        let name = path.file_name()?.to_string_lossy().into_owned();
         match size.as_str() {
-            "thumb" => thumb(&path, &file, &data.join(THUMB_DIR)),
-            "full" => full(&path, &file),
+            "thumb" => thumb(&path, &name, &cfg.data.join(THUMB_DIR)),
+            "full" => full(&path, &name),
             _ => None,
         }
     })

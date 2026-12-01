@@ -30,7 +30,6 @@ const fetchUrl = (file, size) =>
     .then((raw) => (raw.byteLength ? URL.createObjectURL(new Blob([raw])) : null))
     .catch(() => null);
 
-/** Remembers `file`'s picture in `cache` while it is there; a missing picture is asked for again next time. */
 function cached(cache, file, size) {
   if (!cache.has(file)) {
     const got = fetchUrl(file, size);
