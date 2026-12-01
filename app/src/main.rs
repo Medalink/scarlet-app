@@ -18,6 +18,7 @@ mod dungeons;
 mod farm;
 mod feats;
 mod feats_catalog;
+mod goals_sync;
 mod health;
 mod hotkey;
 mod impact;
@@ -301,6 +302,7 @@ fn main() {
             }
             upload::start_if_on_after_launch(app.handle());
             backup::maybe_auto(app.handle());
+            goals_sync::spawn(app.handle());
             // Keeps the startup entry pointing at this exe and the watcher running after
             // a rebuild or a kill.
             if s.open_with_wow {

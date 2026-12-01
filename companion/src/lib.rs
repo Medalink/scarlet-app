@@ -36,6 +36,7 @@ pub mod fishing;
 pub mod foreverfishing;
 pub mod gamedir;
 pub mod goals;
+pub mod goals_lua;
 pub mod import;
 pub mod importarchive;
 pub mod intel;

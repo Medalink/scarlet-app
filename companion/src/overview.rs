@@ -1720,7 +1720,7 @@ const DIGEST_MAX_BYTES: usize = 200_000;
 const DIGEST_SESSIONS: usize = 60;
 const DIGEST_DAYS: i64 = 14;
 
-fn lua_str(s: &str, out: &mut String) {
+pub(crate) fn lua_str(s: &str, out: &mut String) {
     out.push('"');
     for c in s.chars() {
         match c {

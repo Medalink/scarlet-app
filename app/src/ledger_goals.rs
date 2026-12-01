@@ -49,14 +49,14 @@ pub enum GoalState {
 /// `goal` is None for a goal this build cannot read; `id` and `title` are what the file says.
 #[derive(Serialize, Clone)]
 pub struct GoalProgress {
-    id: String,
-    title: String,
-    goal: Option<CustomGoal>,
-    state: GoalState,
-    current: i64,
-    target: i64,
-    done: bool,
-    done_at: Option<i64>,
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) goal: Option<CustomGoal>,
+    pub(crate) state: GoalState,
+    pub(crate) current: i64,
+    pub(crate) target: i64,
+    pub(crate) done: bool,
+    pub(crate) done_at: Option<i64>,
 }
 
 impl GoalProgress {
@@ -230,7 +230,7 @@ fn progress_of(
     }
 }
 
-fn goals_of(app: &AppHandle) -> Vec<Value> {
+pub(crate) fn goals_of(app: &AppHandle) -> Vec<Value> {
     state(app)
         .settings
         .lock()
@@ -253,6 +253,7 @@ fn save(app: &AppHandle, change: impl FnOnce(&mut Vec<Value>)) -> Result<(), Str
                 .unwrap_or_else(|e| e.into_inner()) = cur.clone();
         },
     )?;
+    crate::goals_sync::spawn(app);
     Ok(())
 }
 
@@ -290,7 +291,7 @@ pub async fn ledger_goals(app: AppHandle, ch: Option<String>) -> Vec<GoalProgres
     .await
 }
 
-fn progress_all(st: &Store, raws: &[&Value], counts: &Counts) -> Vec<GoalProgress> {
+pub(crate) fn progress_all(st: &Store, raws: &[&Value], counts: &Counts) -> Vec<GoalProgress> {
     let parsed: Vec<Option<CustomGoal>> = raws
         .iter()
         .map(|raw| serde_json::from_value((*raw).clone()).ok())

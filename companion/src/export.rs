@@ -9,6 +9,7 @@ use crate::events;
 use crate::featscore;
 use crate::fishing;
 use crate::foreverfishing;
+use crate::goals_lua;
 use crate::import;
 use crate::importarchive::Archive;
 use crate::intel;
@@ -575,6 +576,24 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
 pub fn refresh_digest(wows: &[PathBuf], out: &Path) {
     let _one = EXPORT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     refresh_digest_held(wows, out);
+}
+
+/// Writes only Goals.lua into each ScarletData folder that exists, after the app wrote new goal progress.
+/// The next full export brings the TOC up to date.
+pub fn refresh_goals(wows: &[PathBuf], out: &Path) {
+    let _one = EXPORT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let made = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    for wow in wows {
+        let data = crate::gamedir::game_dir(wow)
+            .join("Interface")
+            .join("AddOns")
+            .join(DATA_ADDON);
+        if fs::symlink_metadata(&data).is_ok() && prepare_data_dir(&data) {
+            write_goals_file(&data, out, made);
+        }
+    }
 }
 
 /// `refresh_digest` for a caller that already holds the export lock.
@@ -1436,13 +1455,14 @@ fn save_accounts(wows: &[PathBuf], out: &Path) -> BTreeMap<String, Vec<String>> 
 }
 
 const DATA_ADDON: &str = "ScarletData";
-const DATA_FILES: [&str; 6] = [
+const DATA_FILES: [&str; 7] = [
     "Digest.lua",
     "Items.lua",
     "Recaps.lua",
     "Feats.lua",
     "Market.lua",
     "World.lua",
+    "Goals.lua",
 ];
 const OLD_DATA_FILES: [&str; 4] = ["Digest.lua", "Items.lua", "Recaps.lua", "Feats.lua"];
 const FALLBACK_INTERFACE: &str = "16001";
@@ -1550,6 +1570,7 @@ fn write_digest(wow: &Path, out: &Path, accounts: &BTreeMap<String, Vec<String>>
     }
     write_items(&data, &chars, out, made);
     write_market_and_world(&data, &chars, out, made);
+    write_goals_file(&data, out, made);
     write_recap_file(&data, &recaps, made);
     write_feats_file(&data, wow, &chars, saved, made);
     refresh_web_sync(out);
@@ -1706,6 +1727,14 @@ fn write_feats_file(
     match write_atomic(&dest, &text) {
         Ok(()) => out!("feats: {} bytes -> {}", text.len(), dest.display()),
         Err(e) => out!("feats: could not write {}: {e}", dest.display()),
+    }
+}
+
+fn write_goals_file(data: &Path, out: &Path, made: i64) {
+    let text = goals_lua::goals_lua(goals_lua::read_goals(out).as_ref(), made);
+    let dest = data.join("Goals.lua");
+    if let Err(e) = write_atomic(&dest, &text) {
+        out!("goals: could not write {}: {e}", dest.display());
     }
 }
 

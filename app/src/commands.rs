@@ -66,6 +66,7 @@ pub fn reload(app: &AppHandle) {
     *s.store.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(store);
     let _ = app.emit("store-changed", ());
     crate::backup::maybe_auto(app);
+    crate::goals_sync::spawn(app);
 }
 
 #[derive(Serialize)]

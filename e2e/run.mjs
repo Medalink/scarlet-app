@@ -920,10 +920,10 @@ const CHECKS = [
     name: "the addon files are written",
     run(ctx) {
       const dir = path.join(ctx.site.cli.wow, "_forever_", "Interface", "AddOns", "ScarletData");
-      for (const file of ["Digest.lua", "Items.lua", "Recaps.lua", "Feats.lua", "Market.lua", "World.lua", "ScarletData.toc"]) {
+      for (const file of ["Digest.lua", "Items.lua", "Recaps.lua", "Feats.lua", "Market.lua", "World.lua", "Goals.lua", "ScarletData.toc"]) {
         if (!fs.existsSync(path.join(dir, file))) throw mismatch("a file the export writes for the addon", file, "missing");
       }
-      for (const file of ["Market.lua", "World.lua"]) {
+      for (const file of ["Market.lua", "World.lua", "Goals.lua"]) {
         expectMatch(`the toc lists ${file}`, read(path.join(dir, "ScarletData.toc")), new RegExp(`^${file.replace(".", "\\.")}$`, "m"));
       }
       const digest = read(path.join(dir, "Digest.lua"));
@@ -937,6 +937,16 @@ const CHECKS = [
       expectNoMatch("Feats.lua gives a feat that is not a counter no b", feats, /\["veteran"\] = \{[^}]*\bb = /);
       expectMatch("the toc lists Feats.lua", read(path.join(dir, "ScarletData.toc")), /^Feats\.lua$/m);
       expectNoMatch("Digest.lua says nothing of the website when the CLI wrote it", digest, /\bweb = /);
+    },
+  },
+  {
+    lane: "cli",
+    name: "Goals.lua holds an empty goals list when the app has written no goals.json",
+    run(ctx) {
+      const out = ctx.site.cli.out;
+      if (fs.existsSync(path.join(out, "goals.json"))) throw mismatch("no goals.json in the CLI fixture", "goals.json", "present");
+      const goals = read(path.join(ctx.site.cli.wow, "_forever_", "Interface", "AddOns", "ScarletData", "Goals.lua"));
+      expectMatch("Goals.lua is the empty list", goals, /^ScarletGoals = \{\s*v = 1, made = \d+,\s*goals = \{\s*\},\s*\}\s*$/);
     },
   },
   {
@@ -2221,6 +2231,44 @@ const CHECKS = [
         await app.evaluate(`[...document.querySelectorAll("#body .ld-goal")].find((g) => /Season rank/.test(g.textContent)).querySelector("button").click()`);
         await app.until(`document.querySelectorAll("#body .ld-goal").length === 2 && !/Season rank/.test(${BODY})`, "removing the goal this build cannot read lists the rest");
         expectEqual("the goals left after the removal", JSON.parse(read(file)).custom_goals.map((g) => g.id).filter((id) => id !== written.custom_goals[2].id), ["gfilter"]);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
+    name: "a goal saved in the ledger reaches goals.json and Goals.lua with its title escaped, and removing it empties both",
+    async run(ctx) {
+      const s = ledgerSite(ctx);
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        const invoke = (command, args) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}))()`);
+        const goalsLua = path.join(s.wow, "_forever_", "Interface", "AddOns", "ScarletData", "Goals.lua");
+        const goalsJson = path.join(s.out, "goals.json");
+        const title = 'Say "hi" \\ twice';
+        const query = { ch: null, subject: "deaths", filters: [], group: null, sort: { by: "time", desc: true }, limit: null };
+        const id = await invoke("ledger_goal_save", { goal: { id: "", title, ch: LEDGER.name, kind: { type: "count", query, target: 10 } } });
+        const waitFor = async (file, test, what) => {
+          for (let i = 0; i < 100 && !(fs.existsSync(file) && test(read(file))); i++) await sleep(100);
+          if (!fs.existsSync(file) || !test(read(file))) throw mismatch(what, "written", fs.existsSync(file) ? read(file) : "missing");
+        };
+        await waitFor(goalsLua, (t) => t.includes("Say \\\"hi\\\" \\\\ twice"), "Goals.lua with the escaped title");
+        const text = read(goalsLua);
+        expectMatch("the goal in Goals.lua", text, new RegExp(`title = "Say \\\\"hi\\\\" \\\\\\\\ twice", ch = "${LEDGER.name}", unit = "count", current = \\d+, target = 10, done = (?:true|false)`));
+        const written = JSON.parse(read(goalsJson));
+        expectEqual("goals.json: title, character, unit, target", [written.goals[0].title, written.goals[0].ch, written.goals[0].unit, written.goals[0].target], [title, LEDGER.name, "count", 10]);
+        const lua = spawnSync("luajit", ["-e", `dofile(${JSON.stringify(goalsLua)}); local g = ScarletGoals.goals[1]; io.write(g.title, "\\n", g.ch, "\\n", g.unit)`], { encoding: "utf8", windowsHide: true });
+        if (lua.error?.code === "ENOENT") console.log("  luajit is not installed: Goals.lua was checked as text only");
+        else expectEqual("Goals.lua parsed by luajit", lua.stdout.split(/\r?\n/), [title, LEDGER.name, "count"]);
+        expectEqual("ScarletData.toc lists Goals.lua", /^Goals\.lua$/m.test(read(path.join(path.dirname(goalsLua), "ScarletData.toc"))), true);
+
+        await invoke("ledger_goal_remove", { id });
+        await waitFor(goalsLua, (t) => !t.includes("title ="), "Goals.lua with no goal");
+        expectEqual("goals.json after the removal", JSON.parse(read(goalsJson)).goals, []);
         expectEqual("exceptions, console errors and failed requests", app.problems, []);
       } finally {
         if ((await app.close()) === 3) ctx.breach = true;
