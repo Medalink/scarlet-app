@@ -9,10 +9,10 @@ same two commits promoted.
 Every land on `main` of `Medalink/scarlet-app` or `Medalink/scarlet` builds the next beta. Once scarlet-app's edge
 ring has delivered the land, the flow ring `beta` starts the T3 workflow `scarlet-release` on medaviper through its
 webhook. The workflow builds at once, while a game runs too, one build at a time, and runs the beta lane below with
-`-AppSha <sha> -Stores yes`. There is no daily question and no promote question.
+`-AppSha <sha> -Stores no`. There is no daily question and no promote question.
 
-A beta publishes the GitHub prerelease, updates the Beta feed and uploads the addon to CurseForge and Wago as a beta
-file. Installed betas take it within 15 minutes.
+A beta publishes the GitHub prerelease and updates the Beta feed. Installed betas take it within 15 minutes. Betas
+never go to CurseForge or Wago; only a release does.
 
 A release is cut by hand, after a beta has been tested:
 
@@ -34,7 +34,8 @@ pwsh scripts/release.ps1 -Lane beta
   beta takes a new patch, so the Beta feed only moves upward. With no tags the first is `0.4.0`. `-Version 1.1.9`
   sets `<next>` by hand; `N` is then one more than the highest beta number already used for it.
 - Publishes a prerelease tagged `v<version>` on the app commit. It never becomes the "latest" release.
-- `-Stores auto` (the default) uploads the addon to CurseForge and Wago. `-Stores no` skips it.
+- `-Stores auto` (the default) uploads nothing to CurseForge or Wago for a beta. `-Stores yes` uploads it as a beta
+  file.
 - `-DryRun` builds and signs into `E:\Dev\scratch\scarlet-release\<version>` and publishes nothing.
 
 ## Test it
@@ -67,7 +68,7 @@ pwsh scripts/publish-stores.ps1 -Version 1.0.0 -DryRun
 ```
 
 `scripts/publish-stores.ps1` uploads the addon zip of an already published release. The release lane runs it right
-after publishing (`-Stores auto`, both lanes); `-Stores no` skips it. A failed upload
+after publishing (`-Stores auto` does it for releases only); `-Stores no` skips it. A failed upload
 leaves the GitHub release published and the lane ends with the command to rerun. The same command also works alone
 for any published version.
 

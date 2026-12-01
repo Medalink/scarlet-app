@@ -15,8 +15,8 @@ Builds, signs and publishes Scarlet (the Windows app and the addon zip) to GitHu
                                               for the next version) at <x> and publish the latest release v<x>
   -DryRun                                     build and sign into <Root>\<version>; publish nothing
   -Stores auto|yes|no                         after publishing, upload the addon zip to CurseForge and Wago with
-                                              publish-stores.ps1: auto does it for both lanes (default), yes
-                                              the same, no skips it; a -beta.N version goes up as a beta file
+                                              publish-stores.ps1: auto does it for the release lane only
+                                              (default), yes for either lane, no skips it
 
 Versions come from tags only; no committed file holds one. The app version is passed to tauri with --config at
 build time and the addon version is stamped into the TOC inside the zip. The next version is the highest x.y.z over
@@ -641,7 +641,7 @@ try {
     Write-Host "https://github.com/$AppRepo/releases/tag/$($plan.Tag)"
     if ($Lane -eq 'beta') { Write-Host "Promote: pwsh scripts/release.ps1 -Lane release -From $($plan.Tag)" }
 
-    if ($Stores -ne 'no') {
+    if ($Stores -eq 'yes' -or ($Stores -eq 'auto' -and $Lane -eq 'release')) {
         Write-Step 'Publishing the addon to CurseForge and Wago'
         & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'publish-stores.ps1') -Version $plan.Version -Root $Root -AppRepo $AppRepo -AddonRepo $AddonRepo
         if ($LASTEXITCODE -ne 0) { throw "$($plan.Tag) is published, but the store upload failed. Fix the cause and run: pwsh scripts/publish-stores.ps1 -Version $($plan.Version)" }
