@@ -119,6 +119,8 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "set_spotlight_hotkey",
             "hotkey_error",
             "take_spotlight_open",
+            "moments",
+            "screenshot_image",
         ]),
     ))?;
     Ok(())

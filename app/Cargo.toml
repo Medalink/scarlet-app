@@ -36,6 +36,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "tga"] }
 
 [profile.release]
 strip = true

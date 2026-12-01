@@ -1,0 +1,362 @@
+//! The player's own screenshots matched to the moments they were taken for. `moments` lists a
+//! character's `SS` and `PN` lines with the file each one belongs to; `screenshot_image` returns one
+//! of those files, or a thumbnail of it. Nothing leaves the machine and no picture is kept apart from
+//! the thumbnails in the data folder.
+
+use crate::commands::{blocking, state, with_store};
+use chrono::{Duration, Local, NaiveDateTime, TimeZone};
+use scarlet::events::name_key;
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use tauri::AppHandle;
+
+const EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "tga"];
+const STEM_FORMAT: &str = "%m%d%y_%H%M%S";
+const PREFIX: &str = "WoWScrnShot_";
+const PIN_SHOT_MS: i64 = 10_000;
+const NEAR_SECS: [i64; 5] = [0, -1, 1, -2, 2];
+const THUMB_WIDTH: u32 = 480;
+const THUMB_DIR: &str = "shots";
+const THUMB_CUT: u32 = 1;
+const MAX_FILE_BYTES: u64 = 96 * 1024 * 1024;
+
+/// One moment: a screenshot or a pin. `x` and `y` are map coordinates times 10000, as in `P`; the pin
+/// fields are null on a shot, and `file` is null when no screenshot file matched.
+#[derive(Serialize)]
+pub struct Moment {
+    ms: i64,
+    kind: &'static str,
+    moment: String,
+    file: Option<String>,
+    map: Option<u32>,
+    x: Option<i64>,
+    y: Option<i64>,
+    health: Option<u32>,
+    target: Option<String>,
+    target_health: Option<u32>,
+    note: Option<String>,
+}
+
+fn digits(s: &str, n: usize) -> bool {
+    s.len() == n && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn parts(name: &str) -> Option<(&str, &str)> {
+    let rest = name.strip_prefix(PREFIX)?;
+    let (stem, ext) = rest.split_once('.')?;
+    let (date, time) = stem.split_once('_')?;
+    (digits(date, 6) && digits(time, 6) && EXTENSIONS.contains(&ext)).then_some((stem, ext))
+}
+
+fn stem_time(stem: &str) -> Option<NaiveDateTime> {
+    NaiveDateTime::parse_from_str(stem, STEM_FORMAT).ok()
+}
+
+fn stem_of_ms(ms: i64) -> Option<String> {
+    Some(
+        Local
+            .timestamp_millis_opt(ms)
+            .earliest()?
+            .format(STEM_FORMAT)
+            .to_string(),
+    )
+}
+
+fn folders(app: &AppHandle) -> Vec<PathBuf> {
+    let s = state(app)
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    s.folders()
+        .iter()
+        .map(|w| scarlet::gamedir::game_dir(w).join("Screenshots"))
+        .filter(|p| p.is_dir())
+        .collect()
+}
+
+struct Index(HashMap<String, Vec<String>>);
+
+impl Index {
+    fn read(dirs: &[PathBuf]) -> Index {
+        let mut by_stem: HashMap<String, Vec<String>> = HashMap::new();
+        for dir in dirs {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if let Some((stem, _)) = parts(&name) {
+                    let files = by_stem.entry(stem.to_string()).or_default();
+                    if !files.contains(&name) {
+                        files.push(name);
+                    }
+                }
+            }
+        }
+        for files in by_stem.values_mut() {
+            files.sort_by_key(|n| {
+                let ext = parts(n).map_or("", |p| p.1);
+                EXTENSIONS.iter().position(|x| *x == ext)
+            });
+        }
+        Index(by_stem)
+    }
+
+    fn at(&self, time: NaiveDateTime, secs: i64) -> &[String] {
+        let stem = (time + Duration::seconds(secs))
+            .format(STEM_FORMAT)
+            .to_string();
+        self.0.get(&stem).map_or(&[], Vec::as_slice)
+    }
+}
+
+struct Want {
+    time: NaiveDateTime,
+    ext: Option<String>,
+}
+
+fn want(file: &str, ms: i64) -> Option<Want> {
+    if let Some((stem, ext)) = parts(file)
+        && let Some(time) = stem_time(stem)
+    {
+        return Some(Want {
+            time,
+            ext: Some(ext.to_string()),
+        });
+    }
+    let time = stem_time(&stem_of_ms(ms)?)?;
+    Some(Want { time, ext: None })
+}
+
+fn match_files(index: &Index, wants: &[Option<Want>]) -> Vec<Option<String>> {
+    let mut out: Vec<Option<String>> = vec![None; wants.len()];
+    let mut used: HashSet<&str> = HashSet::new();
+    let tries: [(&[i64], bool); 4] = [
+        (&NEAR_SECS[..1], true),
+        (&NEAR_SECS[1..], true),
+        (&NEAR_SECS[..1], false),
+        (&NEAR_SECS[1..], false),
+    ];
+    for (offsets, same) in tries {
+        for (i, w) in wants.iter().enumerate() {
+            let Some(w) = w else { continue };
+            if out[i].is_some() {
+                continue;
+            }
+            'near: for secs in offsets {
+                for name in index.at(w.time, *secs) {
+                    let ext = parts(name).map_or("", |p| p.1);
+                    if same && w.ext.as_deref().is_some_and(|e| e != ext) {
+                        continue;
+                    }
+                    if used.insert(name.as_str()) {
+                        out[i] = Some(name.clone());
+                        break 'near;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn num<T: std::str::FromStr>(f: &[String], i: usize) -> Option<T> {
+    f.get(i)?.trim().parse().ok()
+}
+
+fn text(f: &[String], i: usize) -> Option<String> {
+    f.get(i)
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
+fn collect(
+    app: &AppHandle,
+    character: &str,
+    from: Option<i64>,
+    to: Option<i64>,
+    dirs: &[PathBuf],
+) -> Vec<Moment> {
+    with_store(app, |st| {
+        let Some(ch) = st.char_index(character) else {
+            return Vec::new();
+        };
+        let lo = from.unwrap_or(i64::MIN);
+        let hi = to.map_or(i64::MAX, |t| t.saturating_add(PIN_SHOT_MS));
+        let start = st.events.partition_point(|r| r.ms < lo);
+        let rows: Vec<_> = st.events[start..]
+            .iter()
+            .take_while(|r| r.ms <= hi)
+            .filter(|r| r.ch == ch && matches!(r.code.as_str(), "SS" | "PN"))
+            .collect();
+        let index = Index::read(dirs);
+        let shots: Vec<_> = rows.iter().filter(|r| r.code == "SS").collect();
+        let wants: Vec<Option<Want>> = shots
+            .iter()
+            .map(|r| {
+                let file = r.fields.first().map_or("", String::as_str);
+                (!dirs.is_empty()).then(|| want(file, r.ms)).flatten()
+            })
+            .collect();
+        let mut files = match_files(&index, &wants).into_iter();
+        let mut out: Vec<Moment> = Vec::new();
+        let mut open_pin: Option<usize> = None;
+        for r in rows {
+            if r.code == "PN" {
+                let f = &r.fields;
+                let target = text(f, 4)
+                    .filter(|id| id != "p")
+                    .and_then(|id| st.names.get(&name_key('n', &id)).cloned());
+                open_pin = Some(out.len());
+                out.push(Moment {
+                    ms: r.ms,
+                    kind: "pin",
+                    moment: "pn".into(),
+                    file: None,
+                    map: num(f, 0),
+                    x: num(f, 1),
+                    y: num(f, 2),
+                    health: num(f, 3),
+                    target,
+                    target_health: num(f, 5),
+                    note: text(f, 6),
+                });
+                continue;
+            }
+            let file = files.next().flatten();
+            let moment = r.fields.get(2).cloned().unwrap_or_default();
+            let pin = open_pin.filter(|&i| {
+                moment == "pn" && out[i].file.is_none() && r.ms - out[i].ms <= PIN_SHOT_MS
+            });
+            match pin {
+                Some(i) => {
+                    out[i].file = file;
+                    open_pin = None;
+                }
+                None => out.push(Moment {
+                    ms: r.ms,
+                    kind: "shot",
+                    moment,
+                    file,
+                    map: None,
+                    x: None,
+                    y: None,
+                    health: None,
+                    target: None,
+                    target_health: None,
+                    note: None,
+                }),
+            }
+        }
+        out.retain(|m| from.is_none_or(|f| m.ms >= f) && to.is_none_or(|t| m.ms <= t));
+        out
+    })
+}
+
+/// A character's screenshots and pins in `[from_ms, to_ms]` (either end open when absent), in time
+/// order, each shot and pin with the screenshot file that matched it.
+#[tauri::command]
+pub async fn moments(
+    app: AppHandle,
+    character: String,
+    from_ms: Option<i64>,
+    to_ms: Option<i64>,
+) -> Vec<Moment> {
+    blocking(move || {
+        let dirs = folders(&app);
+        collect(&app, &character, from_ms, to_ms, &dirs)
+    })
+    .await
+}
+
+fn resolve(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
+    parts(name)?;
+    dirs.iter().map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+fn load(path: &Path) -> Option<image::DynamicImage> {
+    if std::fs::metadata(path).ok()?.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()
+}
+
+fn thumb(path: &Path, name: &str, cache: &Path) -> Option<Vec<u8>> {
+    let meta = std::fs::metadata(path).ok()?;
+    let secs = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    let key = cache.join(format!(
+        "{}-{secs}-{}-{THUMB_CUT}.webp",
+        name.replace('.', "_"),
+        meta.len()
+    ));
+    if let Ok(bytes) = std::fs::read(&key) {
+        return Some(bytes);
+    }
+    let img = load(path)?;
+    let img = if img.width() > THUMB_WIDTH {
+        let h = (u64::from(img.height()) * u64::from(THUMB_WIDTH) / u64::from(img.width())).max(1);
+        img.resize_exact(
+            THUMB_WIDTH,
+            u32::try_from(h).ok()?,
+            image::imageops::FilterType::Triangle,
+        )
+    } else {
+        img
+    };
+    let rgb = img.to_rgb8();
+    let bytes = crate::openmap::encode(rgb.as_raw(), rgb.width(), rgb.height());
+    if std::fs::create_dir_all(cache).is_ok() {
+        let tmp = key.with_extension("tmp");
+        if std::fs::write(&tmp, &bytes).is_ok() {
+            let _ = std::fs::rename(&tmp, &key);
+        }
+    }
+    Some(bytes)
+}
+
+fn full(path: &Path, name: &str) -> Option<Vec<u8>> {
+    if parts(name)?.1 != "tga" {
+        if std::fs::metadata(path).ok()?.len() > MAX_FILE_BYTES {
+            return None;
+        }
+        return std::fs::read(path).ok();
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    load(path)?
+        .write_to(&mut out, image::ImageFormat::Png)
+        .ok()?;
+    Some(out.into_inner())
+}
+
+/// One screenshot's bytes: `size` is `thumb` (a WebP about 480 px wide, cached in the data folder) or
+/// `full` (JPEG or PNG as they are, TGA as PNG). Takes only a bare file name shaped like the client's
+/// (`WoWScrnShot_MMDDYY_HHMMSS.jpg`, `.jpeg`, `.png` or `.tga`) that sits in a configured World of
+/// Warcraft folder's `Screenshots`; anything else, or a missing file, gives no bytes.
+#[tauri::command]
+pub async fn screenshot_image(app: AppHandle, file: String, size: String) -> tauri::ipc::Response {
+    let data = state(&app)
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .data
+        .clone();
+    let dirs = folders(&app);
+    let bytes = blocking(move || {
+        let path = resolve(&dirs, &file)?;
+        match size.as_str() {
+            "thumb" => thumb(&path, &file, &data.join(THUMB_DIR)),
+            "full" => full(&path, &file),
+            _ => None,
+        }
+    })
+    .await;
+    tauri::ipc::Response::new(bytes.unwrap_or_default())
+}

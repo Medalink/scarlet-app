@@ -127,6 +127,8 @@
     "allow-profession-item",
     "allow-professions-places",
     "allow-plan-view",
-    "allow-class-icon"
+    "allow-class-icon",
+    "allow-moments",
+    "allow-screenshot-image"
   ]
 }

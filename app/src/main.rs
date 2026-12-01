@@ -46,6 +46,7 @@ mod roster;
 mod run;
 mod session_groups;
 mod settings;
+mod shots;
 mod spotlight;
 mod store;
 mod talents;
@@ -232,6 +233,8 @@ fn main() {
             professions::profession_item,
             professions::professions_places,
             planner::plan_view,
+            shots::moments,
+            shots::screenshot_image,
             feats::feats_get,
             feats::feats_seen,
             copilot::copilot,
