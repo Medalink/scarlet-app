@@ -489,6 +489,8 @@ pub struct CharOverview {
     /// An hour played at the level cap: the page leads with max level data and the
     /// levelling content moves down (docs/OVERVIEW.md, "Max level").
     focus: bool,
+    /// Whether the character has any recorded path, which decides the Play journey button.
+    journey: bool,
 }
 
 /// The character overview for the chosen character; with none chosen, the
@@ -536,11 +538,13 @@ fn overview_sync(app: AppHandle, ch: Option<String>) -> Option<CharOverview> {
             .map_or(0, |d| d.as_secs() as i64);
         let eta = ov.eta(now);
         let focus = ov.max_focus();
+        let journey = st.paths.iter().any(|r| r.ch == c);
         Some(CharOverview {
             name,
             ov,
             eta,
             focus,
+            journey,
         })
     })
 }

@@ -1,6 +1,6 @@
 // Play Journey: a character's whole trail drawn in order on the dark map, pausing on the moments that matter.
 
-import { invoke, el, elText, state, shownCharacter } from "../lib.js";
+import { invoke, el, elText, shownCharacter } from "../lib.js";
 import { dayTime } from "../dates.js";
 import { MOMENT_NAMES } from "../shots.js";
 import { surveyArt, restyle } from "./mapart.js";
@@ -33,15 +33,7 @@ const ICONS = {
   exit: '<svg viewBox="0 0 24 24" class="line" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
 };
 
-let cached = null;
 let dispose = null;
-
-/** The journey of `name`, or null when it has no path. One fetch serves the Overview button and this view. */
-export function journeyFor(name) {
-  const key = `${name}:${state.store?.events ?? 0}`;
-  if (cached?.key !== key) cached = { key, got: invoke("journey", { character: name }).catch(() => null) };
-  return cached.got;
-}
 
 export function cleanup() {
   dispose?.();
@@ -72,7 +64,7 @@ export async function render(body) {
   body.append(root);
   const name = await shownCharacter();
   if (!root.isConnected) return;
-  const data = name ? await journeyFor(name) : null;
+  const data = name ? await invoke("journey", { character: name }).catch(() => null) : null;
   if (!root.isConnected) return;
   if (!data?.segments.length) {
     const exit = iconButton("jy-exit", "Exit (Esc)", ICONS.exit);

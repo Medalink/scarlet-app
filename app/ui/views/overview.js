@@ -787,6 +787,7 @@ function draw(body, refocus = null) {
 }
 
 export const shownName = () => current?.name ?? null;
+export const hasJourney = () => current?.journey === true;
 
 async function load(ch) {
   const first = ch ? null : await invoke("overview", { ch });

@@ -7,7 +7,6 @@ import * as classSection from "./class-section.js";
 import * as talentsSection from "./talents-section.js";
 import { closestFor } from "./feats.js";
 import { linkPrompt } from "../link.js";
-import { journeyFor } from "./journey.js";
 
 const SECTIONS = [
   ["overview", "Overview"],
@@ -34,9 +33,7 @@ async function drawOverview(page) {
   await overview.render(page, state.ch);
   const name = overview.shownName();
   if (!name || !page.isConnected) return;
-  const [trail, box] = await Promise.all([journeyFor(name), extras(name)]);
-  if (!page.isConnected) return;
-  if (trail?.segments.length) {
+  if (overview.hasJourney()) {
     const open = elText("button", "btn jy-open", "Play journey");
     open.type = "button";
     open.onclick = () => {
@@ -46,7 +43,8 @@ async function drawOverview(page) {
     if (side) side.append(open);
     else page.prepend(open);
   }
-  if (!box) return;
+  const box = await extras(name);
+  if (!box || !page.isConnected) return;
   const week = page.querySelector(".week");
   if (week) week.after(box);
   else page.prepend(box);
