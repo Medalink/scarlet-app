@@ -22,7 +22,10 @@ function classOf(ch) {
       ch,
       invoke("overview", { ch })
         .then((o) => o?.ov?.class ?? null)
-        .catch(() => null),
+        .catch(() => {
+          classes.delete(ch);
+          return null;
+        }),
     );
   }
   return classes.get(ch);
