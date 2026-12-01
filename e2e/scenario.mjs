@@ -2117,8 +2117,8 @@ const shotJpeg = (base) => {
   return Buffer.from(out);
 };
 
-const shotsSession = () =>
-  session(SHOTS_START, [
+const shotsSession = (extra = []) =>
+  session(SHOTS_START, inOrder([
     [0, "S", "1.15.8", "WARRIOR", "Human", 5, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3500, 60],
     [0, "ST", 5, 3500, 26, 21, 24, 20, 21, 180, 220, 100, 8],
     [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
@@ -2155,10 +2155,14 @@ const shotsSession = () =>
     [165, "SS", shotFile(165, "png"), "", "bk"],
     [170, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
     [SHOTS_RUN, "ES"],
-  ]);
+    ...extra,
+  ]));
 
 /** A character with a level up, a boss kill, a death, an epic item and two pins, most of them with a screenshot in a folder `writeShots` fills. */
 export const SHOTS = { name: "Shot-Lane", account: "E2ESHOT", sessions: [shotsSession()] };
+
+/** `SHOTS` with the death its screenshot belongs to, a walked route in Elwynn Forest and a level up: every moment a share card can be made of. */
+export const SHARE = { name: "Share-Lane", account: "E2ESHARE", sessions: [shotsSession([[100, "D"], [100, "DL", ELWYNN, 4390, 6700], [108, "R"], ...walk(55, ELWYNN, [[4510, 6830, 12], [4560, 6900, 11], [4600, 6980, 10], [4640, 7060, 10], [4700, 7120, 9]])])] };
 
 /** The `from` and `to` of the session of `SHOTS`, in milliseconds. */
 export const shotsSpan = () => [SHOTS_START * 1000, (SHOTS_START + SHOTS_RUN) * 1000];
@@ -2170,10 +2174,10 @@ export const shotsSpan = () => [SHOTS_START * 1000, (SHOTS_START + SHOTS_RUN) * 
  * first, a last one in the second run, and a picture no line belongs to. Returns the names of the
  * pictures in the order of the moments they match.
  */
-export function writeShots(wow) {
-  const file = savedVariablesPath(wow, SHOTS);
+export function writeShots(wow, character = SHOTS) {
+  const file = savedVariablesPath(wow, character);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, savedVariables(SHOTS, null));
+  fs.writeFileSync(file, savedVariables(character, null));
   fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
   const shots = path.join(wow, "_forever_", "Screenshots");
   fs.mkdirSync(shots, { recursive: true });
@@ -2188,4 +2192,32 @@ export function writeShots(wow) {
   fs.writeFileSync(path.join(shots, names[7]), shotPng([60, 40, 200]));
   fs.writeFileSync(path.join(shots, "WoWScrnShot_010100_000000.jpg"), shotJpeg([90, 90, 90]));
   return names;
+}
+
+const clearedSession = () => {
+  const bosses = [[2001, "Foreman Ashgrove"], [2002, "Gearwright Mox"], [2003, "Captain Vane"]];
+  const inside = bosses.flatMap(([npc, name], i) => [["N", npc, name], ["E", 1, npc, 1, 5, name], ["K", npc, 1, `c${i}`], ["KP", npc, DEADMINES, 10100 + i * 100, 8300, 150], ["E", 0, npc, 1, 95], ["B", npc, name]]);
+  let at = 100;
+  return session(DELVE_START + 5 * GRIND_DAY, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [60, "Z", 1581, DEADMINES, "party", 1, "The Deadmines", "The Deadmines"],
+    [61, "GP", 1, 5],
+    ...inside.map((row) => [at++, ...row]),
+    [at + 20, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [at + 30, "ES"],
+  ]);
+};
+
+/** A character with one complete run of the invented dungeon of `DELVE`: all three of its bosses killed. */
+export const CLEARED = { name: "Clear-Lane", account: "E2ECLEAR", sessions: [clearedSession()] };
+
+/** Writes a World of Warcraft folder that holds `SHARE` with its screenshots, `CLEARED` and the dungeon catalog of `DELVE`. */
+export function writeShare(wow) {
+  writeShots(wow, SHARE);
+  writeDungeons(wow);
+  const file = savedVariablesPath(wow, CLEARED);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(CLEARED, null));
+  return wow;
 }

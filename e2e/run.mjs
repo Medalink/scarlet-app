@@ -15,7 +15,7 @@ import { launch } from "./cdp.mjs";
 import { impactChecks } from "./impact-checks.mjs";
 import { FEATURES, inventedDetail } from "./map-detail-fixture.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariables, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots, DIGEST, writeDigest } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariables, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots, DIGEST, writeDigest, SHARE, CLEARED, writeShare } from "./scenario.mjs";
 import { ROUTE, writeRoute } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
@@ -577,6 +577,7 @@ function prepareSite(ctx, s) {
 const booted = (app) => app.until(`document.querySelectorAll("#nav .item").length > 0 && document.querySelector("#pagetitle").textContent !== ""`, "the page booted", 10000);
 
 const WINDOW_STATE = path.join(import.meta.dirname, "window-state.ps1");
+const CLIPBOARD = path.join(import.meta.dirname, "clipboard.ps1");
 
 async function windowState(app, settle = null) {
   let state;
@@ -2945,6 +2946,132 @@ const CHECKS = [
         expectNoMatch("a malformed week in the address", await app.evaluate(BODY), bad);
       } finally {
         if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
+    name: "a share card opens from the Recap, a death, the Overview, a level, the fastest dungeon run and the Digest week, draws 1200 by 675 pixels with the route in red, copies to the clipboard and saves as a PNG",
+    async run(ctx) {
+      const s = ctx.site.share;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeShare(s.wow);
+      expectEqual("exporting the share fixture", exportSite(ctx, s).code, 0);
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const [from, to] = shotsSpan();
+      const cards = path.join(s.home, "cards");
+      fs.mkdirSync(cards, { recursive: true });
+      const saved = path.join(ctx.dir, "share-clipboard.json");
+      const clipboard = (action, ...rest) => {
+        const run = spawnSync("pwsh", ["-NoProfile", "-STA", "-File", CLIPBOARD, "-Action", action, ...rest], { encoding: "utf8", windowsHide: true });
+        if (run.status !== 0) throw new Error(`clipboard.ps1 ${action} failed: ${run.stderr || run.stdout}`);
+        return run.stdout.trim();
+      };
+      const box = (inner) => `document.querySelector(".share-box ${inner}")`;
+      const button = (label) => `[...document.querySelectorAll(".share-box .share-actions .sc-btn")].find((b) => b.textContent === ${JSON.stringify(label)})`;
+      const recapAt = `sessions/${from}-${to}`;
+      const kinds = [
+        { kind: "recap", hash: recapAt, press: "#body .recap-actions .share-btn", route: true, shot: true },
+        { kind: "death", hash: recapAt, press: "#body .moment.has-share .share-btn", route: true, shot: true },
+        { kind: "overview", hash: "overview", press: "#body .ch-head .share-btn", route: true, shot: false },
+        { kind: "level", hash: "overview", tab: '#body [data-hist="levels"]', press: '#body .ph-level[data-level="6"] .share-btn', route: true, shot: true },
+        { kind: "dungeon", hash: `dungeons/${DEADMINES}/overview`, press: "#body .share-line .share-btn", route: false, shot: false, who: CLEARED.name },
+        { kind: "week", hash: "digest/week/2026-11-16", press: "#body .title-line .share-btn", route: true, shot: false, who: SHARE.name },
+      ];
+      const sample = `(() => {
+        const canvas = document.querySelector(".share-box .share-canvas");
+        const { data } = canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height);
+        const colours = new Set();
+        let routeRed = 0;
+        let bright = 0;
+        let sum = 0;
+        for (let y = 0; y < canvas.height; y += 3) {
+          for (let x = 0; x < canvas.width; x += 3) {
+            const i = (y * canvas.width + x) * 4;
+            const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+            colours.add(((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4));
+            sum += r + g + b;
+            if (r + g + b > 600) bright++;
+            if (x >= 500 && y >= 80 && y < 595 && r > 200 && g < 100 && b < 140) routeRed++;
+          }
+        }
+        const url = canvas.toDataURL("image/png");
+        return { width: canvas.width, height: canvas.height, colours: colours.size, routeRed, bright, sum, png: url.slice(url.indexOf(",") + 1) };
+      })()`;
+      clipboard("snapshot", "-File", saved);
+      let app = null;
+      try {
+        app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+        await booted(app);
+        await selectCharacter(app, SHARE.name);
+        const made = [];
+        for (const k of kinds) {
+          if (k.who) {
+            await selectCharacter(app, k.who);
+            await app.until(`document.querySelector("#body")?.dataset.ready === "1" && document.querySelector("#char").value === ${JSON.stringify(k.who)}`, `${k.kind}: ${k.who} is shown`, 15000);
+          }
+          await app.evaluate(`location.hash = ${JSON.stringify(k.hash)}`);
+          if (k.tab) {
+            await app.until(`document.querySelector(${JSON.stringify(k.tab)}) !== null`, `${k.kind}: the history tab is drawn`, 20000);
+            await app.evaluate(`document.querySelector(${JSON.stringify(k.tab)}).click()`);
+          }
+          await app.until(`document.querySelector(${JSON.stringify(k.press)}) !== null`, `${k.kind}: the Share card button is drawn`, 20000);
+          await app.evaluate(`document.querySelector(${JSON.stringify(k.press)}).click()`);
+          await app.until(`(() => { const b = ${button("Copy share card")}; return Boolean(b) && !b.disabled; })()`, `${k.kind}: the preview draws the card`, 20000);
+          expectEqual(`${k.kind}: the preview is modal`, await app.evaluate(`${box("")}.matches(":modal")`), true);
+          expectEqual(`${k.kind}: the card has no error`, await app.evaluate(`${box(".share-status")}.dataset.how`), "");
+          expectEqual(`${k.kind}: the backdrop switch shows only with a screenshot`, await app.evaluate(`!${box(".switch")}.hidden`), k.shot);
+          await sleep(300);
+          const card = await app.evaluate(sample);
+          const png = Buffer.from(card.png, "base64");
+          fs.writeFileSync(path.join(ctx.dir, `share-${k.kind}.png`), png);
+          expectEqual(`${k.kind}: the PNG signature`, [...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+          expectEqual(`${k.kind}: the PNG size`, [png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 675]);
+          expectEqual(`${k.kind}: the canvas size`, [card.width, card.height], [1200, 675]);
+          if (card.colours < 40 || card.bright < 200) throw mismatch(`${k.kind}: the card is not blank`, "at least 40 colours and 200 bright samples", `${card.colours} colours, ${card.bright} bright samples`);
+          if (k.route && card.routeRed < 20) throw mismatch(`${k.kind}: the route in Scarlet red`, "at least 20 red samples on the map", String(card.routeRed));
+          if (!k.route && card.routeRed !== 0) throw mismatch(`${k.kind}: a card without a route draws none`, "no red samples on the map", String(card.routeRed));
+          if (k.shot) {
+            await app.evaluate(`${box(".switch")}.click()`);
+            await sleep(300);
+            const behind = await app.evaluate(sample);
+            expectEqual(`${k.kind}: the screenshot as backdrop changes the card`, behind.sum !== card.sum, true);
+            expectEqual(`${k.kind}: the backdrop is still 1200 by 675`, [behind.width, behind.height], [1200, 675]);
+            fs.writeFileSync(path.join(ctx.dir, `share-${k.kind}-backdrop.png`), Buffer.from(behind.png, "base64"));
+            await app.evaluate(`${box(".switch")}.click()`);
+          }
+          if (k.kind === "recap" || k.kind === "dungeon") await app.screenshot(path.join(ctx.dir, `share-${k.kind}-preview.png`));
+
+          clipboard("clear");
+          await app.evaluate(`${button("Copy share card")}.click()`);
+          await app.until(`["web", "native", "error"].includes(${box(".share-status")}.dataset.how)`, `${k.kind}: Copy share card answers`, 20000);
+          expectMatch(`${k.kind}: how the card was copied: ${await app.evaluate(`${box(".share-status")}.textContent`)}`, await app.evaluate(`${box(".share-status")}.dataset.how`), /^(web|native)$/);
+          const pasted = JSON.parse(clipboard("read"));
+          expectEqual(`${k.kind}: the image on the clipboard`, [pasted.width, pasted.height], [1200, 675]);
+
+          const file = await app.evaluate(`(async () => {
+            const { invoke } = await import("/bridge.js");
+            const canvas = ${box(".share-canvas")};
+            const blob = await new Promise((done) => canvas.toBlob(done, "image/png"));
+            return invoke("share_card_save", { folder: ${JSON.stringify(cards)}, name: ${JSON.stringify(k.kind)}, bytes: Array.from(new Uint8Array(await blob.arrayBuffer())) });
+          })()`);
+          expectMatch(`${k.kind}: the saved file's name`, path.basename(file), new RegExp(`^Scarlet-${k.kind}-\\d{8}-\\d{6}\\.png$`));
+          const onDisk = fs.readFileSync(file);
+          expectEqual(`${k.kind}: the saved file is a 1200 by 675 PNG`, [[...onDisk.subarray(0, 8)], onDisk.readUInt32BE(16), onDisk.readUInt32BE(20)], [[137, 80, 78, 71, 13, 10, 26, 10], 1200, 675]);
+          made.push(path.basename(file));
+
+          await app.evaluate(`${button("Close")}.click()`);
+          await app.until(`document.querySelector(".share-box") === null`, `${k.kind}: Close closes the preview`);
+        }
+        expectEqual("a saved card per kind", fs.readdirSync(cards).length, kinds.length);
+
+        await app.evaluate(`location.hash = "map"`);
+        await app.until(`document.querySelector("#body .map-layers")`, "the Map draws", 15000);
+        expectEqual("a view that did not opt in shows no Share card button", await app.evaluate(`document.querySelectorAll("#body .share-btn").length`), 0);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if (app && (await app.close()) === 3) ctx.breach = true;
+        clipboard("restore", "-File", saved);
       }
     },
   },
@@ -5649,7 +5776,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), share: site(path.join(dir, "share")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };
