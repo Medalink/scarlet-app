@@ -30,7 +30,7 @@ function classOf(ch) {
 
 const routeOf = async (ch, from, to) => {
   const route = await invoke("share_route", { ch, from, to }).catch(() => null);
-  return route?.points?.length >= 4 ? route : null;
+  return route?.map ? route : null;
 };
 
 async function shotAt(ch, code, ms) {

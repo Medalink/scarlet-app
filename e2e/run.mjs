@@ -2950,7 +2950,7 @@ const CHECKS = [
   },
   {
     lane: "app",
-    name: "a share card opens from the Recap, a death, the Overview, a level, the fastest dungeon run and the Digest week, draws 1200 by 675 pixels with the route in red and saves as a PNG",
+    name: "a share card opens from the Recap, a death, the Overview, a level, the fastest dungeon run and the Digest week, draws 1200 by 675 pixels on its map with the route in red when one was walked and saves as a PNG",
     async run(ctx) {
       const s = ctx.site.share;
       fs.mkdirSync(s.home, { recursive: true });
@@ -2975,6 +2975,7 @@ const CHECKS = [
         const canvas = document.querySelector(".share-box .share-canvas");
         const { data } = canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height);
         const colours = new Set();
+        const mapColours = new Set();
         let routeRed = 0;
         let bright = 0;
         let sum = 0;
@@ -2982,14 +2983,18 @@ const CHECKS = [
           for (let x = 0; x < canvas.width; x += 3) {
             const i = (y * canvas.width + x) * 4;
             const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
-            colours.add(((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4));
+            const colour = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+            colours.add(colour);
             sum += r + g + b;
             if (r + g + b > 600) bright++;
-            if (x >= 500 && y >= 80 && y < 595 && r > 200 && g < 100 && b < 140) routeRed++;
+            if (x >= 500 && y >= 80 && y < 595) {
+              mapColours.add(colour);
+              if (r > 200 && g < 100 && b < 140) routeRed++;
+            }
           }
         }
         const url = canvas.toDataURL("image/png");
-        return { width: canvas.width, height: canvas.height, colours: colours.size, routeRed, bright, sum, png: url.slice(url.indexOf(",") + 1) };
+        return { width: canvas.width, height: canvas.height, colours: colours.size, mapColours: mapColours.size, routeRed, bright, sum, png: url.slice(url.indexOf(",") + 1) };
       })()`;
       let app = null;
       try {
@@ -3022,6 +3027,7 @@ const CHECKS = [
           expectEqual(`${k.kind}: the canvas size`, [card.width, card.height], [1200, 675]);
           if (card.colours < 40 || card.bright < 200) throw mismatch(`${k.kind}: the card is not blank`, "at least 40 colours and 200 bright samples", `${card.colours} colours, ${card.bright} bright samples`);
           if (k.route && card.routeRed < 20) throw mismatch(`${k.kind}: the route in Scarlet red`, "at least 20 red samples on the map", String(card.routeRed));
+          if (card.mapColours < 40) throw mismatch(`${k.kind}: the map sheet is drawn`, "at least 40 colours on the map", String(card.mapColours));
           if (!k.route && card.routeRed !== 0) throw mismatch(`${k.kind}: a card without a route draws none`, "no red samples on the map", String(card.routeRed));
           if (k.shot) {
             await app.evaluate(`${box(".switch")}.click()`);
