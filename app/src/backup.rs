@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -18,9 +19,14 @@ const DEFAULT_EVERY_DAYS: u32 = 1;
 const MAX_KEEP: u32 = 100;
 const MAX_EVERY_DAYS: u32 = 90;
 const DAY_MS: i64 = 86_400_000;
+const RETRY_AFTER_FAILURE_MS: i64 = 3_600_000;
 const PREFIX: &str = "Scarlet-backup-";
 const STAMP: &str = "%Y%m%d-%H%M%S";
+const ZIP: &str = ".zip";
+const PART: &str = ".zip.part";
 const NO_FOLDER: &str = "Choose a folder for backups first.";
+const OUTSIDE_DATA: &str = "Choose a folder outside the data folder.";
+const CHANGED: &str = "backup-changed";
 
 /// What the player chose for backups. `last_ms` is when the newest one finished.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -34,6 +40,15 @@ pub struct Backup {
     pub every_days: u32,
     #[serde(default)]
     pub last_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<Failure>,
+}
+
+/// The last automatic backup that failed, kept until a backup succeeds or the folder changes.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Failure {
+    pub ms: i64,
+    pub message: String,
 }
 
 fn default_keep() -> u32 {
@@ -52,11 +67,18 @@ impl Backup {
             keep: DEFAULT_KEEP,
             every_days: DEFAULT_EVERY_DAYS,
             last_ms: 0,
+            failure: None,
         }
     }
 
     fn due(&self, now: i64) -> bool {
-        self.auto && now - self.last_ms >= i64::from(self.every_days) * DAY_MS
+        let every = i64::from(self.every_days.clamp(1, MAX_EVERY_DAYS)) * DAY_MS;
+        self.auto
+            && now - self.last_ms >= every
+            && self
+                .failure
+                .as_ref()
+                .is_none_or(|f| now - f.ms >= RETRY_AFTER_FAILURE_MS)
     }
 }
 
@@ -93,8 +115,50 @@ impl Drop for Running {
     }
 }
 
+static PARTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn parts() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
+    PARTS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Removes the zips being written, for the moment the app quits.
+pub fn remove_unfinished() {
+    for part in parts().drain(..) {
+        let _ = fs::remove_file(part);
+    }
+}
+
+fn announce(app: &AppHandle) {
+    let _ = app.emit(CHANGED, ());
+}
+
 fn zip_error(e: zip::result::ZipError) -> String {
     e.to_string()
+}
+
+fn resolved(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut at = path;
+    loop {
+        if let Ok(real) = at.canonicalize() {
+            return rest.iter().rev().fold(real, |p, name| p.join(name));
+        }
+        match (at.parent(), at.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_owned());
+                at = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+fn folded(path: &Path) -> PathBuf {
+    PathBuf::from(resolved(path).to_string_lossy().to_lowercase())
+}
+
+fn inside_data(folder: &Path, data: &Path) -> bool {
+    folded(folder).starts_with(folded(data))
 }
 
 fn options() -> SimpleFileOptions {
@@ -122,21 +186,20 @@ pub fn write_zip(
     fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let path = free_path(folder, prefix);
     let part = path.with_extension("zip.part");
+    parts().push(part.clone());
     let built = File::create(&part)
         .map_err(|e| format!("{}: {e}", part.display()))
         .and_then(|file| {
             let mut zip = ZipWriter::new(file);
             fill(&mut zip, options())?;
             zip.finish().map(drop).map_err(zip_error)
-        });
+        })
+        .and_then(|()| fs::rename(&part, &path).map_err(|e| e.to_string()));
+    parts().retain(|p| *p != part);
     if let Err(e) = built {
         let _ = fs::remove_file(&part);
         return Err(e);
     }
-    fs::rename(&part, &path).map_err(|e| {
-        let _ = fs::remove_file(&part);
-        e.to_string()
-    })?;
     Ok(path)
 }
 
@@ -145,7 +208,6 @@ fn add_tree(
     dir: &Path,
     name: &str,
     opts: SimpleFileOptions,
-    skip: Option<&Path>,
 ) -> Result<(), String> {
     zip.add_directory(format!("{name}/"), opts)
         .map_err(zip_error)?;
@@ -157,15 +219,16 @@ fn add_tree(
     entries.sort_by_key(fs::DirEntry::file_name);
     for entry in entries {
         let path = entry.path();
-        let child = format!("{name}/{}", entry.file_name().to_string_lossy());
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        let child = format!("{name}/{file_name}");
         let Ok(kind) = entry.file_type() else {
             continue;
         };
+        if file_name.starts_with(PREFIX) || kind.is_symlink() {
+            continue;
+        }
         if kind.is_dir() {
-            if skip.is_some_and(|s| path.canonicalize().is_ok_and(|c| c == s)) {
-                continue;
-            }
-            add_tree(zip, &path, &child, opts, skip)?;
+            add_tree(zip, &path, &child, opts)?;
         } else {
             let mut file = match File::open(&path) {
                 Ok(f) => f,
@@ -183,8 +246,8 @@ fn add_tree(
     Ok(())
 }
 
-fn stamp_of(name: &str) -> Option<i64> {
-    let stem = name.strip_prefix(PREFIX)?.strip_suffix(".zip")?;
+fn stamp_of(name: &str, suffix: &str) -> Option<i64> {
+    let stem = name.strip_prefix(PREFIX)?.strip_suffix(suffix)?;
     let at = NaiveDateTime::parse_from_str(stem, STAMP).ok()?;
     Some(
         Local
@@ -202,7 +265,7 @@ fn list_items(folder: &Path) -> Vec<BackupItem> {
         .filter_map(Result::ok)
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            let ms = stamp_of(&name)?;
+            let ms = stamp_of(&name, ZIP)?;
             let meta = e.metadata().ok().filter(fs::Metadata::is_file)?;
             Some(BackupItem {
                 name,
@@ -215,9 +278,25 @@ fn list_items(folder: &Path) -> Vec<BackupItem> {
     items
 }
 
-fn prune(folder: &Path, keep: u32) {
-    for old in list_items(folder).into_iter().skip(keep as usize) {
+fn prune(folder: &Path, keep: u32, made: &Path) {
+    let made = made.file_name().unwrap_or_default().to_string_lossy();
+    let older = list_items(folder)
+        .into_iter()
+        .filter(|item| item.name != made)
+        .skip((keep.max(1) - 1) as usize);
+    for old in older {
         let _ = fs::remove_file(folder.join(old.name));
+    }
+}
+
+fn remove_stale_parts(folder: &Path) {
+    let Ok(read) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in read.filter_map(Result::ok) {
+        if stamp_of(&entry.file_name().to_string_lossy(), PART).is_some() {
+            let _ = fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -228,8 +307,30 @@ fn mirror(app: &AppHandle, cur: settings::Settings) {
         .unwrap_or_else(|e| e.into_inner()) = cur;
 }
 
-fn run(app: &AppHandle) -> Result<(), String> {
-    let _busy = Running::take().ok_or("A backup is already running.")?;
+fn run(app: &AppHandle, automatic: bool) -> Result<(), String> {
+    let busy = Running::take().ok_or("A backup is already running.")?;
+    announce(app);
+    let made = make(app);
+    if let (true, Err(message)) = (automatic, &made) {
+        let failure = Failure {
+            ms: crate::run::now_ms(),
+            message: message.clone(),
+        };
+        let recorded = settings::update(|c| {
+            if let Some(b) = c.backup.as_mut() {
+                b.failure = Some(failure);
+            }
+        });
+        if let Ok(cur) = recorded {
+            mirror(app, cur);
+        }
+    }
+    drop(busy);
+    announce(app);
+    made
+}
+
+fn make(app: &AppHandle) -> Result<(), String> {
     let (cfg, data) = {
         let st = state(app)
             .settings
@@ -243,21 +344,25 @@ fn run(app: &AppHandle) -> Result<(), String> {
             data.display()
         ));
     }
+    if inside_data(&cfg.folder, &data) {
+        return Err(OUTSIDE_DATA.into());
+    }
     fs::create_dir_all(&cfg.folder).map_err(|e| format!("{}: {e}", cfg.folder.display()))?;
-    let skip = cfg.folder.canonicalize().ok();
-    write_zip(&cfg.folder, PREFIX, |zip, opts| {
-        add_tree(zip, &data, "out", opts, skip.as_deref())?;
+    remove_stale_parts(&cfg.folder);
+    let made = write_zip(&cfg.folder, PREFIX, |zip, opts| {
+        add_tree(zip, &data, "out", opts)?;
         if let Ok(text) = fs::read(settings::path()) {
             zip.start_file("settings.json", opts).map_err(zip_error)?;
             io::Write::write_all(zip, &text).map_err(|e| e.to_string())?;
         }
         Ok(())
     })?;
-    prune(&cfg.folder, cfg.keep);
+    prune(&cfg.folder, cfg.keep, &made);
     let now = crate::run::now_ms();
     let cur = settings::update(|c| {
         if let Some(b) = c.backup.as_mut() {
             b.last_ms = now;
+            b.failure = None;
         }
     })?;
     mirror(app, cur);
@@ -279,7 +384,7 @@ pub fn maybe_auto(app: &AppHandle) {
     }
     let app = app.clone();
     std::thread::spawn(move || {
-        let _ = run(&app);
+        let _ = run(&app, true);
     });
 }
 
@@ -334,6 +439,15 @@ pub async fn backup_set(
             if settings::portable() && !settings::not_on_c(f) {
                 return Err("The backup folder must not be on C:.".into());
             }
+            let data = state(&app)
+                .settings
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .data
+                .clone();
+            if inside_data(f, &data) {
+                return Err(OUTSIDE_DATA.into());
+            }
             fs::create_dir_all(f).map_err(|e| format!("{}: {e}", f.display()))?;
         }
         let cur = settings::update(|c| {
@@ -343,6 +457,7 @@ pub async fn backup_set(
             if let Some(f) = folder {
                 if b.folder != f {
                     b.last_ms = 0;
+                    b.failure = None;
                 }
                 b.folder = f;
             }
@@ -367,7 +482,7 @@ pub async fn backup_set(
 #[tauri::command]
 pub async fn backup_now(app: AppHandle) -> Result<BackupView, String> {
     blocking(move || {
-        run(&app)?;
+        run(&app, false)?;
         Ok(view(&app))
     })
     .await

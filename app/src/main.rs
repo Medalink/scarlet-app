@@ -276,7 +276,14 @@ fn main() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!())
+        .map(|app| {
+            app.run(|_, event| {
+                if matches!(event, tauri::RunEvent::Exit) {
+                    backup::remove_unfinished();
+                }
+            });
+        });
     // No console in release builds: a startup failure goes to scarlet.log next to settings.json,
     // and into a message box, since a PC without the WebView2 runtime has no window to show it.
     if let Err(e) = run {

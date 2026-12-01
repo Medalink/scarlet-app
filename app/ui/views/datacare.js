@@ -1,10 +1,20 @@
 // Data health, backups and the diagnostic file, below the other sections of the Data view.
 
-import { invoke, el, elText, esc, num, dur, bytes, state, displayName, exactStamp, dayTime, makeSwitch, setSwitch } from "../lib.js";
+import { invoke, listen, el, elText, esc, num, dur, bytes, state, displayName, exactStamp, dayTime, makeSwitch, setSwitch } from "../lib.js";
 
 const EVERY = [1, 2, 7, 14, 30];
 const KEEP = [3, 5, 10, 20, 50];
 const MIN_MARK_PCT = 0.4;
+const BACKING_UP = "Backing up…";
+
+let redrawBackups = null;
+let listening = false;
+
+async function listenOnce() {
+  if (listening) return;
+  listening = true;
+  await listen("backup-changed", () => redrawBackups?.());
+}
 
 const days = (n) => (n === 1 ? "every day" : `every ${n} days`);
 
@@ -105,6 +115,7 @@ function backupList(items, has) {
 
 export async function renderBackups(body) {
   const status = el("div", "status");
+  const failed = el("div", "status");
   const sw = makeSwitch("Back up automatically", false);
   const choose = elText("button", "btn", "Choose folder");
   choose.type = "button";
@@ -132,7 +143,10 @@ export async function renderBackups(body) {
     every.onchange = () => change({ everyDays: Number(every.value) });
     keep.onchange = () => change({ keep: Number(keep.value) });
     list.replaceChildren(backupList(view.items, !!b));
-    if (b?.last_ms && !status.textContent) status.textContent = `Last backup ${dayTime(b.last_ms)}.`;
+    if (view.running) say(status, BACKING_UP);
+    else if (!status.textContent || status.textContent === BACKING_UP) say(status, b?.last_ms ? `Last backup ${dayTime(b.last_ms)}.` : "");
+    failed.textContent = b?.failure ? `Last automatic backup failed: ${b.failure.message}` : "";
+    failed.className = b?.failure ? "status err" : "status";
   }
 
   async function change(args) {
@@ -151,7 +165,7 @@ export async function renderBackups(body) {
   now.onclick = async () => {
     now.disabled = true;
     status.className = "status";
-    status.textContent = "Backing up…";
+    status.textContent = BACKING_UP;
     try {
       const view = await invoke("backup_now");
       draw(view);
@@ -166,7 +180,11 @@ export async function renderBackups(body) {
   actions.append(now, sw, every, keep);
   folder.append(elText("span", "sc-label", "Backup folder"), where, choose);
   body.innerHTML = "";
-  body.append(el("h3", "section-title", "Backups"), folder, actions, status, list);
+  body.append(el("h3", "section-title", "Backups"), folder, actions, status, failed, list);
+  redrawBackups = async () => {
+    if (body.isConnected) draw(await invoke("backup_get"));
+  };
+  await listenOnce();
   draw(await invoke("backup_get"));
 }
 

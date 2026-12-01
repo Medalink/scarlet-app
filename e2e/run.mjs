@@ -1854,11 +1854,22 @@ const CHECKS = [
       expectEqual("backing up before choosing a folder says so", await app.evaluate(`(async () => { try { await (await import("/bridge.js")).invoke("backup_now"); return "ok"; } catch (e) { return String(e); } })()`), "Choose a folder for backups first.");
       const set = await call("backup_set", { folder, auto: false });
       expectEqual("defaults after choosing a folder", [set.backup.keep, set.backup.every_days, set.backup.auto, set.items.length], [10, 1, false, 0]);
+      const refuse = (args) => app.evaluate(`(async () => { try { await (await import("/bridge.js")).invoke("backup_set", ${JSON.stringify(args)}); return "saved"; } catch (e) { return String(e); } })()`);
+      for (const inside of [ctx.site.app.out, path.join(ctx.site.app.out, "later"), ctx.site.app.out.toUpperCase()]) {
+        expectEqual(`a backup folder in the data folder is refused: ${inside}`, await refuse({ folder: inside }), "Choose a folder outside the data folder.");
+      }
+      expectEqual("the refused folders were not made or saved", [fs.existsSync(path.join(ctx.site.app.out, "later")), (await call("backup_get")).backup.folder], [false, folder]);
+      const stale = path.join(folder, "Scarlet-backup-20200101-000000.zip.part");
+      const unrelated = path.join(folder, "notes.zip.part");
+      fs.writeFileSync(stale, "half");
+      fs.writeFileSync(unrelated, "mine");
 
       await app.evaluate(`location.hash = "overview"`);
       await open(app, "data", /Backups .*Back up now .*No backups in this folder yet/);
       await app.evaluate(`[...document.querySelectorAll("#body button")].find((b) => b.textContent === "Back up now").click()`);
       await app.until(`document.querySelectorAll("#body [data-backup]").length === 1`, "the backup list shows the new backup");
+      expectEqual("a backup removes the stale part files it left and only those", [fs.existsSync(stale), fs.existsSync(unrelated)], [false, true]);
+      fs.unlinkSync(unrelated);
       const first = view(await call("backup_get"));
       expectMatch("the backup's name", first[0], /^Scarlet-backup-\d{8}-\d{6}\.zip$/);
       const made = zipEntries(path.join(folder, first[0]));
@@ -1883,6 +1894,7 @@ const CHECKS = [
       }
       expectEqual("an overdue automatic backup is made without a request", listed.length, 2);
       expectEqual("the automatic backup is newer", listed[1], first[0]);
+      await app.until(`document.querySelectorAll("#body [data-backup]").length === 2`, "the open Backups section lists the automatic backup without a reload");
       const spaced = await call("backup_set", { everyDays: 7 });
       expectEqual("how often is saved", spaced.backup.every_days, 7);
       expectEqual("a recent automatic backup is not repeated", spaced.items.length, 2);
@@ -1895,6 +1907,35 @@ const CHECKS = [
       fs.writeFileSync(path.join(folder, "notes.txt"), "mine");
       await call("backup_now");
       expectEqual("files that are not backups are left alone", fs.existsSync(path.join(folder, "notes.txt")), true);
+
+      const named = path.join(ctx.site.app.out, "Scarlet-backup-20200101-000000.zip");
+      fs.writeFileSync(named, "not a backup");
+      const withNamed = view(await call("backup_now"));
+      fs.unlinkSync(named);
+      expectEqual("a file in the data folder named like a backup is not zipped", [...zipEntries(path.join(folder, withNamed[0])).keys()].some((n) => n.includes("Scarlet-backup-")), false);
+
+      const hand = JSON.parse(read(settingsFile));
+      hand.backup.keep = 0;
+      fs.writeFileSync(settingsFile, JSON.stringify(hand));
+      await call("backup_set", { auto: false });
+      expectEqual("a hand-edited keep of 0 is read as it is", (await call("backup_get")).backup.keep, 0);
+      const zero = view(await call("backup_now"));
+      expectEqual("a keep of 0 still keeps the backup just made", [zero.length, zero[0] !== withNamed[0]], [1, true]);
+      await call("backup_set", { keep: 1 });
+
+      const blocker = path.join(ctx.dir, "blocker.txt");
+      fs.writeFileSync(blocker, "a file, not a folder");
+      const broken = JSON.parse(read(settingsFile));
+      Object.assign(broken.backup, { folder: blocker, last_ms: 1 });
+      fs.writeFileSync(settingsFile, JSON.stringify(broken));
+      await call("backup_set", { auto: true });
+      await app.until(`/Last automatic backup failed: .+/.test(document.querySelector("#body").innerText)`, "the open Backups section shows the failed automatic backup");
+      const failedAt = (await call("backup_get")).backup.failure.ms;
+      await call("backup_set", { auto: true });
+      await sleep(300);
+      expectEqual("a failed automatic backup is not retried within the hour", (await call("backup_get")).backup.failure.ms, failedAt);
+      const fixed = await call("backup_set", { folder, auto: false });
+      expectEqual("choosing a folder clears the failure", fixed.backup.failure ?? null, null);
 
       await call("backup_set", { auto: false });
       const planted = JSON.parse(read(settingsFile));
