@@ -14,7 +14,7 @@ import { AROUND } from "../app/ui/around.js";
 import { launch } from "./cdp.mjs";
 import { impactChecks } from "./impact-checks.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, writeLedger } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const debugDir = (crate) => path.join(path.resolve(process.env.CARGO_TARGET_DIR || path.join(REPO, crate, "target")), "debug");
@@ -2137,6 +2137,50 @@ const CHECKS = [
       await app.until(`document.querySelectorAll("#body .ld-goal").length === 0 && /Goals New goal No goals yet\\./.test(${BODY})`, "removing the goal clears the list");
       const left = await app.evaluate(`(async () => (await import("/bridge.js")).invoke("ledger_goals", { ch: null }))()`);
       expectEqual("goals left after removing", left.length, 0);
+    },
+  },
+  {
+    lane: "app",
+    name: "the ledger keeps a goal it cannot read in settings.json, lists it for removal and loads every other setting",
+    async run(ctx) {
+      const s = ctx.site.ledger;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeLedger(s.wow);
+      expectEqual("exporting the ledger fixture", exportSite(ctx, s).code, 0);
+      const query = { ch: null, subject: "deaths", filters: [], group: null, sort: { by: "time", desc: true }, limit: null };
+      const newerKind = { id: "gnewer", title: "Season rank", ch: null, kind: { type: "season_rank", rank: 3 } };
+      const newerFilter = { id: "gfilter", title: "Phase of the moon", ch: null, kind: { type: "count", query: { ...query, subject: "loot", filters: [{ type: "phase_of_moon", phase: 2 }] }, target: 3 } };
+      const file = path.join(s.home, "settings.json");
+      const base = { wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, group_by_account: true, upload: { enabled: false, server: ctx.website.url } };
+      fs.writeFileSync(file, JSON.stringify({ ...base, custom_goals: [newerKind, newerFilter] }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        const click = (text, within = "button") => app.evaluate(`[...document.querySelectorAll("#body .ld-wrap ${within}")].find((b) => b.textContent.trim() === ${JSON.stringify(text)}).click()`);
+        const invoke = (command, args) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}))()`);
+        await open(app, "ledger", /Goals New goal Season rank Made by a newer Scarlet/);
+        await app.until(`document.querySelectorAll("#body .ld-goal").length === 2`, "both goals this build cannot read are listed");
+        expectEqual("buttons on the goals this build cannot read", await app.evaluate(`[...document.querySelectorAll("#body .ld-goal")].map((g) => [...g.querySelectorAll("button")].map((b) => b.textContent))`), [["Remove"], ["Remove"]]);
+        expectMatch("the goal with an unknown filter", await app.evaluate(BODY), /Phase of the moon Made by a newer Scarlet/);
+        await app.screenshot(path.join(ctx.dir, "ledger-newer-goals.png"));
+
+        await invoke("ledger_goal_save", { goal: { id: "", title: "Ten deaths", ch: null, kind: { type: "count", query, target: 10 } } });
+        const written = JSON.parse(read(file));
+        expectEqual("the other settings after a goal was saved", [written.group_by_account, written.watch, written.wow, written.data], [true, false, s.wow, s.out]);
+        const sorted = (value) => JSON.parse(JSON.stringify(value, (key, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v)));
+        expectEqual("the goals after a goal was saved", sorted(written.custom_goals.slice(0, 2)), sorted([newerKind, newerFilter]));
+        expectEqual("the saved goal", [written.custom_goals.length, written.custom_goals[2].title], [3, "Ten deaths"]);
+
+        await app.evaluate(`location.hash = "stats"`);
+        await open(app, "ledger", /Ten deaths/);
+        await app.until(`document.querySelectorAll("#body .ld-goal").length === 3`, "the saved goal is listed with the two it cannot read");
+        await app.evaluate(`[...document.querySelectorAll("#body .ld-goal")].find((g) => /Season rank/.test(g.textContent)).querySelector("button").click()`);
+        await app.until(`document.querySelectorAll("#body .ld-goal").length === 2 && !/Season rank/.test(${BODY})`, "removing the goal this build cannot read lists the rest");
+        expectEqual("the goals left after the removal", JSON.parse(read(file)).custom_goals.map((g) => g.id).filter((id) => id !== written.custom_goals[2].id), ["gfilter"]);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
     },
   },
   {
@@ -4521,7 +4565,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), ledger: site(path.join(dir, "ledger")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

@@ -196,7 +196,7 @@ function dungeonGoal(p) {
   const head = el("div", "sg-h");
   const figure = el("span", "sg-n");
   figure.append(elText("b", "", p.current > 0 ? dur(p.current) : "No clear"), elText("em", "", ` / under ${dur(p.target)}`));
-  head.append(elText("span", "sg-l", p.goal.title), figure);
+  head.append(elText("span", "sg-l", p.title), figure);
   const track = el("div", "sg-t");
   const fill = el("i");
   fill.style.setProperty("--w", `${share * 100}%`);
@@ -207,18 +207,27 @@ function dungeonGoal(p) {
   return box;
 }
 
+function newerGoal(p) {
+  const box = el("div", "sc-goal");
+  const head = el("div", "sg-h");
+  head.append(elText("span", "sg-l", p.title || "Goal"), elText("span", "sg-n", "Made by a newer Scarlet"));
+  box.append(head);
+  return box;
+}
+
 function goalRow(p, onRemove) {
   const row = el("div", "ld-goal");
-  const whose = p.goal.ch && !state.ch ? displayName(p.goal.ch) : "";
-  if (p.goal.kind.type === "dungeon_clear") row.append(dungeonGoal(p));
+  const whose = p.goal?.ch && !state.ch ? displayName(p.goal.ch) : "";
+  if (!p.goal) row.append(newerGoal(p));
+  else if (p.goal.kind.type === "dungeon_clear") row.append(dungeonGoal(p));
   else {
     const format = p.goal.kind.type === "net_worth" ? (v) => moneyHtml(v) : VALUE_HTML[goalValueKind(p.goal)];
-    row.append(goal(p.current, p.target, { label: p.goal.title, format, count: false, doneText: "Done", note: [whose, p.done_at ? `Reached ${dayTime(p.done_at)}` : ""].filter(Boolean).join(" · ") }));
+    row.append(goal(p.current, p.target, { label: p.title, format, count: false, doneText: "Done", note: [whose, p.done_at ? `Reached ${dayTime(p.done_at)}` : ""].filter(Boolean).join(" · ") }));
   }
   const remove = el("button", "btn danger", "Remove");
   remove.type = "button";
-  remove.setAttribute("aria-label", `Remove ${p.goal.title}`);
-  remove.onclick = () => onRemove(p.goal.id);
+  remove.setAttribute("aria-label", `Remove ${p.title}`);
+  remove.onclick = () => onRemove(p.id);
   row.append(remove);
   return row;
 }

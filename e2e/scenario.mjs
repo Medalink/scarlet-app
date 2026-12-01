@@ -1521,6 +1521,73 @@ export function writeHoarder(wow, now = Date.now()) {
   return wow;
 }
 
+const LEDGER_START = 1796000000;
+export const LEDGER_KILLS = 5100;
+export const LEDGER_MATES = ["Bram-Lane", "Cora-Lane", "Dax-Lane", "Edda-Lane"];
+const LEDGER_HEADER = [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60];
+
+/**
+ * A character for the Ledger: two fights with every meter (one damage total of 9,050 over 100 seconds recorded as 90.5 a
+ * second), a death written twice a second apart by the addon before 2026-11-22 and a later one, a Deadmines run with four
+ * group members, and 5,100 kills of one creature.
+ */
+export const LEDGER = {
+  name: "Ledger-Lane",
+  account: "E2ELEDGER",
+  sessions: [
+    session(LEDGER_START, [
+      LEDGER_HEADER,
+      [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+      [100, "DM", "d", 9050, 90.5, 100],
+      [100, "DM", "h", 1200, 12, 100],
+      [100, "DM", "t", 3000, 30, 100],
+      [100, "DM", "a", 400, 4, 100],
+      [100, "DM", "i", 2, 0.02, 100],
+      [100, "DM", "x", 1, 0.01, 100],
+      [300, "DM", "d", 4000, 40, 100],
+      [300, "DM", "h", 6000, 60, 100],
+      [300, "DM", "t", 500, 5, 100],
+      [400, "D"],
+      [400, "DL", ELWYNN, 4990, 4060],
+      [401, "D"],
+      [401, "DL", ELWYNN, 4990, 4060],
+      [600, "D"],
+      [600, "DL", ELWYNN, 4990, 4060],
+      [700, "ES"],
+    ]),
+    session(LEDGER_START + GRIND_DAY, [
+      LEDGER_HEADER,
+      [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+      [60, "Z", 1581, DEADMINES, "party", 1, "The Deadmines", "The Deadmines"],
+      [61, "GP", 1, 5],
+      ...LEDGER_MATES.map((name, i) => [62 + i, "GM", 1, name]),
+      [100, "N", 2001, "Foreman Ashgrove"],
+      [101, "E", 1, 2001, 1, 5, "Foreman Ashgrove"],
+      [190, "K", 2001, 1, "c1"],
+      [196, "E", 0, 2001, 1, 95],
+      [196, "B", 2001, "Foreman Ashgrove"],
+      [1800, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+      [1810, "ES"],
+    ]),
+    session(LEDGER_START + 2 * GRIND_DAY, [
+      LEDGER_HEADER,
+      [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+      [2, "N", 113, "Stonetusk Boar"],
+      ...Array.from({ length: LEDGER_KILLS }, (_, n) => [10 + n, "K", 113, 1]),
+      [10 + LEDGER_KILLS + 10, "ES"],
+    ]),
+  ],
+};
+
+/** Writes a World of Warcraft folder that holds `LEDGER` alone. */
+export function writeLedger(wow) {
+  const file = savedVariablesPath(wow, LEDGER);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(LEDGER, null));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
 const pricerRun = (start, lines) =>
   session(start, [
     [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],

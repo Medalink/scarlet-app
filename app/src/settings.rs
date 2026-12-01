@@ -83,9 +83,10 @@ pub struct Settings {
     /// The global key combination that opens the item search, like "Ctrl+Shift+Space"; unset keeps it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spotlight_hotkey: Option<String>,
-    /// The goals the player set in the Ledger.
+    /// The goals the player set in the Ledger, as written. A goal this build cannot read stays in
+    /// the file untouched (see `ledger_goals`), so one goal never stops the settings from loading.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub custom_goals: Vec<crate::ledger_goals::CustomGoal>,
+    pub custom_goals: Vec<serde_json::Value>,
 }
 
 fn default_keep_addon() -> bool {
@@ -400,10 +401,20 @@ pub fn ensure_saved() {
 
 /// Load, change and save under one lock.
 pub fn update(f: impl FnOnce(&mut Settings)) -> Result<Settings, String> {
+    update_then(f, |_| {})
+}
+
+/// `update`, and `publish` sees what was saved before the lock is released, so the copy a caller
+/// keeps in memory always ends up as the last write to the file.
+pub fn update_then(
+    f: impl FnOnce(&mut Settings),
+    publish: impl FnOnce(&Settings),
+) -> Result<Settings, String> {
     let _g = WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let mut cur = load();
     f(&mut cur);
     save(&cur)?;
+    publish(&cur);
     Ok(cur)
 }
 

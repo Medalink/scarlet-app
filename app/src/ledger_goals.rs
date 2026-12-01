@@ -8,6 +8,7 @@ use crate::store::Store;
 use scarlet::dungeons::{self, DungeonBook};
 use scarlet::overview::Ev;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
 use tauri::AppHandle;
 
@@ -30,14 +31,43 @@ pub struct CustomGoal {
     pub kind: GoalKind,
 }
 
+/// Whether a goal can be shown with progress.
+#[derive(Serialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalState {
+    Ready,
+    /// Written by a newer Scarlet; kept in the file as it is and offered only for removal.
+    Newer,
+}
+
 /// A goal with where it stands. For a dungeon clear `current` is the best complete run in seconds, 0 for none yet.
+/// `goal` is None for a goal this build cannot read; `id` and `title` are what the file says.
 #[derive(Serialize)]
 pub struct GoalProgress {
-    goal: CustomGoal,
+    id: String,
+    title: String,
+    goal: Option<CustomGoal>,
+    state: GoalState,
     current: i64,
     target: i64,
     done: bool,
     done_at: Option<i64>,
+}
+
+impl GoalProgress {
+    fn unreadable(raw: &Value) -> Self {
+        let text = |key| raw.get(key).and_then(Value::as_str).unwrap_or_default();
+        GoalProgress {
+            id: text("id").into(),
+            title: text("title").into(),
+            goal: None,
+            state: GoalState::Newer,
+            current: 0,
+            target: 0,
+            done: false,
+            done_at: None,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -116,7 +146,10 @@ fn progress_of(st: &Store, goal: &CustomGoal) -> GoalProgress {
         }
     };
     GoalProgress {
-        goal: goal.clone(),
+        id: goal.id.clone(),
+        title: goal.title.clone(),
+        goal: Some(goal.clone()),
+        state: GoalState::Ready,
         current,
         target,
         done,
@@ -124,7 +157,7 @@ fn progress_of(st: &Store, goal: &CustomGoal) -> GoalProgress {
     }
 }
 
-fn goals_of(app: &AppHandle) -> Vec<CustomGoal> {
+fn goals_of(app: &AppHandle) -> Vec<Value> {
     state(app)
         .settings
         .lock()
@@ -133,12 +166,20 @@ fn goals_of(app: &AppHandle) -> Vec<CustomGoal> {
         .clone()
 }
 
-fn save(app: &AppHandle, change: impl FnOnce(&mut Vec<CustomGoal>)) -> Result<(), String> {
-    let cur = settings::update(|c| change(&mut c.custom_goals))?;
-    *state(app)
-        .settings
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = cur;
+fn id_of(raw: &Value) -> Option<&str> {
+    raw.get("id").and_then(Value::as_str)
+}
+
+fn save(app: &AppHandle, change: impl FnOnce(&mut Vec<Value>)) -> Result<(), String> {
+    settings::update_then(
+        |c| change(&mut c.custom_goals),
+        |cur| {
+            *state(app)
+                .settings
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = cur.clone();
+        },
+    )?;
     Ok(())
 }
 
@@ -157,8 +198,16 @@ pub async fn ledger_goals(app: AppHandle, ch: Option<String>) -> Vec<GoalProgres
         with_store(&app, |st| {
             goals
                 .iter()
-                .filter(|g| ch.is_none() || g.ch.is_none() || g.ch == ch)
-                .map(|g| progress_of(st, g))
+                .filter(|raw| {
+                    let own = raw.get("ch").and_then(Value::as_str);
+                    ch.is_none() || own.is_none() || own == ch.as_deref()
+                })
+                .map(
+                    |raw| match serde_json::from_value::<CustomGoal>(raw.clone()) {
+                        Ok(goal) => progress_of(st, &goal),
+                        Err(_) => GoalProgress::unreadable(raw),
+                    },
+                )
                 .collect()
         })
     })
@@ -177,16 +226,21 @@ pub fn ledger_goal_save(app: AppHandle, goal: CustomGoal) -> Result<String, Stri
         goal.id = made_id();
     }
     let id = goal.id.clone();
-    save(&app, |goals| match goals.iter_mut().find(|g| g.id == id) {
-        Some(have) => *have = goal,
-        None => goals.push(goal),
+    let value = serde_json::to_value(&goal).map_err(|e| e.to_string())?;
+    save(&app, |goals| {
+        match goals.iter_mut().find(|g| id_of(g) == Some(id.as_str())) {
+            Some(have) => *have = value,
+            None => goals.push(value),
+        }
     })?;
     Ok(id)
 }
 
 #[tauri::command(async)]
 pub fn ledger_goal_remove(app: AppHandle, id: String) -> Result<(), String> {
-    save(&app, |goals| goals.retain(|g| g.id != id))
+    save(&app, |goals| {
+        goals.retain(|g| id_of(g) != Some(id.as_str()))
+    })
 }
 
 /// The dungeons the character has run, for a dungeon clear goal.
