@@ -4,12 +4,16 @@
 //! The website lists every file in `/map-tiles/detail/manifest.json` with its length and SHA-256, and a file's
 //! name carries the start of its hash, so a name never changes bytes. A cached file is read only when it is
 //! the one the manifest names and both checks pass; a download is written under a `.part` name and renamed
-//! once it passes them. The last manifest is kept in the folder, so a cached map opens offline. Nothing in
-//! here makes a request or writes a file while `live_map` is off.
+//! once it passes them. The last manifest is kept in the folder, so a cached map opens offline. A release
+//! build carries the files of a few maps in the app's `detail` resource folder: one that is the file the
+//! manifest names is answered from there, never downloaded and never copied into the folder, and with no
+//! manifest at all it is answered as it is. Nothing in here makes a request or writes a file while `live_map`
+//! is off.
 
 use crate::classpage;
 use crate::updater;
 use sha2::{Digest, Sha256};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
@@ -54,19 +58,28 @@ fn read_capped(path: &Path) -> Option<Vec<u8>> {
 }
 
 /// A map's detail file: a `<map>.detail` placed by hand in `folder`; with `live`, the file the website's
-/// manifest names for the map, from `folder` or downloaded into it; then a `<map>.detail` in `resources`.
+/// manifest names for the map, from the `<map>.detail` the installer carries in `resources` when that is the
+/// same file, else from `folder` or downloaded into it; then a `<map>.detail` in `resources` as it is.
 /// Empty-handed when none of them has it.
 pub fn detail(folder: &Path, resources: Option<&Path>, live: bool, map: u32) -> Option<Vec<u8>> {
     let placed = format!("{map}.detail");
+    let read = OnceCell::new();
+    let bundled = || {
+        read.get_or_init(|| read_capped(&resources?.join(&placed)))
+            .clone()
+    };
     read_capped(&folder.join(&placed))
-        .or_else(|| live.then(|| listed(folder, map)).flatten())
-        .or_else(|| read_capped(&resources?.join(&placed)))
+        .or_else(|| live.then(|| listed(folder, map, &bundled)).flatten())
+        .or_else(bundled)
 }
 
-fn listed(folder: &Path, map: u32) -> Option<Vec<u8>> {
+fn listed(folder: &Path, map: u32, bundled: &dyn Fn() -> Option<Vec<u8>>) -> Option<Vec<u8>> {
     let site = classpage::site();
     let manifest = manifest(folder, &site)?;
     let entry = manifest.get(&map)?;
+    if let Some(bytes) = bundled().filter(|bytes| matches(bytes, entry)) {
+        return Some(bytes);
+    }
     if let Some(bytes) = cached(folder, entry) {
         return Some(bytes);
     }

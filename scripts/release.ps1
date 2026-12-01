@@ -34,6 +34,12 @@ them. It is attached to the release, and the release lane makes it the latest re
 `beta-channel` release holds the feed for the Beta track, replaced whenever the new version is newer than the one
 in it. -DryRun builds all of it into <Root>\<version> and publishes nothing.
 
+The installer carries the detail files of the four outdoor cities. Before the build, tools/city-detail.mjs makes them
+in app\detail from the website (checked against the pins in app/detail-pins.json), and an extra --config adds
+`detail/*.detail` to the bundle's resources beside the maps-dark sheets. If a file cannot be fetched or is not the
+pinned one, the lane stops before the build. A commit from before the tool existed builds without the cities.
+See docs/RELEASING.md.
+
 A release is created as a draft, filled, then published, so a failed upload never leaves a half release.
 See docs/RELEASING.md.
 #>
@@ -522,6 +528,18 @@ try {
     $when = [datetimeoffset]::Parse((Invoke-Tool 'git' @('-C', $addonRepoDir, 'show', '-s', '--format=%cI', $plan.AddonSha))[0])
     New-AddonZip (Join-Path $addonSrc 'addon\Scarlet') $zipPath $plan.Version $when
 
+    $cityTool = Join-Path $src 'tools\city-detail.mjs'
+    $detailConfig = $null
+    if (Test-Path -LiteralPath $cityTool) {
+        if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'node is not on PATH (it fetches the city detail files).' }
+        Write-Step 'Fetching the city detail files'
+        $cityLines = Invoke-Tool 'node' @($cityTool, '--out', (Join-Path $src 'app\detail'))
+        $cityLines | ForEach-Object { Write-Host $_ }
+        $detailConfig = Join-Path $work 'detail.json'
+        @{ bundle = @{ resources = @{ 'detail/*.detail' = 'detail/' } } } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $detailConfig -Encoding utf8NoBOM
+    }
+    else { Write-Host 'This commit has no city detail tool: the installer carries no city detail files.' }
+
     Write-Step "Building the app $($plan.Version) (NSIS, signed)"
     $versionConfig = Join-Path $work 'version.json'
     @{ version = $plan.Version } | ConvertTo-Json | Set-Content -LiteralPath $versionConfig -Encoding utf8NoBOM
@@ -535,6 +553,7 @@ try {
     Push-Location (Join-Path $src 'app')
     try {
         $configs = @('--config', $versionConfig, '--config', $signConfig)
+        if ($detailConfig) { $configs += @('--config', $detailConfig) }
         if ($TestConfig) { $configs += @('--config', (Resolve-Path -LiteralPath $TestConfig).Path) }
         & cargo tauri build --ci --bundles nsis @configs 2>&1 | Tee-Object -FilePath $log | ForEach-Object { "$_" }
         if ($LASTEXITCODE -ne 0) { throw "cargo tauri build failed ($LASTEXITCODE); see $log. If the log mentions signing, the signature is the reason." }

@@ -99,6 +99,37 @@ Versions come from tags only. No committed file holds one:
 - The addon version is written into the `## Version:` line of the TOC inside the zip. The TOC in the repo is not
   changed.
 
+## City detail files
+
+The installer carries the map detail files of the four outdoor cities (uiMapIDs 1453, 1454, 1456 and 1457, about
+3 MB), so those maps draw live with `live_map` on and no download. Every other map is downloaded from the website on
+first open (see `app/src/mapdetail.rs`). The files are not committed: `app/detail-pins.json` holds, per city, the
+website's file name, length and SHA-256.
+
+What a build does:
+
+1. Before `cargo tauri build`, `node tools/city-detail.mjs` makes `app/detail/<id>.detail` in the exported source. It
+   keeps a file whose length and SHA-256 match its pin and otherwise downloads
+   `https://scarletweb.io/map-tiles/detail/<file>`, checks it and renames it into place.
+2. An extra `--config` adds `{"bundle": {"resources": {"detail/*.detail": "detail/"}}}` to the one in
+   `app/tauri.conf.json`, which keeps its `maps-dark` entry. `app/tauri.conf.json` itself does not name the files, so
+   `cargo build`, the e2e and every dev build need neither network nor files.
+3. The installer lays them in `detail\` beside `dark\`. The app answers a bundled file that is the one the website's
+   manifest lists without downloading it and without a copy in the `map-detail` folder. When the manifest lists other
+   bytes for a city, the app downloads and keeps the new file as for any map. With no manifest (offline, first run) it
+   draws the bundled file.
+
+What makes the lane fail, before the build starts: `node` is not on PATH; the website cannot be reached; a pin is
+missing or malformed; a download is not the pinned length or SHA-256. The message names the map and what differed, and
+no wrong file is left in `app/detail`. A commit from before `tools/city-detail.mjs` existed builds without the
+cities, so promoting an older beta still works.
+
+When the owner publishes new city files, run `node tools/city-detail.mjs --update-pins` and commit
+`app/detail-pins.json`. It takes the pins from `manifest.json` on the website, fetches each file to check it, and
+rewrites the pins only when all four match. The next beta then carries the new files. Installs that already hold the
+older bundled file download the new one once and keep it. `--site <origin>` points the tool at another website and
+`--out <folder>` at another folder; there it removes `.detail` files that are not pinned and touches nothing else.
+
 ## Signing
 
 The installer and `scarlet-app.exe` are signed with the MedaNet LLC Azure Artifact Signing profile that signs the
