@@ -63,8 +63,10 @@ pub struct Store {
     /// The names folded into each character.
     pub former: Vec<Vec<String>>,
     pub events: Vec<Row>,
-    /// The `P` positions (map, x, y, facing) of every character in time order, kept apart from `events` for the recap's route.
+    /// The `P` positions (map, x, y) of every character in time order, kept apart from `events` for the recap's route.
     pub paths: Vec<Row>,
+    /// The facing of each `paths` row: one of 16 directions, or -1 when the line had none.
+    pub path_facing: Vec<i8>,
     tallies: Mutex<HashMap<u32, Arc<[Tally]>>>,
     goals: Mutex<HashMap<u32, Arc<Goals>>>,
     sales: Mutex<HashMap<u32, Arc<Sales>>>,
@@ -123,7 +125,7 @@ impl Store {
     pub fn load(dir: &Path) -> Store {
         let mut chars: Vec<String> = Vec::new();
         let mut rows: Vec<Row> = Vec::new();
-        let mut paths: Vec<Row> = Vec::new();
+        let mut paths: Vec<(Row, i8)> = Vec::new();
         let mut names: HashMap<String, String> = HashMap::new();
         let mut zones: BTreeMap<u32, String> = BTreeMap::new();
         let mut code_counts: BTreeMap<String, u64> = BTreeMap::new();
@@ -230,13 +232,22 @@ impl Store {
                                 }),
                             }
                         }
-                        e.fields.truncate(4);
-                        paths.push(Row {
-                            ms: e.ms,
-                            ch,
-                            code: std::mem::take(&mut e.code),
-                            fields: std::mem::take(&mut e.fields),
-                        });
+                        let facing = e
+                            .fields
+                            .get(3)
+                            .and_then(|f| f.parse::<i8>().ok())
+                            .filter(|f| (0..16).contains(f))
+                            .unwrap_or(-1);
+                        e.fields.truncate(3);
+                        paths.push((
+                            Row {
+                                ms: e.ms,
+                                ch,
+                                code: std::mem::take(&mut e.code),
+                                fields: std::mem::take(&mut e.fields),
+                            },
+                            facing,
+                        ));
                         continue;
                     }
                     // TE fromMap fromX fromY toMap toX toY: a teleport inside one map is a dashed jump.
@@ -319,7 +330,8 @@ impl Store {
         }
 
         rows.sort_by_key(|r| r.ms);
-        paths.sort_by_key(|r| r.ms);
+        paths.sort_by_key(|p| p.0.ms);
+        let (paths, path_facing): (Vec<Row>, Vec<i8>) = paths.into_iter().unzip();
         polylines.sort_by_key(|p| p.session);
 
         // Merge consecutive P points into one polyline per (map, session).
@@ -363,6 +375,7 @@ impl Store {
             former,
             events: rows,
             paths,
+            path_facing,
             tallies: Mutex::default(),
             goals: Mutex::default(),
             sales: Mutex::default(),
@@ -419,6 +432,7 @@ impl Store {
             former: vec![],
             events: vec![],
             paths: vec![],
+            path_facing: vec![],
             tallies: Mutex::default(),
             goals: Mutex::default(),
             sales: Mutex::default(),

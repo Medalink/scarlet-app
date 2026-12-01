@@ -454,6 +454,39 @@ export function writeSheets(wow, out) {
   return wow;
 }
 
+const INSTANCE_START = 1795800000;
+
+/** A character with one run on Elwynn that steps into an instance, fights and loots there (no position is recorded inside), and walks on after. */
+export const INSTANCED = {
+  name: "Instance-Lane",
+  account: "E2EINST",
+  sessions: [
+    session(INSTANCE_START, [
+      [0, "S", "1.15.8", "WARRIOR", "Human", 5, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3500, 60],
+      [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+      ...walk(2, ELWYNN, shortWalk(4210, 6580)),
+      [30, "F", 1],
+      [31, "O", 2589, 1, 0, "", ""],
+      [40, "Z", 1581, 36, "party", 1, "The Deadmines", "The Deadmines"],
+      [41, "F", 1],
+      [42, "O", 2592, 1, 0, "", ""],
+      [60, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+      ...walk(70, ELWYNN, shortWalk(4400, 6700)),
+      [100, "F", 1],
+      [110, "ES"],
+    ]),
+  ],
+};
+
+/** Writes a World of Warcraft folder that holds `INSTANCED`. */
+export function writeInstanced(wow) {
+  const file = savedVariablesPath(wow, INSTANCED);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(INSTANCED, null));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
 const DELVE_START = 1795700000;
 export const DEADMINES = 36;
 const FLOOR_TILES = 12;

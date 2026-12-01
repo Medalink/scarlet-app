@@ -289,13 +289,13 @@ export async function render(body, sub) {
   let token = 0, viewMap = null;
   async function load() {
     const mine = ++token;
-    const [got, found, extra, table, pins] = await Promise.all([
+    const [got, found, extra, table, pins, showRoutes] = await Promise.all([
       invoke("map_data", { map: current, ch: state.ch }),
       loadArt(current, look),
       invoke("map_layers", { map: current, ch: state.ch }).catch(() => null),
       invoke("map_labels", { map: current }).catch(() => []),
       layersOn.best ? bestPlaces(current) : null,
-      replay?.sync(),
+      replay?.prepare(),
     ]);
     if (mine !== token) return; // a newer map or look was picked meanwhile
     const before = art ? art.asp : 1;
@@ -311,6 +311,7 @@ export async function render(body, sub) {
     // Session index -> colour, stable across maps.
     const ids = [...new Set(polys.map((p) => p.session))];
     for (const p of polys) p.color = PALETTE[Math.max(0, ids.indexOf(p.session)) % PALETTE.length];
+    showRoutes?.();
     if (view && viewMap === current) {
       // The view's y runs in the art's aspect, which the other look may not share.
       const k = asp / before;
@@ -484,7 +485,7 @@ export async function render(body, sub) {
     replayHost.hidden = !replayOn;
     if (replayOn) {
       replay = startReplay();
-      await replay.sync();
+      (await replay.prepare())?.();
     } else {
       replay.stop();
       replay = null;

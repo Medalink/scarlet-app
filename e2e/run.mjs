@@ -14,7 +14,7 @@ import { AROUND } from "../app/ui/around.js";
 import { launch } from "./cdp.mjs";
 import { impactChecks } from "./impact-checks.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, DELVE, DEADMINES, writeDungeons } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const debugDir = (crate) => path.join(path.resolve(process.env.CARGO_TARGET_DIR || path.join(REPO, crate, "target")), "debug");
@@ -2573,7 +2573,7 @@ const CHECKS = [
       const overlay = (n = 0) => app.evaluate(`(() => { const o = document.querySelectorAll("#body .rp-over")[${n}]; return o ? { points: Number(o.dataset.points), marks: Number(o.dataset.marks), arrow: o.dataset.arrow } : null; })()`);
       const slide = (v) => app.evaluate(`(() => { const s = document.querySelector("#body .rp-slider"); s.value = ${v}; s.dispatchEvent(new Event("input", { bubbles: true })); })()`);
       const mode = (name) => app.evaluate(`[...document.querySelectorAll("#body .rp-modes button")].find((b) => b.textContent.trim() === ${JSON.stringify(name)}).click()`);
-      const toggle = `[...document.querySelectorAll("#body .map-bar > button")].find((b) => b.textContent.trim() === "Replay")`;
+      const toggle = `[...document.querySelectorAll("#body .rp-toggle")].find((b) => b.textContent.trim() === "Replay")`;
       expectEqual("the Replay host before it is opened", await app.evaluate(`document.querySelector("#body .rp-host").hidden`), true);
       expectEqual("overlays before Replay is opened", await app.evaluate(`document.querySelectorAll("#body .rp-over").length`), 0);
       await app.evaluate(`${toggle}.click()`);
@@ -2618,11 +2618,59 @@ const CHECKS = [
       await mode("Side by side");
       await app.until(`document.querySelectorAll("#body .rp-over").length === 2 && document.querySelectorAll("#body .rp-stats .rp-stat").length === 2 && Number(document.querySelectorAll("#body .rp-over")[1].dataset.points) > 1`, "two panes with their figures", 15000);
       expectEqual("the figures of each pane", await app.evaluate(`[...document.querySelectorAll("#body .rp-stats .rp-stat")].map((s) => [...s.querySelectorAll(".rp-fig > span")].map((x) => x.textContent))`), [["Time", "XP/h", "Gold/h", "Kills", "Items"], ["Time", "XP/h", "Gold/h", "Kills", "Items"]]);
-      expectEqual("the runs to pick", await app.evaluate(`document.querySelectorAll("#body .rp-picks select").length`), 2);
+      expectEqual("the characters and runs to pick, a character and a run for each side", await app.evaluate(`document.querySelectorAll("#body .rp-picks select").length`), 4);
       await app.screenshot(path.join(ctx.dir, "replay-side.png"));
       await app.evaluate(`${toggle}.click()`);
       await app.until(`document.querySelectorAll("#body .rp-over").length === 0 && document.querySelector("#body .rp-host").hidden`, "Replay closed");
       expectEqual("the layer buttons after Replay", await app.evaluate(`document.querySelectorAll("#body .map-layers button").length`), 11);
+      expectEqual("exceptions, console errors and failed requests of Replay", app.problems, []);
+    },
+  },
+  {
+    lane: "app",
+    name: "Replay marks no combat or loot that happened inside an instance, where no position is recorded",
+    async run(ctx) {
+      const s = ctx.site.instanced;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeInstanced(s.wow);
+      expectEqual("exporting the instance fixture", exportSite(ctx, s).code, 0);
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        await selectCharacter(app, INSTANCED.name);
+        await open(app, "map", /Elwynn Forest/);
+        await app.evaluate(`[...document.querySelectorAll("#body .rp-toggle")].find((b) => b.textContent.trim() === "Replay").click()`);
+        await app.until(`document.querySelector("#body .rp-host[data-state='ready']") && document.querySelector("#body .rp-readout").textContent !== ""`, "Replay shows the run", 15000);
+        await app.evaluate(`(() => { const s = document.querySelector("#body .rp-slider"); s.value = 1000; s.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+        await app.until(`Number(document.querySelector("#body .rp-over")?.dataset.points) > 1`, "the path drawn to the end of the run");
+        expectEqual("the marks of the run: a fight and a loot outside, one fight after, none for the fight and loot inside the instance", await app.evaluate(`Number(document.querySelector("#body .rp-over").dataset.marks)`), 3);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
+    name: "Replay follows the character picked in the app",
+    async run(ctx) {
+      const app = running(ctx);
+      const toggle = `[...document.querySelectorAll("#body .rp-toggle")].find((b) => b.textContent.trim() === "Replay")`;
+      const shownCharacter = `(() => { const s = document.querySelector("#body .rp-picks select[aria-label='Character']"); return s && s.selectedOptions[0].textContent.trim(); })()`;
+      await selectCharacter(app, TESTA);
+      await open(app, "map", /Elwynn Forest 2m 9s Westfall 2m 4s/);
+      await app.evaluate(`${toggle}.click()`);
+      await app.until(`document.querySelector("#body .rp-host[data-state='ready']") && document.querySelector("#body .rp-readout").textContent !== ""`, "Replay shows the run", 15000);
+      await app.evaluate(`[...document.querySelectorAll("#body .rp-modes button")].find((b) => b.textContent.trim() === "Run").click()`);
+      await app.until(`(${shownCharacter}) !== null`, "the character to pick in Run");
+      expectEqual("the character Replay shows for the character picked in the app", await app.evaluate(shownCharacter), TESTA.replace("-", " "));
+      await selectCharacter(app, PROBE);
+      await app.until(`document.querySelector("#body .rp-host[data-state='ready']") && document.querySelector("#body .rp-readout").textContent !== "" && (${shownCharacter}) === ${JSON.stringify(PROBE.replace("-", " "))}`, "Replay follows the character picked in the app", 15000);
+      await selectCharacter(app, TESTA);
+      await app.until(`(${shownCharacter}) === ${JSON.stringify(TESTA.replace("-", " "))}`, "Replay follows the character back", 15000);
+      await app.evaluate(`${toggle}.click()`);
+      await app.until(`document.querySelector("#body .rp-host").hidden`, "Replay closed");
       expectEqual("exceptions, console errors and failed requests of Replay", app.problems, []);
     },
   },
@@ -4410,7 +4458,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

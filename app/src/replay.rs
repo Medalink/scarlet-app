@@ -2,12 +2,14 @@
 //! the marks and the run figures the replay shows over it.
 
 use crate::commands::{blocking, with_store};
+use crate::layers::stays_through_zone;
 use crate::session_groups::{SessionMode, groups};
 use crate::store::{Row, Store};
 use serde::Serialize;
 use tauri::AppHandle;
 
-const MAX_POINTS: usize = 150_000;
+const POINT_BUDGET: usize = 200_000;
+const MARKS_PER_TRACK: usize = 5_000;
 const MARK_AGE_MS: i64 = 600_000;
 const SAME_DEATH_MS: i64 = 3_000;
 const MAP_SPAN: i64 = 10_000;
@@ -15,6 +17,14 @@ const MAP_SPAN: i64 = 10_000;
 #[derive(Serialize)]
 pub struct Replay {
     tracks: Vec<Track>,
+    /// Every character with points on the map, whether or not it was asked for.
+    present: Vec<Present>,
+}
+
+#[derive(Serialize)]
+pub struct Present {
+    character: String,
+    points: u64,
 }
 
 #[derive(Serialize)]
@@ -44,6 +54,12 @@ enum MarkKind {
     Level,
 }
 
+impl MarkKind {
+    fn rare(self) -> bool {
+        matches!(self, MarkKind::Death | MarkKind::Level)
+    }
+}
+
 #[derive(Serialize)]
 pub struct Mark {
     t: i64,
@@ -68,7 +84,7 @@ pub struct RunStat {
 
 struct Walk {
     ms: i64,
-    map: u32,
+    on: bool,
     x: i64,
     y: i64,
     facing: i8,
@@ -82,31 +98,51 @@ fn coord(v: i64) -> u16 {
     u16::try_from(v.clamp(0, MAP_SPAN)).unwrap_or(0)
 }
 
-fn walk_of(r: &Row) -> Option<Walk> {
-    let map = u32::try_from(int(&r.fields, 0)?).ok()?;
-    Some(Walk {
-        ms: r.ms,
-        map,
-        x: int(&r.fields, 1)?,
-        y: int(&r.fields, 2)?,
-        facing: int(&r.fields, 3)
-            .filter(|f| (0..16).contains(f))
-            .and_then(|f| i8::try_from(f).ok())
-            .unwrap_or(-1),
-    })
+fn on_map(walk: &mut Vec<Walk>, r: &Row, facing: i8) {
+    if let (Some(x), Some(y)) = (int(&r.fields, 1), int(&r.fields, 2)) {
+        walk.push(Walk {
+            ms: r.ms,
+            on: true,
+            x,
+            y,
+            facing,
+        });
+    }
 }
 
-fn point_at(walk: &[Walk], map: u32, ms: i64) -> Option<(i64, i64)> {
-    let at = walk.partition_point(|w| w.ms <= ms);
-    let w = walk.get(at.checked_sub(1)?)?;
-    (w.map == map && ms - w.ms <= MARK_AGE_MS).then_some((w.x, w.y))
+fn off_map(walk: &mut Vec<Walk>, ms: i64) {
+    if walk.last().is_none_or(|w| w.on) {
+        walk.push(Walk {
+            ms,
+            on: false,
+            x: 0,
+            y: 0,
+            facing: -1,
+        });
+    }
 }
 
 fn marks_of(map: u32, walk: &[Walk], lines: &[&Row]) -> Vec<Mark> {
     let mut marks = Vec::new();
     let mut last_death: Option<i64> = None;
+    let mut seen = 0;
+    let mut here: Option<&Walk> = None;
     for (i, r) in lines.iter().enumerate() {
+        while let Some(w) = walk.get(seen).filter(|w| w.ms <= r.ms) {
+            here = Some(w);
+            seen += 1;
+        }
         let kind = match r.code.as_str() {
+            "S" => {
+                here = None;
+                continue;
+            }
+            "Z" => {
+                if !stays_through_zone(map, &r.fields) {
+                    here = None;
+                }
+                continue;
+            }
             "F" if r.fields.first().is_some_and(|f| f == "1") => MarkKind::Combat,
             "O" => MarkKind::Loot,
             "L" => MarkKind::Level,
@@ -115,6 +151,10 @@ fn marks_of(map: u32, walk: &[Walk], lines: &[&Row]) -> Vec<Mark> {
                 MarkKind::Death
             }
             _ => continue,
+        };
+        let standing = || {
+            here.filter(|w| w.on && r.ms - w.ms <= MARK_AGE_MS)
+                .map(|w| (w.x, w.y))
         };
         let at = if kind == MarkKind::Death {
             let spot = lines
@@ -131,10 +171,10 @@ fn marks_of(map: u32, walk: &[Walk], lines: &[&Row]) -> Vec<Mark> {
                 });
             match spot {
                 Some((m, x, y)) => (m == map).then_some((x, y)),
-                None => point_at(walk, map, r.ms),
+                None => standing(),
             }
         } else {
-            point_at(walk, map, r.ms)
+            standing()
         };
         if let Some((x, y)) = at {
             marks.push(Mark {
@@ -146,6 +186,22 @@ fn marks_of(map: u32, walk: &[Walk], lines: &[&Row]) -> Vec<Mark> {
         }
     }
     marks
+}
+
+fn cap_marks(marks: &mut Vec<Mark>) {
+    if marks.len() <= MARKS_PER_TRACK {
+        return;
+    }
+    let rare = marks.iter().filter(|m| m.kind.rare()).count();
+    let room = MARKS_PER_TRACK.saturating_sub(rare).max(1);
+    let stride = (marks.len() - rare).div_ceil(room);
+    let mut seen = 0;
+    marks.retain(|m| {
+        m.kind.rare() || {
+            seen += 1;
+            (seen - 1) % stride == 0
+        }
+    });
 }
 
 fn levels_of(lines: &[&Row], first: i64) -> Vec<(i64, u32)> {
@@ -210,10 +266,14 @@ fn run_stats(st: &Store, ch: u32, t: &[i64], lines: &[&Row]) -> Vec<RunStat> {
     runs
 }
 
-fn cuts_of(lines: &[&Row]) -> Vec<i64> {
+fn cuts_of(map: u32, lines: &[&Row]) -> Vec<i64> {
     lines
         .iter()
-        .filter(|r| matches!(r.code.as_str(), "S" | "TE" | "T"))
+        .filter(|r| match r.code.as_str() {
+            "S" | "TE" | "T" => true,
+            "Z" => !stays_through_zone(map, &r.fields),
+            _ => false,
+        })
         .map(|r| r.ms)
         .collect()
 }
@@ -227,20 +287,20 @@ fn thin<T>(v: &mut Vec<T>, stride: usize) {
 }
 
 fn track(st: &Store, ch: u32, map: u32, walk: &[Walk], lines: &[&Row]) -> Option<Track> {
-    let cuts = cuts_of(lines);
+    let cuts = cuts_of(map, lines);
     let mut t = Vec::new();
     let mut x = Vec::new();
     let mut y = Vec::new();
     let mut facing = Vec::new();
     let mut breaks = Vec::new();
-    for (i, w) in walk.iter().enumerate().filter(|(_, w)| w.map == map) {
+    for (i, w) in walk.iter().enumerate().filter(|(_, w)| w.on) {
         if let Some(prev) = i.checked_sub(1).and_then(|p| walk.get(p))
             && !t.is_empty()
         {
             let cut = cuts
                 .get(cuts.partition_point(|&c| c <= prev.ms))
                 .is_some_and(|&c| c <= w.ms);
-            if cut || prev.map != map {
+            if cut || !prev.on {
                 breaks.push(u32::try_from(t.len()).ok()?);
             }
         }
@@ -252,22 +312,10 @@ fn track(st: &Store, ch: u32, map: u32, walk: &[Walk], lines: &[&Row]) -> Option
     if t.is_empty() {
         return None;
     }
-    let marks = marks_of(map, walk, lines);
+    let mut marks = marks_of(map, walk, lines);
+    cap_marks(&mut marks);
     let sessions = run_stats(st, ch, &t, lines);
     let levels = levels_of(lines, t[0]);
-    if t.len() > MAX_POINTS {
-        let stride = t.len().div_ceil(MAX_POINTS);
-        thin(&mut t, stride);
-        thin(&mut x, stride);
-        thin(&mut y, stride);
-        thin(&mut facing, stride);
-        breaks = breaks
-            .iter()
-            .filter_map(|&b| u32::try_from((b as usize).div_ceil(stride)).ok())
-            .collect();
-        breaks.dedup();
-        breaks.retain(|&b| b > 0 && (b as usize) < t.len());
-    }
     let class_file = lines
         .iter()
         .find(|r| r.code == "S")
@@ -287,49 +335,93 @@ fn track(st: &Store, ch: u32, map: u32, walk: &[Walk], lines: &[&Row]) -> Option
     })
 }
 
-/// The tracks of `chars` (every character when empty) that have points on `map`.
+impl Track {
+    fn thin(&mut self, stride: usize) {
+        thin(&mut self.t, stride);
+        thin(&mut self.x, stride);
+        thin(&mut self.y, stride);
+        thin(&mut self.facing, stride);
+        let count = self.t.len();
+        self.breaks = self
+            .breaks
+            .iter()
+            .filter_map(|&b| u32::try_from((b as usize).div_ceil(stride)).ok())
+            .filter(|&b| b > 0 && (b as usize) < count)
+            .collect();
+        self.breaks.dedup();
+    }
+}
+
+fn share_budget(tracks: &mut [Track]) {
+    let total: usize = tracks.iter().map(|t| t.t.len()).sum();
+    if total <= POINT_BUDGET {
+        return;
+    }
+    let stride = total.div_ceil(POINT_BUDGET);
+    for t in tracks {
+        t.thin(stride);
+    }
+}
+
+/// The tracks of `chars` that have points on `map`, and who has points there at all.
 pub fn collect(st: &Store, map: u32, chars: &[String]) -> Replay {
     let count = st.chars.len();
-    let mut want = vec![chars.is_empty(); count];
+    let mut want = vec![false; count];
     for name in chars {
         if let Some(slot) = st.char_index(name).and_then(|c| want.get_mut(c as usize)) {
             *slot = true;
         }
     }
+    let on = map.to_string();
+    let mut points = vec![0u64; count];
     let mut walks: Vec<Vec<Walk>> = (0..count).map(|_| Vec::new()).collect();
-    for r in &st.paths {
-        if let Some(own) = want
-            .get(r.ch as usize)
-            .filter(|w| **w)
-            .and(walks.get_mut(r.ch as usize))
-            && let Some(w) = walk_of(r)
-        {
-            own.push(w);
+    for (r, &facing) in st.paths.iter().zip(&st.path_facing) {
+        let ch = r.ch as usize;
+        let here = r.fields.first() == Some(&on);
+        if let Some(n) = points.get_mut(ch).filter(|_| here) {
+            *n += 1;
+        }
+        if let Some(own) = walks.get_mut(ch).filter(|_| want.get(ch) == Some(&true)) {
+            if here {
+                on_map(own, r, facing);
+            } else {
+                off_map(own, r.ms);
+            }
         }
     }
     let mut lines: Vec<Vec<&Row>> = (0..count).map(|_| Vec::new()).collect();
     for r in &st.events {
-        if matches!(
-            r.code.as_str(),
-            "S" | "TE" | "T" | "F" | "O" | "D" | "DL" | "L" | "K" | "X" | "M"
-        ) && let Some(own) = want
-            .get(r.ch as usize)
-            .filter(|w| **w)
-            .and(lines.get_mut(r.ch as usize))
+        if let Some(own) = lines
+            .get_mut(r.ch as usize)
+            .filter(|_| want.get(r.ch as usize) == Some(&true))
+            && matches!(
+                r.code.as_str(),
+                "S" | "Z" | "TE" | "T" | "F" | "O" | "D" | "DL" | "L" | "K" | "X" | "M"
+            )
         {
             own.push(r);
         }
     }
-    let tracks = walks
+    let mut tracks: Vec<Track> = walks
         .iter()
         .zip(&lines)
         .enumerate()
         .filter_map(|(ch, (walk, lines))| track(st, u32::try_from(ch).ok()?, map, walk, lines))
         .collect();
-    Replay { tracks }
+    share_budget(&mut tracks);
+    let present = points
+        .iter()
+        .enumerate()
+        .filter(|&(_, &n)| n > 0)
+        .map(|(ch, &points)| Present {
+            character: st.chars.get(ch).cloned().unwrap_or_default(),
+            points,
+        })
+        .collect();
+    Replay { tracks, present }
 }
 
-/// Every point the characters recorded on `map`; `chars` empty means every character.
+/// The points the characters `chars` recorded on `map`, and every character that has points there.
 #[tauri::command]
 pub async fn map_replay(app: AppHandle, map: u32, chars: Vec<String>) -> Replay {
     blocking(move || with_store(&app, |st| collect(st, map, &chars))).await

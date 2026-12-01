@@ -59,6 +59,11 @@ pub struct Feed {
     deaths: scarlet::events::Deaths,
 }
 
+/// Whether a character last seen on map `here` is still there after a `Z` line (`f` its fields): a `Z` that names another map ends it.
+pub fn stays_through_zone(here: u32, f: &[String]) -> bool {
+    map_id(f, 0) == Some(here)
+}
+
 fn int(f: &[String], i: usize) -> Option<i32> {
     f.get(i)?.parse::<f64>().ok().map(|v| v.round() as i32)
 }
@@ -104,7 +109,7 @@ impl Feed {
                 {
                     self.at(out, m).zone = zone.to_string();
                 }
-                if self.here.is_some_and(|(h, _)| Some(h) != map) {
+                if self.here.is_some_and(|(h, _)| !stays_through_zone(h, f)) {
                     self.here = None;
                 }
             }

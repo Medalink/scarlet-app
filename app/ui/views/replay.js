@@ -12,12 +12,49 @@ const ROUTE = "#ff2d55";
 const MAX_DRAW = 8000;
 const MAX_COMPARE = 6;
 const STEP_MS = 400;
-const STEPS = 20;
 const DAY = 86_400_000;
 
-const S = { map: null, mode: "run", who: null, run: null, lo: null, hi: null, from: "", to: "", picks: [], a: null, b: null, speed: 60, frac: 1, playing: false };
+const S = { map: null, ch: undefined, mode: "run", who: null, run: null, lo: null, hi: null, from: "", to: "", picks: [], ca: null, cb: null, a: null, b: null, speed: 60, frac: 1, playing: false };
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const cache = { store: null, maps: new Map() };
+
+function cacheFor(map) {
+  if (cache.store !== state.store) {
+    cache.store = state.store;
+    cache.maps.clear();
+  }
+  let m = cache.maps.get(map);
+  if (!m) {
+    m = { present: null, head: null, tracks: new Map(), asks: new Map() };
+    cache.maps.set(map, m);
+  }
+  return m;
+}
+
+function fetchTracks(map, names) {
+  const m = cacheFor(map);
+  const need = names.filter((n) => !m.tracks.has(n) && !m.asks.has(n));
+  if (need.length || !m.head) {
+    const p = invoke("map_replay", { map, chars: need })
+      .then((got) => {
+        m.present = got.present;
+        for (const n of need) m.tracks.set(n, null);
+        for (const tr of got.tracks) m.tracks.set(tr.character, tr);
+      })
+      .catch((e) => {
+        if (m.head === p) m.head = null;
+        throw e;
+      })
+      .finally(() => {
+        for (const n of need) m.asks.delete(n);
+      });
+    for (const n of need) m.asks.set(n, p);
+    m.head ??= p;
+  }
+  return Promise.all([m.head, ...names.map((n) => m.asks.get(n))]).then(() => m);
+}
 
 function lower(a, v) {
   let lo = 0, hi = a.length;
@@ -52,10 +89,11 @@ function runsOf(tr) {
 }
 
 export function createReplay(bridge) {
-  let tracks = null;
-  let loaded = null;
+  let data = null;
+  let shown = null;
   let token = 0;
-  let proj = null;
+  let asking = 0;
+  let proj = new Map();
   let projAsp = 0;
   let pane2 = null;
   let raf = 0, tick = 0, last = 0;
@@ -74,10 +112,10 @@ export function createReplay(bridge) {
     const b = el("button", "", label);
     b.type = "button";
     b.dataset.mode = key;
-    b.onclick = () => {
+    b.onclick = async () => {
       if (S.mode === key) return;
       S.mode = key;
-      layout();
+      if (await want()) layout();
     };
     modeSeg.appendChild(b);
   }
@@ -136,7 +174,7 @@ export function createReplay(bridge) {
     play.setAttribute("aria-pressed", String(on));
     if (!on) return;
     if (S.frac >= 1) S.frac = 0;
-    if (reduced()) tick = setInterval(() => step(1 / STEPS), STEP_MS);
+    if (reduced()) tick = setInterval(() => step((S.speed * STEP_MS) / span()), STEP_MS);
     else {
       last = performance.now();
       raf = requestAnimationFrame(loop);
@@ -157,9 +195,12 @@ export function createReplay(bridge) {
 
   function ensureProj() {
     const asp = bridge.asp();
-    if (!tracks || (proj && projAsp === asp)) return;
-    projAsp = asp;
-    proj = tracks.map((tr) => {
+    if (asp !== projAsp) {
+      proj = new Map();
+      projAsp = asp;
+    }
+    for (const [name, tr] of data?.tracks ?? []) {
+      if (!tr || proj.has(name)) continue;
       const px = new Float32Array(tr.x.length), py = new Float32Array(tr.y.length);
       for (let i = 0; i < px.length; i++) {
         px[i] = tr.x[i] / 100;
@@ -168,49 +209,65 @@ export function createReplay(bridge) {
       const mt = tr.marks.map((m) => m.t);
       const mx = tr.marks.map((m) => m.x / 100);
       const my = tr.marks.map((m) => (m.y / 100) * asp);
-      return { tr, px, py, mt, mx, my };
-    });
+      proj.set(name, { tr, px, py, mt, mx, my });
+    }
   }
 
-  const byName = (n) => proj?.find((p) => p.tr.character === n);
-  const biggest = () => proj?.reduce((a, p) => (!a || p.tr.t.length > a.tr.t.length ? p : a), null);
-  const single = () => byName(S.who) ?? biggest();
-  const runKey = (name, from) => `${name}|${from}`;
-  function runOf(k) {
-    for (const p of proj ?? []) for (const r of runsOf(p.tr)) if (runKey(p.tr.character, r.from) === k) return { p, r };
-    return null;
+  const present = () => data?.present ?? [];
+  const byName = (n) => proj.get(n);
+  const single = () => byName(S.who);
+  const runOf = (name, from) => {
+    const p = byName(name);
+    const r = p && runsOf(p.tr).find((x) => x.from === from);
+    return r ? { p, r } : null;
+  };
+  const wanted = () => (S.mode === "compare" ? S.picks : S.mode === "side" ? [S.ca, S.cb] : [S.who]).filter(Boolean);
+
+  function choose(rows = present()) {
+    const names = rows.map((q) => q.character);
+    const biggest = [...rows].sort((p, q) => q.points - p.points);
+    if (!names.includes(S.who)) S.who = names.includes(state.ch) ? state.ch : (biggest[0]?.character ?? null);
+    S.picks = S.picks.filter((n) => names.includes(n));
+    if (S.picks.length < 2) S.picks = biggest.slice(0, MAX_COMPARE).map((q) => q.character);
+    if (!names.includes(S.ca)) S.ca = S.who;
+    if (!names.includes(S.cb)) S.cb = S.ca;
   }
-  function allRuns() {
-    return (proj ?? []).flatMap((p) => runsOf(p.tr).map((r) => ({ p, r }))).sort((x, y) => y.r.from - x.r.from);
+
+  async function want() {
+    const mine = ++asking;
+    const here = data;
+    if (!here) return false;
+    choose();
+    await fetchTracks(bridge.map(), wanted()).catch(() => null);
+    return mine === asking && here === data;
   }
 
   function fixState() {
     ensureProj();
-    if (!proj?.length) return;
-    if (!byName(S.who)) S.who = (byName(state.ch) ?? biggest()).tr.character;
     const p = byName(S.who);
-    const runs = runsOf(p.tr);
-    if (!runs.some((r) => r.from === S.run)) S.run = runs[0].from;
-    const lvls = levelList(p.tr);
-    if (!lvls.includes(S.lo) || !lvls.includes(S.hi)) {
-      S.lo = lvls[0] ?? null;
-      S.hi = lvls[lvls.length - 1] ?? null;
+    if (p) {
+      const runs = runsOf(p.tr);
+      if (!runs.some((r) => r.from === S.run)) S.run = runs[0].from;
+      const lvls = levelList(p.tr);
+      if (!lvls.includes(S.lo) || !lvls.includes(S.hi)) {
+        S.lo = lvls[0] ?? null;
+        S.hi = lvls[lvls.length - 1] ?? null;
+      }
+      if (!S.from || !S.to) {
+        S.from = dayKey(p.tr.t[0]);
+        S.to = dayKey(p.tr.t[p.tr.t.length - 1]);
+      }
     }
-    if (!S.from || !S.to) {
-      S.from = dayKey(p.tr.t[0]);
-      S.to = dayKey(p.tr.t[p.tr.t.length - 1]);
-    }
-    S.picks = S.picks.filter((n) => byName(n));
-    if (S.picks.length < 2) S.picks = [...proj].sort((a, b) => b.tr.t.length - a.tr.t.length).slice(0, MAX_COMPARE).map((q) => q.tr.character);
-    const all = allRuns();
-    if (!runOf(S.a)) S.a = all[0] && runKey(all[0].p.tr.character, all[0].r.from);
-    if (!runOf(S.b)) S.b = all[1] ? runKey(all[1].p.tr.character, all[1].r.from) : S.a;
+    const left = byName(S.ca), right = byName(S.cb);
+    const lr = left && runsOf(left.tr), rr = right && runsOf(right.tr);
+    if (lr && !lr.some((r) => r.from === S.a)) S.a = lr[0].from;
+    if (rr && !rr.some((r) => r.from === S.b)) S.b = (S.cb === S.ca ? rr.find((r) => r.from !== S.a) ?? rr[0] : rr[0]).from;
   }
   const levelList = (tr) => [...new Set(tr.levels.map((l) => l[1]))];
 
   function scene(frac) {
     ensureProj();
-    if (!proj?.length) return { panes: [], elapsed: 0 };
+    if (!proj.size) return { panes: [], elapsed: 0 };
     const one = (p, lo, hi, extra) => ({ p, lo, hi, T: lo + frac * (hi - lo), ...extra });
     if (S.mode === "compare") {
       const used = new Set();
@@ -223,7 +280,7 @@ export function createReplay(bridge) {
       return { panes: [{ entries }], elapsed: 0 };
     }
     if (S.mode === "side") {
-      const picked = [runOf(S.a), runOf(S.b)];
+      const picked = [runOf(S.ca, S.a), runOf(S.cb, S.b)];
       if (!picked[0] || !picked[1]) return { panes: [], elapsed: 0 };
       const longest = Math.max(...picked.map((x) => x.r.to - x.r.from), 1);
       const elapsed = frac * longest;
@@ -422,7 +479,7 @@ export function createReplay(bridge) {
   }
 
   function sizeTo(canvas) {
-    const w = canvas.clientWidth * devicePixelRatio, h = canvas.clientHeight * devicePixelRatio;
+    const w = Math.round(canvas.clientWidth * devicePixelRatio), h = Math.round(canvas.clientHeight * devicePixelRatio);
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
@@ -448,7 +505,7 @@ export function createReplay(bridge) {
   }
 
   function scrub() {
-    if (!tracks) return;
+    if (!data) return;
     const s = scene(S.frac);
     paintOver(over1, s.panes[0]);
     if (pane2) paintOver(pane2.over, s.panes[1]);
@@ -456,7 +513,7 @@ export function createReplay(bridge) {
   }
 
   function frame() {
-    if (!tracks) return;
+    if (!data) return;
     if (pane2 && bridge.view()) {
       sizeTo(pane2.canvas);
       const c = pane2.canvas.getContext("2d");
@@ -533,19 +590,25 @@ export function createReplay(bridge) {
     pickers.replaceChildren();
     key.replaceChildren();
     modeSeg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === S.mode)));
-    if (!proj?.length) return;
+    if (!present().length) return;
+    const people = present().map((q) => [q.character, displayName(q.character)]);
     const who = () => {
-      if (proj.length < 2) return;
-      pickers.appendChild(select("Character", proj.map((p) => [p.tr.character, displayName(p.tr.character)]), S.who, (v) => {
+      if (people.length < 2) return;
+      pickers.appendChild(select("Character", people, S.who, async (v) => {
         S.who = v;
         S.run = null;
         S.lo = null;
         S.from = "";
+        if (!(await want())) return;
         changed();
         buildPickers();
       }));
     };
     const p = single();
+    if (!p && S.mode !== "compare" && S.mode !== "side") {
+      who();
+      return;
+    }
     if (S.mode === "run") {
       who();
       pickers.appendChild(select("Run", runsOf(p.tr).map((r) => [r.from, `${dayTime(r.from)} · ${dur(r.seconds)}`]), S.run, (v) => {
@@ -578,17 +641,18 @@ export function createReplay(bridge) {
         pickers.appendChild(field(label, input));
       }
     } else if (S.mode === "compare") {
-      if (proj.length < 2) pickers.appendChild(elText("div", "rp-note", "Compare needs two characters with points on this map."));
-      for (const q of proj) {
-        const b = elText("button", "rp-chip", displayName(q.tr.character));
+      if (present().length < 2) pickers.appendChild(elText("div", "rp-note", "Compare needs two characters with points on this map."));
+      for (const [name] of people) {
+        const b = elText("button", "rp-chip", displayName(name));
         b.type = "button";
-        b.dataset.character = q.tr.character;
-        b.setAttribute("aria-pressed", String(S.picks.includes(q.tr.character)));
-        b.onclick = () => {
-          const on = S.picks.includes(q.tr.character);
+        b.dataset.character = name;
+        b.setAttribute("aria-pressed", String(S.picks.includes(name)));
+        b.onclick = async () => {
+          const on = S.picks.includes(name);
           if (on ? S.picks.length <= 2 : S.picks.length >= MAX_COMPARE) return;
-          S.picks = on ? S.picks.filter((n) => n !== q.tr.character) : [...S.picks, q.tr.character];
+          S.picks = on ? S.picks.filter((n) => n !== name) : [...S.picks, name];
           b.setAttribute("aria-pressed", String(!on));
+          if (!(await want())) return;
           buildKey();
           changed();
         };
@@ -596,15 +660,21 @@ export function createReplay(bridge) {
       }
       buildKey();
     } else {
-      const rows = allRuns().map(({ p: q, r }) => [runKey(q.tr.character, r.from), `${displayName(q.tr.character)} · ${dayTime(r.from)} · ${dur(r.seconds)}`]);
-      pickers.appendChild(select("Left run", rows, S.a, (v) => {
-        S.a = v;
-        changed();
-      }));
-      pickers.appendChild(select("Right run", rows, S.b, (v) => {
-        S.b = v;
-        changed();
-      }));
+      for (const [side, character, run] of [["Left", "ca", "a"], ["Right", "cb", "b"]]) {
+        if (people.length > 1)
+          pickers.appendChild(select(`${side} character`, people, S[character], async (v) => {
+            S[character] = v;
+            S[run] = null;
+            if (!(await want())) return;
+            changed();
+            buildPickers();
+          }));
+        const q = byName(S[character]);
+        if (q) pickers.appendChild(select(`${side} run`, runsOf(q.tr).map((r) => [r.from, `${dayTime(r.from)} · ${dur(r.seconds)}`]), S[run], (v) => {
+          S[run] = Number(v);
+          changed();
+        }));
+      }
     }
   }
 
@@ -648,7 +718,7 @@ export function createReplay(bridge) {
   function layout() {
     setPlaying(false);
     fixState();
-    const wantSide = S.mode === "side" && proj?.length;
+    const wantSide = S.mode === "side" && proj.size;
     bridge.panes.classList.toggle("rp-side", !!wantSide);
     if (wantSide && !pane2) {
       const stage = el("div", "map-stage rp-pane2");
@@ -665,43 +735,57 @@ export function createReplay(bridge) {
     buildPickers();
     host.dataset.mode = S.mode;
     refresh();
-    requestAnimationFrame(() => requestAnimationFrame(() => tracks && changed()));
+    const mine = token;
+    requestAnimationFrame(() => requestAnimationFrame(() => mine === token && data && changed()));
   }
 
-  async function sync() {
+  async function prepare() {
     const map = bridge.map();
-    if (map === loaded) {
-      proj && ensureProj();
-      return;
-    }
-    loaded = map;
-    if (S.map !== map) Object.assign(S, { map, run: null, lo: null, hi: null, from: "", to: "" });
-    tracks = null;
-    proj = null;
-    host.dataset.state = "loading";
-    paintOver(over1, null);
-    if (pane2) paintOver(pane2.over, null);
     const mine = ++token;
-    const got = await invoke("map_replay", { map, chars: [] }).catch(() => null);
-    if (mine !== token) return;
-    tracks = got?.tracks ?? [];
-    proj = null;
-    ensureProj();
-    host.dataset.state = tracks.length ? "ready" : "empty";
-    if (!tracks.length) {
-      pickers.replaceChildren(elText("div", "rp-note", "No points recorded on this map."));
-      readout.textContent = "";
-      key.replaceChildren();
-      stats.replaceChildren();
-      bridge.panes.classList.remove("rp-side");
-      if (pane2) {
-        pane2.stage.remove();
-        pane2 = null;
-      }
+    if (S.ch !== state.ch) Object.assign(S, { ch: state.ch, who: null, run: null, lo: null, hi: null, from: "", to: "", ca: null, cb: null, a: null, b: null });
+    if (S.map !== map) Object.assign(S, { map, run: null, lo: null, hi: null, from: "", to: "", ca: null, cb: null, a: null, b: null });
+    if (shown !== map || !data) {
+      data = null;
+      shown = null;
+      host.dataset.state = "loading";
       paintOver(over1, null);
-      return;
+      if (pane2) paintOver(pane2.over, null);
     }
-    layout();
+    let m = null;
+    try {
+      const guess = wanted();
+      if (!guess.length && state.ch) guess.push(state.ch);
+      m = await fetchTracks(map, guess);
+      choose(m.present);
+      m = await fetchTracks(map, wanted());
+    } catch {
+      m = null;
+    }
+    if (mine !== token) return null;
+    return () => {
+      if (mine !== token) return;
+      const same = shown === map && data !== null;
+      if (!same) data = m?.present.length ? m : null;
+      shown = map;
+      ensureProj();
+      if (same) return;
+      if (!data) {
+        host.dataset.state = "empty";
+        pickers.replaceChildren(elText("div", "rp-note", "No points recorded on this map."));
+        readout.textContent = "";
+        key.replaceChildren();
+        stats.replaceChildren();
+        bridge.panes.classList.remove("rp-side");
+        if (pane2) {
+          pane2.stage.remove();
+          pane2 = null;
+        }
+        paintOver(over1, null);
+        return;
+      }
+      host.dataset.state = "ready";
+      layout();
+    };
   }
 
   function stop() {
@@ -717,5 +801,5 @@ export function createReplay(bridge) {
     delete host.dataset.mode;
   }
 
-  return { sync, frame, bounds, stop };
+  return { prepare, frame, bounds, stop };
 }
