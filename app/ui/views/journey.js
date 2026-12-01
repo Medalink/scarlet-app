@@ -7,6 +7,8 @@ import { surveyArt, restyle } from "./mapart.js";
 
 const STOP_MS = 2500;
 const BARE_MS = 1200;
+const BEAT_MS = 400;
+const MERGE_MS = 5000;
 const START_MS = 700;
 const STEP_MS = 400;
 const TRAIL_SECS = 45;
@@ -133,6 +135,15 @@ async function loadArt(map, openmap) {
 function play(root, data) {
   const D = flatten(data);
   const stops = data.stops.map((s) => ({ ...s, at: indexAt(D, s.ms) }));
+  const full = (s) => Boolean(s.file) || s.moment === "lv";
+  const lead = [];
+  const tail = [];
+  stops.forEach((s, i) => {
+    const joins = i > 0 && !full(s) && !full(stops[i - 1]) && s.ms - stops[i - 1].ms <= MERGE_MS;
+    lead.push(joins ? lead[i - 1] : i);
+    tail[lead[i]] = i;
+  });
+  const cards = new Set(lead).size;
   const levels = data.levels;
   const rate = Math.max(MIN_RATE, D.n / TRAIL_SECS);
   const mq = matchMedia("(prefers-reduced-motion: reduce)");
@@ -369,14 +380,16 @@ function play(root, data) {
     const s = stops[i];
     mode = "stop";
     shown = i;
-    next = i + 1;
-    seen.push(i);
-    hold = s.file ? STOP_MS : BARE_MS;
+    next = tail[i] + 1;
+    for (let k = i; k < next; k++) seen.push(k);
+    hold = s.file ? STOP_MS : s.moment === "lv" ? BARE_MS : BEAT_MS;
     const token = ++shotToken;
-    capLabel.textContent = s.label;
+    const label = next - i > 1 ? `${s.label} and ${next - i - 1} more` : s.label;
+    capLabel.textContent = label;
     capMeta.textContent = `${MOMENT_NAMES[s.moment] ?? "Moment"}, ${dayTime(s.ms)}`;
-    live.textContent = `${MOMENT_NAMES[s.moment] ?? "Moment"}: ${s.label}`;
+    live.textContent = `${MOMENT_NAMES[s.moment] ?? "Moment"}: ${label}`;
     stopEl.classList.remove("has-shot");
+    stopEl.classList.toggle("beat", !full(s));
     stopEl.classList.add("on");
     const ahead = stops.slice(i + 1).find((o) => o.file)?.file;
     release([s.file, ahead].filter(Boolean));
@@ -436,6 +449,7 @@ function play(root, data) {
     seq++;
     shotToken++;
     if (i < 0) return restart();
+    if (i >= 0 && i < stops.length) i = lead[i];
     if (i >= stops.length) {
       stopEl.classList.remove("on");
       pendingShot = false;
@@ -589,6 +603,7 @@ function play(root, data) {
     put("speed", String(SPEEDS[speed]));
     put("shot", stopEl.classList.contains("has-shot") && stopEl.classList.contains("on") ? "1" : "0");
     put("stops", String(stops.length));
+    put("cards", String(cards));
     const done = mode === "done";
     const label = done ? "Replay (Space)" : playing ? "Pause (Space)" : "Play (Space)";
     if (playBtn.title !== label) {

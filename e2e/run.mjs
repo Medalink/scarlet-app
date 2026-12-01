@@ -3127,11 +3127,12 @@ const CHECKS = [
         await app.until(`${attr("state")} === "pause"`, "Space pauses on the level-up");
         expectEqual("the stop stays up while paused", await app.evaluate(atStop(0, "1")), true);
         await app.screenshot(path.join(ctx.dir, "journey-stop-level.png"));
+        await app.evaluate(key("ArrowRight"));
+        await app.until(`${atStop(1, "0")} && ${attr("state")} === "pause"`, "the right arrow steps on to the death, which has no picture");
+        expectEqual("the number of cards", await app.evaluate(attr("cards")), "5");
+        expectMatch("the death's caption", await app.evaluate(`${J}.querySelector(".jy-cap").innerText.replace(/\\s+/g, " ")`), /^(Died|Killed by .+) Death, /);
         await app.evaluate(key(" "));
         await app.until(`${attr("state")} === "stop" || ${attr("state")} === "play"`, "Space plays on");
-        await app.until(`${attr("seen")} === "0 1"`, "the death comes next", 10000);
-        await app.until(atStop(1, "0"), "the death shows without a picture", 10000);
-        expectMatch("the death's caption", await app.evaluate(`${J}.querySelector(".jy-cap").innerText.replace(/\\s+/g, " ")`), /^(Died|Killed by .+) Death, /);
         await app.until(`${attr("zone")} === "Westfall" && ${attr("stop")} === "3" && ${attr("shot")} === "1"`, "the trail crosses into Westfall and the epic item shows its screenshot", 30000);
         expectEqual("stops seen so far, in order", await app.evaluate(attr("seen")), "0 1 2 3");
         expectEqual("stops that showed a picture so far", await app.evaluate(attr("pictured")), "0 2 3");

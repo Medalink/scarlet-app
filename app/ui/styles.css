@@ -2141,6 +2141,9 @@ a.dg-step:hover { color: var(--fg); text-decoration: underline; }
   transition: opacity var(--jy-ease) var(--ease-out), visibility 0s linear var(--jy-ease);
 }
 .jy-stop.on { opacity: 1; visibility: visible; transition-delay: 0s; }
+.jy-stop.beat { background: transparent; transition: opacity 120ms var(--ease-out), visibility 0s linear 120ms; }
+.jy-stop.beat .jy-fig { transition-duration: 120ms; }
+.jy-stop.beat.on { transition-delay: 0s; }
 .jy-fig { margin: 0; display: grid; justify-items: center; gap: 12px; transform: scale(0.97); transition: transform var(--jy-ease) var(--ease-out); }
 .jy-stop.on .jy-fig { transform: none; }
 .jy-shot { display: none; max-width: min(78vw, 1200px); max-height: calc(100vh - 360px); border: 1px solid var(--line2); border-radius: 3px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6); }
@@ -2164,5 +2167,5 @@ a.dg-step:hover { color: var(--fg); text-decoration: underline; }
 }
 @keyframes jy-out { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .jy-stop, .jy-fig { transition: none; }
+  .jy-stop, .jy-stop.beat, .jy-fig { transition: none; }
 }
