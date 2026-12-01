@@ -61,10 +61,10 @@ function contour(h, w, ht, cell, interval, width) {
 const edge = (mask, w, h) => {
   const soft = blur(mask, w, h, 1);
   const gy = gradient(soft, w, h, 1, 0), gx = gradient(soft, w, h, 1, 1);
-  return Float32Array.from(gx, (x, i) => clip(Math.sqrt(x * x + gy[i] * gy[i]) * 2.2, 0, 1));
+  return gx.map((x, i) => clip(Math.sqrt(x * x + gy[i] * gy[i]) * 2.2, 0, 1));
 };
 
-const floatMask = (m) => Float32Array.from(m);
+const floatMask = (m) => new Float32Array(m);
 
 const toBytes = (rgb) => {
   const out = new Uint8Array((rgb.length / 3) * 4);
@@ -100,9 +100,10 @@ function wallLines(g, cover) {
 }
 
 const landHeights = (g) => {
-  const land = [];
-  for (let i = 0; i < g.heights.length; i++) if (!g.water[i]) land.push(g.heights[i]);
-  return Float32Array.from(land);
+  const land = new Float32Array(g.heights.length);
+  let n = 0;
+  for (let i = 0; i < g.heights.length; i++) if (!g.water[i]) land[n++] = g.heights[i];
+  return land.subarray(0, n);
 };
 
 const landKeep = (g, keep, i) => {
@@ -143,7 +144,7 @@ function surveyTiles(g, keep, tone) {
   const minor = contour(calm, w, ht, cell, 10, 0.9), major = contour(calm, w, ht, cell, 50, 1.5);
   const shore = edge(floatMask(water), w, ht);
   const soft = blur(floatMask(water), w, ht, 1);
-  const shelf = Float32Array.from(depth, (d) => -clip(d, 0, 30));
+  const shelf = depth.map((d) => -clip(d, 0, 30));
   const bathy = contour(shelf, w, ht, cell, 5, 0.9);
   const around = built ? blur(h, w, ht, roundHalfEven(60 / cell)) : null;
   const rgb = new Float32Array(n * 3);

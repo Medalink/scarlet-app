@@ -184,7 +184,9 @@ function mosaic(dir, map, win, areas) {
   }
   const bare = BARE_BASE.get(map);
   if (bare !== undefined) {
-    const land = open(Uint8Array.from(out.height, (z) => (z >= bare ? 1 : 0)), hw, hh, 5);
+    const above = new Uint8Array(out.height.length);
+    for (let k = 0; k < above.length; k++) above[k] = out.height[k] >= bare ? 1 : 0;
+    const land = open(above, hw, hh, 5);
     for (let k = 0; k < land.length; k++) if (!land[k]) out.height[k] = NO_GROUND;
   }
   for (const [j, i] of missing) {
@@ -200,7 +202,7 @@ function fromTiles(dir, frame, width, height, withBuildings, areas) {
   const hx = win.tx0 * TILE_GRID, hy = win.ty0 * TILE_GRID;
   const heights = resample(m.height, m.hw, m.hh, [x0 - hx, y0 - hy, x1 - hx, y1 - hy], width, height);
   const half = [(x0 - 0.5) / 2 - win.tx0 * 128, (y0 - 0.5) / 2 - win.ty0 * 128, (x1 - 0.5) / 2 - win.tx0 * 128, (y1 - 0.5) / 2 - win.ty0 * 128];
-  const wetCells = Float32Array.from(m.level, (v) => (Number.isFinite(v) ? 1 : 0));
+  const wetCells = m.level.map((v) => (Number.isFinite(v) ? 1 : 0));
   const wet = resample(wetCells, m.lw, m.lh, half, width, height, BILINEAR);
   const lvl = resample(fillNan(m.level, m.lw, m.lh), m.lw, m.lh, half, width, height, BILINEAR);
   const water = new Uint8Array(width * height);

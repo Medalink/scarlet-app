@@ -146,9 +146,9 @@ export function resample(src, sw, sh, box4, ow, oh, filter = BICUBIC) {
 
 /** Spread known values into NaN cells by averaging their four neighbours, a fixed number of passes. */
 export function fillNan(a, w, h, passes = 24) {
-  let cur = Float32Array.from(a);
+  let cur = new Float32Array(a);
   for (let pass = 0; pass < passes; pass++) {
-    const next = Float32Array.from(cur);
+    const next = new Float32Array(cur);
     let left = 0;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
@@ -173,7 +173,7 @@ export function fillNan(a, w, h, passes = 24) {
 /** Linear-interpolated percentile (0 to 100) of the values, as numpy computes it. */
 export function percentile(values, p) {
   if (!values.length) return 0;
-  const sorted = Float32Array.from(values).sort();
+  const sorted = new Float32Array(values).sort();
   const at = ((sorted.length - 1) * p) / 100;
   const lo = Math.floor(at);
   const hi = Math.min(lo + 1, sorted.length - 1);
