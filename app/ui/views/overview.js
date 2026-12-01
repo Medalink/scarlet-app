@@ -94,7 +94,7 @@ export async function identityHtml(name) {
 function header(ov, name) {
   const color = CLASS_COLOR[ov.class] || "#ff2d55";
   const identity = identityOf(ov);
-  const bits =[identity, ov.faction, ov.zone ? `in ${ov.zone}` : "", ov.played ? `${playTime(ov.played)} played` : ""].filter(Boolean);
+  const bits = [identity, ov.faction, ov.zone ? `in ${ov.zone}` : "", ov.played ? `${playTime(ov.played)} played` : ""].filter(Boolean);
   const first = ov.sessions.length ? ov.sessions[ov.sessions.length - 1].t : 0;
   const since = first
     ? `Recorded since ${shortDay(first * 1000)}${ov.firstLevel > 1 ? `, from level ${ov.firstLevel}` : ""}`

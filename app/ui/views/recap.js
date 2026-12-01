@@ -111,7 +111,7 @@ function head(recap, paces, run, nav, onAll, onWeb, shots) {
     window.__nav("log");
   };
   actions.append(log, shareButton(() => recapSpec(recap, shots)));
-  const all =elText("button", "sc-btn quiet small", "All sessions");
+  const all = elText("button", "sc-btn quiet small", "All sessions");
   all.type = "button";
   all.onclick = onAll;
   actions.append(all);
