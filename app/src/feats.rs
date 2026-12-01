@@ -47,6 +47,19 @@ pub struct LocalFeat {
     progress: f64,
 }
 
+impl LocalFeat {
+    pub fn of(c: &featscore::Counted) -> Self {
+        Self {
+            key: c.feat.key,
+            tier: c.tier,
+            value: c.v,
+            next: c.next(),
+            left: c.left(),
+            progress: c.progress(),
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct LocalEntry {
     name: String,
@@ -172,18 +185,7 @@ fn local_entries(scored: Vec<(String, Scored)>, only: Option<&str>) -> Vec<Local
             score_max: scored.score_max(),
             tiers: scored.tier_counts(),
             closest: scored.closest(CLOSEST).iter().map(|c| c.feat.key).collect(),
-            feats: scored
-                .counted
-                .iter()
-                .map(|c| LocalFeat {
-                    key: c.feat.key,
-                    tier: c.tier,
-                    value: c.v,
-                    next: c.next(),
-                    left: c.left(),
-                    progress: c.progress(),
-                })
-                .collect(),
+            feats: scored.counted.iter().map(LocalFeat::of).collect(),
             class: scored.class,
             spec: scored.spec,
         })

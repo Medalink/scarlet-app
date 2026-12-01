@@ -59,6 +59,7 @@ const VIEWS = [
     never: /No characters recorded yet/,
   },
   { key: "characters", shows: /^(?=.*Last session)(?=.*Testa Fixture)(?=.*Probe Lane)/, never: /No characters recorded yet/ },
+  { key: "copilot", shows: /^(?=.*Testa Fixture)(?=.*Run time)(?=.*Run against your usual)(?=.*Closest feats)(?=.*Rested)(?=.*Instance locks Blackfathom Deeps)/, never: /No runs recorded yet|No instance locks|could not be drawn|undefined|NaN/ },
   { key: "feats", shows: FEATS_LOCAL, never: /No feats counted|Could not|refused|Copper|Silver|Legend\b|Poor/ },
   { key: "stats", shows: /^(?=.*Experience 1,605)(?=.*Kills 2)(?=.*Travel and time)(?=.*Experience over time)(?=.*Top spells cast Heroic Strike 1)(?=.*Moving and standing)(?=.*Time by zone)/, never: /No recorded time yet/ },
   { key: "activity", shows: /Busiest hour: (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2}:00 (AM|PM)/, never: /No play time recorded yet|events in an hour/ },
@@ -2085,6 +2086,83 @@ const CHECKS = [
       const drawn = await app.evaluate(`({ crests: document.querySelectorAll("#body .sc-crest svg").length, charts: document.querySelectorAll("#body svg.sc-svg").length, cmp: document.querySelectorAll("#body .sc-cmp").length, rings: document.querySelectorAll("#body .sc-ring svg").length, active: document.querySelector("#nav .item.active")?.dataset.key ?? null })`);
       expectEqual("the component sheet has no nav entry", drawn.active, null);
       if (drawn.crests < 19 || drawn.charts < 3 || drawn.cmp < 3 || drawn.rings < 1) throw mismatch("components on the sheet", "19 crests, 3 charts, 3 compare strips, a ring", JSON.stringify(drawn));
+    },
+  },
+  {
+    lane: "app",
+    name: "the Co-Pilot draws the character's run, feats and locks",
+    async run(ctx) {
+      const app = running(ctx);
+      await selectCharacter(app, TESTA);
+      await open(app, "copilot", /Run time/);
+      const page = await app.evaluate(`(() => ({
+        tiles: ${TILES}.map((t) => t[0]),
+        run: document.querySelectorAll("#body .cp-run").length,
+        ghost: document.querySelectorAll("#body .cp-ghost").length,
+        feats: document.querySelectorAll("#body .cp-feat").length,
+        open: [...document.querySelectorAll("#body .btn")].some((b) => b.textContent === "Open in its own window"),
+        title: document.querySelector("#pagetitle").textContent,
+      }))()`);
+      expectEqual("the Co-Pilot's first tile", page.tiles[0], "Run time");
+      expectEqual("the Co-Pilot has a run line", page.run, 1);
+      expectEqual("the Co-Pilot has a usual line", page.ghost, 1);
+      expectEqual("closest feats on the Co-Pilot", page.feats, 3);
+      expectEqual("the button for its own window", page.open, true);
+      await app.screenshot(path.join(ctx.dir, "copilot-testa.png"));
+    },
+  },
+  {
+    lane: "app",
+    name: "the Co-Pilot draws the run against the usual and says when a run has no gold",
+    async run(ctx) {
+      const app = await openGrind(ctx, "copilot", /Run time/);
+      await app.until(`document.querySelectorAll("#body .cp-run").length === 1 && document.querySelectorAll("#body .cp-ghost").length === 1`, "the run and the usual line");
+      const tiles = await app.evaluate(TILES);
+      expectEqual("tiles on the Co-Pilot", tiles.map((t) => t[0]).slice(0, 2), ["Run time", "Experience"]);
+      expectEqual("a Co-Pilot tile shows nothing blank", tiles.every((t) => t[2] !== ""), true);
+      const xp = await app.evaluate(`document.querySelector("#body .cp-run").getAttribute("d")`);
+      await app.evaluate(`[...document.querySelectorAll("#body .seg button")].find((b) => b.textContent === "Gold").click()`);
+      await app.until(`/No gold in this run yet/.test(${BODY})`, "the gold chart says this run has no gold");
+      await app.screenshot(path.join(ctx.dir, "copilot-grind-gold.png"));
+      await app.evaluate(`[...document.querySelectorAll("#body .seg button")].find((b) => b.textContent === "XP").click()`);
+      await app.until(`document.querySelector("#body .cp-run")?.getAttribute("d") === ${JSON.stringify(xp)}`, "the XP line comes back");
+      await app.viewport(380, 900);
+      await app.viewport(1280, 840);
+    },
+  },
+  {
+    lane: "app",
+    name: "the Co-Pilot stands alone at phone width and opens its own window once",
+    async run(ctx) {
+      const app = await openGrind(ctx, "copilot", /Run time/);
+      const windowLabels = () => app.evaluate(`(async () => { const { invoke } = await import("/bridge.js"); return invoke("plugin:window|is_maximized", { label: "copilot" }).then(() => true, () => false); })()`);
+      expectEqual("the Co-Pilot window before the click", await windowLabels(), false);
+      await app.evaluate(`[...document.querySelectorAll("#body .btn")].find((b) => b.textContent === "Open in its own window").click()`);
+      await app.until(`(async () => { const { invoke } = await import("/bridge.js"); return invoke("plugin:window|is_maximized", { label: "copilot" }).then(() => true, () => false); })()`, "the Co-Pilot window opens");
+      await app.evaluate(`(async () => { const { invoke } = await import("/bridge.js"); await invoke("open_copilot_window"); await invoke("plugin:window|close", { label: "copilot" }); })()`);
+      await app.until(`(async () => { const { invoke } = await import("/bridge.js"); return invoke("plugin:window|is_maximized", { label: "copilot" }).then(() => false, () => true); })()`, "the Co-Pilot window closes");
+      await app.viewport(440, 760);
+      await app.evaluate(`location.search = "?solo=1"`);
+      await app.until(`document.documentElement.dataset.solo === "1" && document.querySelectorAll("#body .cp-time").length === 1 && document.querySelectorAll("#body .cp-run").length === 1`, "the Co-Pilot draws alone");
+      const solo = await app.evaluate(`({
+        nav: getComputedStyle(document.querySelector("#nav")).display,
+        wide: Math.max(document.documentElement.scrollWidth - innerWidth, document.querySelector("#body").scrollWidth - document.querySelector("#body").clientWidth),
+        top: document.querySelectorAll("#body .switch").length,
+        button: [...document.querySelectorAll("#body .btn")].some((b) => b.textContent === "Open in its own window"),
+        close: getComputedStyle(document.querySelector("#win-close")).display,
+      })`);
+      expectEqual("the nav in the stand-alone Co-Pilot", solo.nav, "none");
+      expectEqual("sideways overflow in the stand-alone Co-Pilot", solo.wide <= 0, true);
+      expectEqual("the keep on top switch", solo.top, 1);
+      expectEqual("the open button in the stand-alone Co-Pilot", solo.button, false);
+      expectNoMatch("the window close button's display", solo.close, /^none$/);
+      await app.screenshot(path.join(ctx.dir, "copilot-solo.png"));
+      await app.viewport(360, 760);
+      await app.screenshot(path.join(ctx.dir, "copilot-solo-360.png"));
+      await app.viewport(1280, 840);
+      await app.evaluate(`location.search = ""`);
+      await booted(app);
+      await selectCharacter(app, GRIND.name);
     },
   },
   {

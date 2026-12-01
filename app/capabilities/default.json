@@ -1,7 +1,7 @@
 {
   "identifier": "default",
   "description": "Scarlet main window",
-  "windows": ["main"],
+  "windows": ["main", "copilot"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
@@ -54,6 +54,9 @@
     "allow-legacy",
     "allow-items",
     "allow-lifetime",
+    "allow-copilot",
+    "allow-open-copilot-window",
+    "allow-copilot-on-top",
     "allow-compress-export",
     "allow-compress-logs",
     "allow-toggle-watch",

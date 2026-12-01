@@ -8,6 +8,7 @@ import * as stats from "./views/stats.js";
 import * as activity from "./views/activity.js";
 import * as log from "./views/log.js";
 import * as sessions from "./views/sessions.js";
+import * as copilot from "./views/copilot.js";
 import * as map from "./views/map.js";
 import * as loot from "./views/loot.js";
 import * as professions from "./views/professions.js";
@@ -35,7 +36,11 @@ document.addEventListener(
   { capture: true, passive: true },
 );
 
+const SOLO = copilot.SOLO;
+if (SOLO) document.documentElement.dataset.solo = "1";
+
 const VIEWS = {
+  copilot: ["Co-Pilot", copilot],
   sessions: ["Sessions", sessions],
   feats: ["Feats", feats],
   character: ["Character", character],
@@ -56,13 +61,14 @@ const VIEWS = {
 };
 
 const NAV_GROUPS = [
-  ["Play", ["sessions", "feats"]],
+  ["Play", ["copilot", "sessions", "feats"]],
   ["Character", ["character", "legacy", "stats", "map", "loot", "professions", "dungeons"]],
   ["Account", ["characters", "items", "race", "activity", "log"]],
   ["System", ["data", "settings"]],
 ];
 
 const NAV_ICONS = {
+  copilot: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M7 15l3-3.4 2.6 2.2L17 9"/>',
   character: '<circle cx="12" cy="8" r="3.6"/><path d="M4.8 20c.7-4 3.5-6.1 7.2-6.1s6.5 2.1 7.2 6.1"/>',
   characters: '<circle cx="9" cy="8.4" r="3"/><circle cx="17" cy="9.4" r="2.4"/><path d="M3.4 19c.6-3.4 2.9-5.2 5.6-5.2s5 1.8 5.6 5.2M15.4 14.2c2.6-.2 4.5 1.3 5.2 4.2"/>',
   feats: '<path d="m12 3 7.2 3v5.6c0 4.3-3 7.6-7.2 9.4-4.2-1.8-7.2-5.1-7.2-9.4V6z"/>',
@@ -139,8 +145,8 @@ let rebuilt = false;
 
 function updateFoot() {
   const st = state.store;
-  if (!st) return;
-  const ev = `${num(st.events)} ${st.events === 1 ? "event" : "events"}`;
+  if (!st || SOLO) return;
+  const ev =`${num(st.events)} ${st.events === 1 ? "event" : "events"}`;
   const ch = `${st.chars.length} ${st.chars.length === 1 ? "character" : "characters"}`;
   const running = wowClients > 0 ? `<br><span class="foot-live" aria-hidden="true"></span>${wowClients} WoW ${wowClients === 1 ? "client" : "clients"} running` : "";
   const web = webLine ? `<button type="button" class="weblink" title="Settings, Website"><span class="sc-dot${webLine.linked ? "" : " off"}"></span> ${esc(webLine.text)}</button>` : "";
@@ -169,7 +175,7 @@ function setView() {
   const mine = ++navSeq;
   const run = navTail.then(async () => {
     if (mine !== navSeq) return;
-    const asked = (location.hash || "#sessions").slice(1);
+    const asked = SOLO ? "copilot" : (location.hash || "#sessions").slice(1);
     const route = resolveRoute(asked);
     if (route !== asked) history.replaceState(null, "", `#${route}`);
     const [key, ...rest] = route.split("/");
@@ -208,7 +214,7 @@ function setView() {
       return;
     }
     body.dataset.ready = "1";
-    if (mine === navSeq) invoke("save_view", { view: known(key) ? route : current });
+    if (mine === navSeq && !SOLO) invoke("save_view", { view: known(key) ? route : current });
   });
   navTail = run.catch(() => {});
   return run;
@@ -254,12 +260,12 @@ window.addEventListener("scarlet-track", (e) => {
 });
 
 async function boot() {
-  buildNav();
+  if (!SOLO) buildNav();
   const [info, , s] = await Promise.all([invoke("update_info"), loadState(), invoke("get_settings")]);
   showVersion(info);
   const resumed = s?.last_view ? resolveRoute(s.last_view) : "";
   if (!location.hash && known(routeKey(resumed))) history.replaceState(null, "", `#${resumed}`);
-  if (s && !s.setup_done) openSetup();
+  if (s && !s.setup_done && !SOLO) openSetup();
   await refreshCharSelector();
   headStats();
   $("#char").onchange = async (e) => {
@@ -289,8 +295,10 @@ async function boot() {
     const run = await invoke("take_wow_run").catch(() => null);
     if (run) location.hash = `sessions/${run.from}-${run.to}`;
   };
-  await listen("wow-run", openRun);
-  await openRun();
+  if (!SOLO) {
+    await listen("wow-run", openRun);
+    await openRun();
+  }
 
   // How many clients run: two for a player who dual boxes. Cheap, so it is asked every 5 s.
   const askClients = async () => {

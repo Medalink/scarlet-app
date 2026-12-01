@@ -685,7 +685,7 @@ function importedMod(ov) {
   return mod("w12 first last", `Imported from ${source}`, lines + dayRows + itemRows);
 }
 
-function lockRow(l) {
+export function lockRow(l) {
   const known = l.done != null && l.total != null && l.total > 0;
   const bar =
     known && l.total <= MAX_PIPS
