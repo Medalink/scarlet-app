@@ -2726,6 +2726,16 @@ const CHECKS = [
         fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
       const strip = `[...document.querySelectorAll("#body .recap-shots .shot")]`;
       const key = (name) => `document.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(name)}, bubbles: true, cancelable: true }))`;
+      const fullTone = `(() => {
+        const img = document.querySelector(".shot-box .shot-full");
+        if (!img?.complete || !img.naturalWidth) return "";
+        const probe = document.createElement("canvas");
+        probe.width = probe.height = 8;
+        const c = probe.getContext("2d", { willReadFrequently: true });
+        c.drawImage(img, 0, 0, 8, 8);
+        const [r, g, b] = c.getImageData(4, 4, 1, 1).data;
+        return ["r", "g", "b"][[r, g, b].indexOf(Math.max(r, g, b))];
+      })()`;
       const caption = `(document.querySelector(".shot-box .shot-cap")?.innerText ?? "")`;
       const scan = `(() => {
         const canvas = document.querySelector("#map-canvas");
@@ -2747,13 +2757,13 @@ const CHECKS = [
         await booted(app);
         await selectCharacter(app, SHOTS.name);
         await app.evaluate(`location.hash = "sessions/${from}-${to}"`);
-        await app.until(`${strip}.length === 5`, "the Recap's Moments strip shows five moments", 15000);
+        await app.until(`${strip}.length === 7`, "the Recap's Moments strip shows seven moments", 15000);
         expectEqual(
           "the Moments strip: moment, kind and file of each card",
           await app.evaluate(`${strip}.map((c) => [c.dataset.moment, c.dataset.kind, c.dataset.file ?? null])`),
-          [["lv", "shot", names[0]], ["bk", "shot", names[1]], ["pn", "pin", names[2]], ["pn", "pin", null], ["bk", "shot", names[3]]],
+          [["lv", "shot", names[0]], ["bk", "shot", names[1]], ["pn", "pin", names[2]], ["de", "shot", names[3]], ["ep", "shot", names[4]], ["pn", "pin", null], ["bk", "shot", names[5]]],
         );
-        await app.until(`(() => { const s = document.querySelector("#body .shot-strip"); s.scrollLeft = s.scrollWidth; return [...s.querySelectorAll("button.shot .shot-img")].every((i) => i.complete && i.naturalWidth > 0); })()`, "the four thumbnails load once the strip scrolls to them", 15000);
+        await app.until(`(() => { const s = document.querySelector("#body .shot-strip"); s.scrollLeft = s.scrollWidth; return [...s.querySelectorAll("button.shot .shot-img")].every((i) => i.complete && i.naturalWidth > 0); })()`, "the six thumbnails load once the strip scrolls to them", 15000);
         await app.evaluate(`document.querySelector("#body .shot-strip").scrollLeft = 0`);
         const tones = await app.evaluate(`(async () => {
           const out = [];
@@ -2767,8 +2777,8 @@ const CHECKS = [
           }
           return out;
         })()`);
-        expectEqual("the main colour of the JPEG, PNG, TGA and second PNG thumbnails", tones, ["b", "r", "g", "r"]);
-        expectEqual("the pin without a picture is text only", await app.evaluate(`${strip}[3].querySelector("img") === null && ${strip}[3].innerText.includes("Second spot")`), true);
+        expectEqual("the main colour of the JPEG, PNG, TGA, two neighbouring PNGs one second apart and last PNG thumbnails", tones, ["b", "r", "g", "g", "b", "r"]);
+        expectEqual("the pin without a picture is text only", await app.evaluate(`${strip}[5].querySelector("img") === null && ${strip}[5].innerText.includes("Second spot")`), true);
         expectEqual("the pin's note is on its card", await app.evaluate(`${strip}[2].innerText.includes("Boar farm spot")`), true);
         await app.until(`document.querySelectorAll("#body .moment.has-shot").length === 3`, "the level-up row and each boss-kill row get a thumbnail", 15000);
         await app.evaluate(`document.querySelector("#body .recap-shots").scrollIntoView({ block: "center" })`);
@@ -2786,12 +2796,16 @@ const CHECKS = [
         await app.until(`document.querySelector(".shot-box .shot-full")?.complete && document.querySelector(".shot-box .shot-full").naturalWidth === 160`, "the TGA shows at full size");
         await app.screenshot(path.join(ctx.dir, "shots-lightbox.png"));
         await app.evaluate(key("ArrowRight"));
+        await app.until(`${caption}.startsWith("Death") && ${fullTone} === "g"`, "the right arrow steps to the death with the first of two pictures a second apart");
+        await app.evaluate(key("ArrowRight"));
+        await app.until(`${caption}.startsWith("Epic item") && ${fullTone} === "b"`, "the right arrow steps to the epic item with the second of the two pictures");
+        await app.evaluate(key("ArrowRight"));
         await app.until(`${caption}.startsWith("Boss kill") && ${caption}.includes("12:02")`, "the right arrow steps to the dungeon boss kill");
         expectEqual("the lightbox hides Next on the last picture", await app.evaluate(`document.querySelector(".shot-btn.next").hidden`), true);
         await app.evaluate(key("ArrowLeft"));
-        await app.until(`${caption}.startsWith("Pin")`, "the left arrow steps back to the pin");
+        await app.until(`${caption}.startsWith("Epic item")`, "the left arrow steps back to the epic item");
         await app.evaluate(`document.querySelector(".shot-btn.prev").click()`);
-        await app.until(`${caption}.startsWith("Boss kill") && ${caption}.includes("12:01")`, "the Previous button steps back");
+        await app.until(`${caption}.startsWith("Death")`, "the Previous button steps back");
         await app.evaluate(key("Escape"));
         await app.until(`document.querySelector(".shot-box") === null`, "Escape closes the lightbox");
 
@@ -2835,7 +2849,7 @@ const CHECKS = [
 
         await app.evaluate(`location.hash = "dungeons/${DEADMINES}/overview"`);
         await app.until(`document.querySelectorAll("#body .dg-run:not(.dg-heads) .shot").length === 1`, "the dungeon run gets the boss-kill thumbnail", 15000);
-        expectEqual("the file of the dungeon run's thumbnail", await app.evaluate(`document.querySelector("#body .dg-run .shot").dataset.file`), names[3]);
+        expectEqual("the file of the dungeon run's thumbnail", await app.evaluate(`document.querySelector("#body .dg-run .shot").dataset.file`), names[5]);
         await app.until(`document.querySelector("#body .dg-run .shot .shot-img")?.complete && document.querySelector("#body .dg-run .shot .shot-img").naturalWidth > 0`, "the dungeon thumbnail loads", 15000);
         await app.evaluate(`document.querySelector("#body .dg-run .shot").scrollIntoView({ block: "center" })`);
         await app.screenshot(path.join(ctx.dir, "shots-dungeons.png"));

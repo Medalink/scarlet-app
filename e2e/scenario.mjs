@@ -2023,6 +2023,8 @@ const shotsSession = () =>
     [71, "SS", shotFile(71, "jpg"), "", "bk"],
     [90, "PN", ELWYNN, 4390, 6700, 82, 113, 40, "Boar farm spot"],
     [91, "SS", shotFile(91, "jpg"), "", "pn"],
+    [100, "SS", shotFile(100, "png"), "", "de"],
+    [101, "SS", shotFile(101, "png"), "", "ep"],
     [110, "PN", ELWYNN, 4510, 6830, 55, "", "", "Second spot"],
     [115, "Z", 1581, DEADMINES, "party", 1, "The Deadmines", "The Deadmines"],
     [116, "GP", 1, 5],
@@ -2036,7 +2038,7 @@ const shotsSession = () =>
     [SHOTS_RUN, "ES"],
   ]);
 
-/** A character with a level up, a boss kill and two pins, three of them with a screenshot in a folder `writeShots` fills. */
+/** A character with a level up, a boss kill, a death, an epic item and two pins, most of them with a screenshot in a folder `writeShots` fills. */
 export const SHOTS = { name: "Shot-Lane", account: "E2ESHOT", sessions: [shotsSession()] };
 
 /** The `from` and `to` of the session of `SHOTS`, in milliseconds. */
@@ -2044,8 +2046,9 @@ export const shotsSpan = () => [SHOTS_START * 1000, (SHOTS_START + SHOTS_RUN) * 
 
 /**
  * Writes a World of Warcraft folder that holds `SHOTS` and its invented screenshots: a JPEG named for the second of its
- * line, a PNG one second later than its line says, a TGA on the line's second but not its extension, and a picture no
- * line belongs to. Returns the names of the pictures in the order of the moments they match.
+ * line, a PNG one second later than its line says, a TGA on the line's second but not its extension, two PNGs a second
+ * apart that are each a second later than their lines say, and a picture no line belongs to. Returns the names of the
+ * pictures in the order of the moments they match.
  */
 export function writeShots(wow) {
   const file = savedVariablesPath(wow, SHOTS);
@@ -2054,11 +2057,13 @@ export function writeShots(wow) {
   fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
   const shots = path.join(wow, "_forever_", "Screenshots");
   fs.mkdirSync(shots, { recursive: true });
-  const names = [shotFile(51, "jpg"), shotFile(72, "png"), shotFile(91, "tga"), shotFile(125, "png")];
+  const names = [shotFile(51, "jpg"), shotFile(72, "png"), shotFile(91, "tga"), shotFile(101, "png"), shotFile(102, "png"), shotFile(125, "png")];
   fs.writeFileSync(path.join(shots, names[0]), shotJpeg([40, 60, 140]));
   fs.writeFileSync(path.join(shots, names[1]), shotPng([150, 40, 50]));
   fs.writeFileSync(path.join(shots, names[2]), shotTga([40, 120, 60]));
-  fs.writeFileSync(path.join(shots, names[3]), shotPng([200, 150, 40]));
+  fs.writeFileSync(path.join(shots, names[3]), shotPng([30, 200, 60]));
+  fs.writeFileSync(path.join(shots, names[4]), shotPng([60, 60, 220]));
+  fs.writeFileSync(path.join(shots, names[5]), shotPng([200, 150, 40]));
   fs.writeFileSync(path.join(shots, "WoWScrnShot_010100_000000.jpg"), shotJpeg([90, 90, 90]));
   return names;
 }

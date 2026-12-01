@@ -8,7 +8,7 @@ use crate::settings::Settings;
 use chrono::{Duration, Local, NaiveDateTime, TimeZone};
 use scarlet::events::name_key;
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 use tauri::AppHandle;
@@ -17,7 +17,8 @@ const EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "tga"];
 const STEM_FORMAT: &str = "%m%d%y_%H%M%S";
 const PREFIX: &str = "WoWScrnShot_";
 const PIN_SHOT_MS: i64 = 10_000;
-const NEAR_SECS: [i64; 5] = [0, -1, 1, -2, 2];
+const NEAR_SECS: i64 = 2;
+const WRONG_EXT: u32 = 30;
 const THUMB_WIDTH: u32 = 480;
 const THUMB_DIR: &str = "shots";
 const THUMB_CUT: u32 = 1;
@@ -105,6 +106,8 @@ fn folders(cfg: &Settings, character: Option<&str>) -> Folders {
 }
 
 struct Entry {
+    time: NaiveDateTime,
+    ext: String,
     name: String,
     dir: usize,
     first: bool,
@@ -120,7 +123,7 @@ impl Entry {
     }
 }
 
-struct Index(HashMap<String, Vec<Entry>>);
+struct Index(Vec<Entry>);
 
 impl Index {
     fn read(dirs: &Folders) -> Index {
@@ -133,41 +136,42 @@ impl Index {
                 }
             }
         }
-        let mut by_stem: HashMap<String, Vec<Entry>> = HashMap::new();
+        let mut files: Vec<Entry> = Vec::new();
         for (name, held) in homes {
-            let Some((stem, _)) = parts(&name) else {
+            let Some((stem, ext)) = parts(&name) else {
                 continue;
             };
-            let stem = stem.to_string();
+            let Some(time) = stem_time(stem) else {
+                continue;
+            };
             let dir = held
                 .iter()
                 .copied()
                 .find(|d| dirs.mine[*d])
                 .unwrap_or(held[0]);
-            by_stem.entry(stem).or_default().push(Entry {
+            files.push(Entry {
+                time,
+                ext: ext.to_string(),
                 first: dir == held[0],
                 dir,
                 name,
             });
         }
-        for files in by_stem.values_mut() {
-            files.sort_by_key(|f| {
-                let ext = parts(&f.name).map_or("", |p| p.1);
-                (
-                    !dirs.mine[f.dir],
-                    EXTENSIONS.iter().position(|x| *x == ext),
-                    f.name.clone(),
-                )
-            });
-        }
-        Index(by_stem)
+        files.sort_by_key(|f| {
+            (
+                f.time,
+                !dirs.mine[f.dir],
+                EXTENSIONS.iter().position(|x| *x == f.ext),
+                f.name.clone(),
+            )
+        });
+        Index(files)
     }
 
-    fn at(&self, time: NaiveDateTime, secs: i64) -> &[Entry] {
-        let stem = (time + Duration::seconds(secs))
-            .format(STEM_FORMAT)
-            .to_string();
-        self.0.get(&stem).map_or(&[], Vec::as_slice)
+    fn between(&self, from: NaiveDateTime, to: NaiveDateTime) -> &[Entry] {
+        let start = self.0.partition_point(|f| f.time < from);
+        let end = self.0.partition_point(|f| f.time <= to);
+        &self.0[start..end]
     }
 }
 
@@ -189,34 +193,90 @@ fn want(file: &str, ms: i64) -> Option<Want> {
     Some(Want { time, ext: None })
 }
 
-fn match_files(index: &Index, wants: &[Option<Want>]) -> Vec<Option<String>> {
-    let mut out: Vec<Option<String>> = vec![None; wants.len()];
-    let mut used: HashSet<&str> = HashSet::new();
-    let tries: [(&[i64], bool); 4] = [
-        (&NEAR_SECS[..1], true),
-        (&NEAR_SECS[1..], true),
-        (&NEAR_SECS[..1], false),
-        (&NEAR_SECS[1..], false),
-    ];
-    for (offsets, same) in tries {
-        for (i, w) in wants.iter().enumerate() {
-            let Some(w) = w else { continue };
-            if out[i].is_some() {
-                continue;
+fn price(w: &Want, f: &Entry) -> Option<u32> {
+    let gap = (f.time - w.time).num_seconds();
+    if gap.abs() > NEAR_SECS {
+        return None;
+    }
+    let off = if w.ext.as_deref().is_some_and(|e| e != f.ext) {
+        WRONG_EXT
+    } else {
+        0
+    };
+    Some(gap.unsigned_abs() as u32 * 10 + u32::from(gap > 0) + off)
+}
+
+fn better(a: (u32, u32), b: (u32, u32)) -> bool {
+    a.0 > b.0 || (a.0 == b.0 && a.1 < b.1)
+}
+
+fn align(wants: &[&Want], files: &[Entry]) -> Vec<(usize, usize)> {
+    let (n, m) = (wants.len(), files.len());
+    let at = |a: usize, b: usize| a * (m + 1) + b;
+    let mut best = vec![(0u32, 0u32); (n + 1) * (m + 1)];
+    let mut paired = vec![false; (n + 1) * (m + 1)];
+    for a in 1..=n {
+        for b in 1..=m {
+            let mut cell = best[at(a - 1, b)];
+            if better(best[at(a, b - 1)], cell) {
+                cell = best[at(a, b - 1)];
             }
-            'near: for secs in offsets {
-                for f in index.at(w.time, *secs) {
-                    let ext = parts(&f.name).map_or("", |p| p.1);
-                    if same && w.ext.as_deref().is_some_and(|e| e != ext) {
-                        continue;
-                    }
-                    if used.insert(f.name.as_str()) {
-                        out[i] = Some(f.file());
-                        break 'near;
-                    }
+            if let Some(cost) = price(wants[a - 1], &files[b - 1]) {
+                let behind = best[at(a - 1, b - 1)];
+                let both = (behind.0 + 1, behind.1 + cost);
+                if better(both, cell) {
+                    cell = both;
+                    paired[at(a, b)] = true;
                 }
             }
+            best[at(a, b)] = cell;
         }
+    }
+    let (mut a, mut b) = (n, m);
+    let mut out = Vec::new();
+    while a > 0 && b > 0 {
+        if paired[at(a, b)] {
+            out.push((a - 1, b - 1));
+            a -= 1;
+            b -= 1;
+        } else if best[at(a - 1, b)] == best[at(a, b)] {
+            a -= 1;
+        } else {
+            b -= 1;
+        }
+    }
+    out.reverse();
+    out
+}
+
+fn match_files(index: &Index, wants: &[Option<Want>]) -> Vec<Option<String>> {
+    let mut out: Vec<Option<String>> = vec![None; wants.len()];
+    let mut order: Vec<usize> = (0..wants.len()).filter(|i| wants[*i].is_some()).collect();
+    order.sort_by_key(|i| wants[*i].as_ref().map(|w| w.time));
+    let reach = Duration::seconds(NEAR_SECS);
+    let mut start = 0;
+    while start < order.len() {
+        let mut end = start + 1;
+        while end < order.len() {
+            let (Some(prev), Some(next)) = (&wants[order[end - 1]], &wants[order[end]]) else {
+                break;
+            };
+            if next.time - prev.time > reach * 2 {
+                break;
+            }
+            end += 1;
+        }
+        let group: Vec<&Want> = order[start..end]
+            .iter()
+            .filter_map(|i| wants[*i].as_ref())
+            .collect();
+        if let (Some(first), Some(last)) = (group.first(), group.last()) {
+            let files = index.between(first.time - reach, last.time + reach);
+            for (w, f) in align(&group, files) {
+                out[order[start + w]] = Some(files[f].file());
+            }
+        }
+        start = end;
     }
     out
 }
