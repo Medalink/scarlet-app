@@ -152,6 +152,12 @@ export async function shownCharacter() {
 
 export const displayName = (name) => String(name ?? "").replace("-", " ");
 
+/** How a warband or guild bank is named: by its account or guild when `several` of that place exist. */
+export function bankName(place, scope, accountUnknown, several) {
+  if (accountUnknown) return `${place} (account unknown, ${displayName(scope)})`;
+  return several && scope ? `${place} (${scope})` : place;
+}
+
 export function setSwitch(btn, on) {
   const active = Boolean(on);
   btn.classList.toggle("on", active);

@@ -2947,7 +2947,8 @@ const CHECKS = [
       const found = await rows();
       const linen = found.find((r) => r.startsWith("Linen Cloth "));
       if (!linen) throw mismatch("a row for Linen Cloth", "Linen Cloth first", JSON.stringify(found));
-      expectMatch("the Linen Cloth row", linen, /^Linen Cloth 28 .*Warband bank 20.*Warband bank 5.*Testa Fixture · Bags 3/);
+      expectMatch("the Linen Cloth row", linen, /^Linen Cloth 28 .*Warband bank \(E2EONE\) 20.*Warband bank \(E2ETWO\) 5.*Testa Fixture · Bags 3/);
+      expectNoMatch("a shared bank named for a character", linen, /(Testa Fixture|Probe Lane) · Warband/);
       expectEqual("the row marked as chosen", await app.evaluate(`document.querySelector(".sp li").getAttribute("aria-selected")`), "true");
       await app.screenshot(path.join(ctx.dir, "spotlight-linen.png"));
 
@@ -2964,6 +2965,7 @@ const CHECKS = [
         `location.hash === "#items" && ${spot} === null && document.querySelector("#body .it input")?.value === "Linen Cloth" && /Linen Cloth/.test(${BODY})`,
         "Enter opens the Items view searched for Linen Cloth",
       );
+      await app.until(`/Warband bank \\(E2EONE\\)/.test(${BODY}) && /Warband bank \\(E2ETWO\\)/.test(${BODY})`, "the Items view names the same shared banks as the spotlight");
 
       await app.evaluate(`document.querySelector("#char").focus()`);
       await key("window", "k", ", ctrlKey: true");

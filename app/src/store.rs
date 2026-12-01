@@ -519,13 +519,13 @@ impl Store {
         made
     }
 
-    /// The prices the player's own lines hold, built once.
     /// The item spotlight's index, built from the inventories on first use after a load.
     pub fn spotlight(&self, accounts: &[(String, Vec<String>)]) -> &crate::spotlight::Index {
         self.spotlight
             .get_or_init(|| crate::spotlight::Index::build(self, accounts))
     }
 
+    /// The prices the player's own lines hold, built once.
     pub fn local_prices(&self) -> &crate::prices::Local {
         self.local_prices
             .get_or_init(|| crate::prices::Local::build(self))

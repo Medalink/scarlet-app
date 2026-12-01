@@ -1,7 +1,7 @@
 // Items: what every character carries, where it is as a bar per item, the recipes they know as reagents to product,
 // and how fresh each container read is. The model comes from the `items` command.
 
-import { invoke, el, elText, esc, displayName, num, exactStamp, stamp, stampHtml, money, moneyHtml, dayHeading, state, tile, tiles, wireTips } from "../lib.js";
+import { invoke, el, elText, esc, displayName, bankName, num, exactStamp, stamp, stampHtml, money, moneyHtml, dayHeading, state, tile, tiles, wireTips } from "../lib.js";
 import { counted, play } from "../motion.js";
 import { openAs } from "./paces.js";
 import { takePendingQuery } from "../spotlight.js";
@@ -25,9 +25,7 @@ const WHO_SHOWN = 3;
 const MIN_WHERE = 8;
 
 function placeText(view, place, scope, accountUnknown) {
-  if (accountUnknown) return `${place} (account unknown, ${displayName(scope)})`;
-  const several = view.shared.filter((s) => s.place === place).length > 1;
-  return several && scope ? `${place} (${scope})` : place;
+  return bankName(place, scope, accountUnknown, view.shared.filter((s) => s.place === place).length > 1);
 }
 
 function key(rows) {

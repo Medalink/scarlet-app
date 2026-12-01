@@ -1,6 +1,6 @@
 // Item spotlight: one search box over every item every character holds, opened with Ctrl+K or the global hotkey.
 
-import { invoke, listen, el, elText, highlight, displayName } from "./lib.js";
+import { invoke, listen, el, elText, highlight, displayName, bankName } from "./lib.js";
 
 const QUALITY = ["poor", "common", "uncommon", "rare", "epic", "legendary"];
 const PLACE = { bags: "Bags", bank: "Bank", warband: "Warband bank", guild: "Guild bank", mail: "Mail", auctions: "Auctions" };
@@ -17,7 +17,10 @@ export function takePendingQuery() {
   return q;
 }
 
-const spotText = (s) => `${displayName(s.character)} · ${PLACE[s.place]} ${s.count.toLocaleString()}`;
+const spotText = (s) => {
+  const count = s.count.toLocaleString();
+  return s.kind === "bank" ? `${bankName(PLACE[s.place], s.scope, s.account_unknown, s.several)} ${count}` : `${displayName(s.name)} · ${PLACE[s.place]} ${count}`;
+};
 
 function row(hit, term, index) {
   const li = el("li");

@@ -143,8 +143,8 @@ pub struct Items {
 
 pub struct Shared<'a> {
     pub place: &'static str,
-    scope: String,
-    account_unknown: bool,
+    pub scope: String,
+    pub account_unknown: bool,
     pub read_by: &'a str,
     at: i64,
     pub list: &'a BTreeMap<i64, i64>,

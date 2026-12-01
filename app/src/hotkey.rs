@@ -21,8 +21,6 @@ const HOTKEY_ID: i32 = 1;
 const ERROR_HOTKEY_ALREADY_REGISTERED: u32 = 1409;
 const ANSWER_WITHIN: Duration = Duration::from_secs(3);
 
-/// Key names the settings file and the Settings page share, with their Windows virtual-key codes.
-/// Letters, digits and F1 to F24 are read from the name itself.
 const NAMED_KEYS: &[(&str, u32)] = &[
     ("Space", 0x20),
     ("Enter", 0x0D),
@@ -50,7 +48,6 @@ const NAMED_KEYS: &[(&str, u32)] = &[
     ("Quote", 0xDE),
 ];
 
-/// Modifier names in the order a combination is written, with their Windows flags.
 const MODIFIERS: &[(&str, u32)] = &[
     ("Ctrl", MOD_CONTROL),
     ("Alt", MOD_ALT),
@@ -235,8 +232,6 @@ fn spawn(app: AppHandle) -> Result<u32, String> {
         .map_err(|_| "The hotkey listener did not start.".to_string())
 }
 
-/// Makes `chord` the registered hotkey, or drops the registration for `None`. Nothing starts
-/// while it stays off.
 fn apply(app: &AppHandle, chord: Option<Chord>) -> Result<(), String> {
     let mut thread = THREAD.lock().unwrap_or_else(|e| e.into_inner());
     let id = match *thread {

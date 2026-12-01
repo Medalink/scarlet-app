@@ -10,7 +10,6 @@ use tauri::AppHandle;
 
 const MAX_HITS: usize = 30;
 
-/// Where a stack of an item sits.
 #[derive(Serialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 enum Place {
@@ -22,11 +21,33 @@ enum Place {
     Auctions,
 }
 
-/// How many of an item one character holds in one place. A warband or guild bank is named for
-/// the character that last read it.
+#[derive(Serialize, Clone)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Holder {
+    Character {
+        name: String,
+    },
+    Bank {
+        scope: String,
+        account_unknown: bool,
+        several: bool,
+    },
+}
+
+impl Holder {
+    fn sort_key(&self) -> &str {
+        match self {
+            Holder::Character { name } => name,
+            Holder::Bank { scope, .. } => scope,
+        }
+    }
+}
+
+/// How many of an item one character or one shared bank holds in one place.
 #[derive(Serialize, Clone)]
 pub struct Spot {
-    character: String,
+    #[serde(flatten)]
+    holder: Holder,
     place: Place,
     count: i64,
 }
@@ -74,7 +95,7 @@ impl Index {
             })
             .collect();
         let mut by_item: BTreeMap<i64, Hit> = BTreeMap::new();
-        let mut add = |id: i64, character: &str, place: Place, count: i64| {
+        let mut add = |id: i64, holder: Holder, place: Place, count: i64| {
             if count <= 0 {
                 return;
             }
@@ -91,7 +112,7 @@ impl Index {
             });
             hit.total += count;
             hit.places.push(Spot {
-                character: character.to_string(),
+                holder,
                 place,
                 count,
             });
@@ -105,24 +126,37 @@ impl Index {
             ];
             for (place, list) in carried {
                 for (id, count) in list {
-                    add(*id, character, place, *count);
+                    let holder = Holder::Character {
+                        name: character.clone(),
+                    };
+                    add(*id, holder, place, *count);
                 }
             }
         }
-        for bank in items::shared_banks(&loaded, accounts) {
+        let banks = items::shared_banks(&loaded, accounts);
+        for bank in &banks {
             let place = if bank.place == GUILD_BANK {
                 Place::Guild
             } else {
                 Place::Warband
             };
+            let several = banks.iter().filter(|b| b.place == bank.place).count() > 1;
             for (id, count) in bank.list {
-                add(*id, bank.read_by, place, *count);
+                let holder = Holder::Bank {
+                    scope: bank.scope.clone(),
+                    account_unknown: bank.account_unknown,
+                    several,
+                };
+                add(*id, holder, place, *count);
             }
         }
         let mut entries: Vec<Hit> = by_item.into_values().collect();
         for hit in &mut entries {
-            hit.places
-                .sort_by(|a, b| b.count.cmp(&a.count).then(a.character.cmp(&b.character)));
+            hit.places.sort_by(|a, b| {
+                b.count
+                    .cmp(&a.count)
+                    .then(a.holder.sort_key().cmp(b.holder.sort_key()))
+            });
         }
         Index { entries }
     }
