@@ -1,7 +1,7 @@
 {
   "identifier": "default",
   "description": "Scarlet main window",
-  "windows": ["main", "copilot"],
+  "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
@@ -62,9 +62,6 @@
     "allow-treasury-flow",
     "allow-treasury-banks",
     "allow-lifetime",
-    "allow-copilot",
-    "allow-open-copilot-window",
-    "allow-copilot-on-top",
     "allow-spotlight",
     "allow-set-spotlight-hotkey",
     "allow-hotkey-error",
