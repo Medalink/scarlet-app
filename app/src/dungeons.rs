@@ -8,6 +8,7 @@ use scarlet::dungeons::{self, DungeonBook};
 use scarlet::overview::Ev;
 use serde::Serialize;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
 #[derive(Serialize)]
@@ -20,7 +21,22 @@ pub struct DungeonsView {
     book: DungeonBook,
 }
 
-fn wow(app: &AppHandle) -> (std::path::PathBuf, std::path::PathBuf) {
+/// How many bosses OpenMap's catalog gives each instance.
+pub fn boss_counts(catalog: &dungeon_maps::Catalog) -> HashMap<i64, usize> {
+    catalog
+        .dungeons
+        .iter()
+        .map(|d| (d.instance, d.bosses.len()))
+        .collect()
+}
+
+/// The boss counts of the OpenMap install in `wow`, None when there is no install or no dungeon catalog.
+pub fn catalog_counts(wow: &Path) -> Option<HashMap<i64, usize>> {
+    let install = Install::probe(wow).ok()?;
+    dungeon_maps::load(&install).map(|c| boss_counts(&c))
+}
+
+pub fn wow(app: &AppHandle) -> (PathBuf, PathBuf) {
     let s = state(app)
         .settings
         .lock()
@@ -39,15 +55,7 @@ pub async fn dungeons(app: AppHandle, ch: Option<String>) -> DungeonsView {
             (Ok(_), None) => Some("no-dungeons"),
             _ => None,
         };
-        let counts: HashMap<i64, usize> = loaded
-            .as_ref()
-            .map(|c| {
-                c.dungeons
-                    .iter()
-                    .map(|d| (d.instance, d.bosses.len()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let counts = loaded.as_ref().map(boss_counts).unwrap_or_default();
         let book = with_store(&app, |st| {
             let only = ch.and_then(|n| st.char_index(&n));
             let mut books = Vec::new();

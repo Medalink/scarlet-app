@@ -38,6 +38,10 @@ pub enum GoalState {
     Ready,
     /// Written by a newer Scarlet; kept in the file as it is and offered only for removal.
     Newer,
+    /// A dungeon clear that needs OpenMap's dungeon catalog to say when a run is complete.
+    NoCatalog,
+    /// The goal names a character the history does not have.
+    NoCharacter,
 }
 
 /// A goal with where it stands. For a dungeon clear `current` is the best complete run in seconds, 0 for none yet.
@@ -78,8 +82,15 @@ pub struct DungeonChoice {
     best_secs: Option<i64>,
 }
 
-fn book(st: &Store, scope: Option<u32>) -> DungeonBook {
-    let counts = HashMap::new();
+type Counts = Option<HashMap<i64, usize>>;
+
+fn judged(counts: &Counts, instance: i64) -> Option<&HashMap<i64, usize>> {
+    counts
+        .as_ref()
+        .filter(|c| c.get(&instance).is_some_and(|n| *n > 0))
+}
+
+fn book(st: &Store, scope: Option<u32>, counts: &HashMap<i64, usize>) -> DungeonBook {
     let books = st
         .chars
         .iter()
@@ -91,7 +102,7 @@ fn book(st: &Store, scope: Option<u32>) -> DungeonBook {
                 .iter()
                 .filter(|r| r.ch as usize == i)
                 .map(|r| -> Ev<'_> { (r.ms, r.code.as_str(), r.fields.as_slice()) });
-            dungeons::build(name, events, &st.names, &counts)
+            dungeons::build(name, events, &st.names, counts)
         })
         .collect();
     DungeonBook::merge(books)
@@ -100,10 +111,11 @@ fn book(st: &Store, scope: Option<u32>) -> DungeonBook {
 fn clear_progress(
     st: &Store,
     scope: Option<u32>,
+    counts: &HashMap<i64, usize>,
     instance: i64,
     under_secs: i64,
 ) -> (i64, bool, Option<i64>) {
-    let book = book(st, scope);
+    let book = book(st, scope, counts);
     let Some(dungeon) = book.dungeons.iter().find(|d| d.instance == instance) else {
         return (0, false, None);
     };
@@ -116,8 +128,32 @@ fn clear_progress(
     (best, first.is_some(), first.map(|s| s * 1000))
 }
 
-fn progress_of(st: &Store, goal: &CustomGoal) -> GoalProgress {
-    let scope = goal.ch.as_deref().and_then(|n| st.char_index(n));
+fn withheld(goal: &CustomGoal, state: GoalState) -> GoalProgress {
+    let target = match &goal.kind {
+        GoalKind::Count { target, .. } | GoalKind::Sum { target, .. } => *target,
+        GoalKind::NetWorth { target_copper } => *target_copper,
+        GoalKind::DungeonClear { under_secs, .. } => *under_secs,
+    };
+    GoalProgress {
+        id: goal.id.clone(),
+        title: goal.title.clone(),
+        goal: Some(goal.clone()),
+        state,
+        current: 0,
+        target,
+        done: false,
+        done_at: None,
+    }
+}
+
+fn progress_of(st: &Store, goal: &CustomGoal, counts: &Counts) -> GoalProgress {
+    let scope = match goal.ch.as_deref() {
+        None => None,
+        Some(name) => match st.char_index(name) {
+            Some(c) => Some(c),
+            None => return withheld(goal, GoalState::NoCharacter),
+        },
+    };
     let counted = |query: &Query, by_value: bool, target: i64| {
         let mut q = query.clone();
         q.ch.clone_from(&goal.ch);
@@ -129,19 +165,22 @@ fn progress_of(st: &Store, goal: &CustomGoal) -> GoalProgress {
         GoalKind::Sum { query, target } => counted(query, true, *target),
         GoalKind::NetWorth { target_copper } => {
             let worth = items::worth_of(st, scope);
-            let reached = worth.best().filter(|(best, _)| best >= target_copper);
+            let reached = worth.first_reaching(*target_copper);
             (
                 worth.value(),
                 *target_copper,
                 worth.value() >= *target_copper || reached.is_some(),
-                reached.map(|(_, at)| at * 1000),
+                reached.map(|at| at * 1000),
             )
         }
         GoalKind::DungeonClear {
             instance,
             under_secs,
         } => {
-            let (best, done, at) = clear_progress(st, scope, *instance, *under_secs);
+            let Some(counts) = judged(counts, *instance) else {
+                return withheld(goal, GoalState::NoCatalog);
+            };
+            let (best, done, at) = clear_progress(st, scope, counts, *instance, *under_secs);
             (best, *under_secs, done, at)
         }
     };
@@ -195,6 +234,16 @@ fn made_id() -> String {
 pub async fn ledger_goals(app: AppHandle, ch: Option<String>) -> Vec<GoalProgress> {
     let goals = goals_of(&app);
     blocking(move || {
+        let clears = goals.iter().any(|g| {
+            g.pointer("/kind/type")
+                .and_then(Value::as_str)
+                .is_some_and(|t| t == "dungeon_clear")
+        });
+        let counts: Counts = if clears {
+            crate::dungeons::catalog_counts(&crate::dungeons::wow(&app).0)
+        } else {
+            None
+        };
         with_store(&app, |st| {
             goals
                 .iter()
@@ -204,7 +253,7 @@ pub async fn ledger_goals(app: AppHandle, ch: Option<String>) -> Vec<GoalProgres
                 })
                 .map(
                     |raw| match serde_json::from_value::<CustomGoal>(raw.clone()) {
-                        Ok(goal) => progress_of(st, &goal),
+                        Ok(goal) => progress_of(st, &goal, &counts),
                         Err(_) => GoalProgress::unreadable(raw),
                     },
                 )
@@ -247,16 +296,19 @@ pub fn ledger_goal_remove(app: AppHandle, id: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn ledger_dungeons(app: AppHandle, ch: Option<String>) -> Vec<DungeonChoice> {
     blocking(move || {
+        let counts = crate::dungeons::catalog_counts(&crate::dungeons::wow(&app).0);
         with_store(&app, |st| {
             let scope = ch.as_deref().and_then(|n| st.char_index(n));
-            book(st, scope)
+            let all = counts.clone().unwrap_or_default();
+            book(st, scope, &all)
                 .dungeons
                 .into_iter()
                 .map(|d| DungeonChoice {
                     instance: d.instance,
                     name: d.name,
                     runs: d.runs.len(),
-                    best_secs: d.runs.iter().filter(|r| r.complete).map(|r| r.secs).min(),
+                    best_secs: judged(&counts, d.instance)
+                        .and_then(|_| d.runs.iter().filter(|r| r.complete).map(|r| r.secs).min()),
                 })
                 .collect()
         })

@@ -214,10 +214,16 @@ function dungeonGoal(p) {
   return box;
 }
 
-function newerGoal(p) {
+const WITHHELD = {
+  newer: "Made by a newer Scarlet",
+  no_catalog: "Cannot be judged without OpenMap's dungeon list",
+  no_character: "Character not found",
+};
+
+function withheldGoal(p) {
   const box = el("div", "sc-goal");
   const head = el("div", "sg-h");
-  head.append(elText("span", "sg-l", p.title || "Goal"), elText("span", "sg-n", "Made by a newer Scarlet"));
+  head.append(elText("span", "sg-l", p.title || "Goal"), elText("span", "sg-n", WITHHELD[p.state]));
   box.append(head);
   return box;
 }
@@ -225,7 +231,7 @@ function newerGoal(p) {
 function goalRow(p, onRemove) {
   const row = el("div", "ld-goal");
   const whose = p.goal?.ch && !state.ch ? displayName(p.goal.ch) : "";
-  if (!p.goal) row.append(newerGoal(p));
+  if (p.state in WITHHELD) row.append(withheldGoal(p));
   else if (p.goal.kind.type === "dungeon_clear") row.append(dungeonGoal(p));
   else {
     const format = p.goal.kind.type === "net_worth" ? (v) => moneyHtml(v) : VALUE_HTML[goalValueKind(p.goal)];

@@ -2242,6 +2242,25 @@ const CHECKS = [
         expectEqual("kills with the default cut", [shown.rows.length, shown.rows_total], [500, allKills]);
         const creatures = await ask("kills", { group: "creature", limit: 1 });
         expectEqual("a grouping with one row shown", [creatures.rows.length, creatures.rows_total, creatures.total_count], [1, 2, allKills]);
+
+        const invoke = (command, args) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}))()`);
+        const deathsQuery = { ch: null, subject: "deaths", filters: [], group: null, sort: { by: "time", desc: true }, limit: null };
+        const save = (title, ch, kind) => invoke("ledger_goal_save", { goal: { id: "", title, ch, kind } });
+        const worth = (target_copper) => ({ type: "net_worth", target_copper });
+        await save("Worth 400", LEDGER.name, worth(400));
+        await save("Worth 1000", LEDGER.name, worth(1000));
+        await save("Worth 1300", LEDGER.name, worth(1300));
+        await save("Deadmines clear", null, { type: "dungeon_clear", instance: DEADMINES, under_secs: 3600 });
+        await save("Deaths of nobody", "Nobody-Lane", { type: "count", query: deathsQuery, target: 1 });
+        const goals = Object.fromEntries((await invoke("ledger_goals", { ch: null })).map((g) => [g.title, g]));
+        expectEqual("a worth goal: done at 900 carried, 1,200 at the peak", [goals["Worth 400"].current, goals["Worth 400"].done, goals["Worth 1000"].done, goals["Worth 1300"].done], [900, true, true, false]);
+        expectEqual("a worth goal is reached when worth first got there, not at the peak", goals["Worth 1000"].done_at - goals["Worth 400"].done_at, 20_000);
+        expectEqual("a dungeon goal without OpenMap's catalog", [goals["Deadmines clear"].state, goals["Deadmines clear"].done], ["no_catalog", false]);
+        expectEqual("a goal for a character the history does not have", [goals["Deaths of nobody"].state, goals["Deaths of nobody"].done, goals["Deaths of nobody"].current], ["no_character", false, 0]);
+        await app.evaluate(`location.hash = "stats"`);
+        await open(app, "ledger", /Deadmines clear Cannot be judged without OpenMap's dungeon list/);
+        expectMatch("the goal of a missing character", await app.evaluate(BODY), /Deaths of nobody Character not found/);
+        expectEqual("buttons on the goals the ledger withholds", await app.evaluate(`[...document.querySelectorAll("#body .ld-goal")].filter((g) => /Cannot be judged|Character not found/.test(g.textContent)).map((g) => [...g.querySelectorAll("button")].map((b) => b.textContent))`), [["Remove"], ["Remove"]]);
         expectEqual("exceptions, console errors and failed requests", app.problems, []);
       } finally {
         if ((await app.close()) === 3) ctx.breach = true;

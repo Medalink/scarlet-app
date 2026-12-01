@@ -1538,6 +1538,13 @@ export const LEDGER = {
     session(LEDGER_START, [
       LEDGER_HEADER,
       [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+      [20, "AQ", "c", 3002, 100, 5, 5, "", ""],
+      [30, "BC", "b", "3002:5"],
+      [40, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+      [50, "BC", "b", "3002:12"],
+      [60, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+      [80, "BC", "b", "3002:9"],
+      [90, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
       [100, "DM", "d", 9050, 90.5, 100],
       [100, "DM", "h", 1200, 12, 100],
       [100, "DM", "t", 3000, 30, 100],

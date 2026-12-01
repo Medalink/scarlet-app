@@ -78,6 +78,8 @@ pub struct Worth {
     priced: usize,
     unpriced: usize,
     record: Option<WorthRecord>,
+    #[serde(skip)]
+    rises: Vec<WorthRecord>,
 }
 
 #[derive(Serialize, Clone)]
@@ -550,7 +552,7 @@ fn carried_worth(st: &Store, chars: &[u32]) -> Worth {
         .map(|c| (*c, (Lists::default(), None)))
         .collect();
     let mut total = 0i64;
-    let mut best: Option<WorthRecord> = None;
+    let mut rises: Vec<WorthRecord> = Vec::new();
     let mut read_this_login: HashMap<u32, [bool; 2]> = HashMap::new();
     for r in &st.events {
         let Some((lists, last)) = state.get_mut(&r.ch) else {
@@ -591,9 +593,9 @@ fn carried_worth(st: &Store, chars: &[u32]) -> Worth {
         if kind == 0
             && fresh(2, read[0])
             && fresh(3, read[1])
-            && best.as_ref().is_none_or(|b| total > b.value)
+            && rises.last().is_none_or(|b| total > b.value)
         {
-            best = Some(WorthRecord {
+            rises.push(WorthRecord {
                 value: total,
                 at: r.ms.div_euclid(1000),
             });
@@ -608,7 +610,8 @@ fn carried_worth(st: &Store, chars: &[u32]) -> Worth {
         value: total,
         priced,
         unpriced: held.len() - priced,
-        record: best.filter(|b| b.value > 0),
+        record: rises.last().filter(|b| b.value > 0).cloned(),
+        rises,
     }
 }
 
@@ -653,9 +656,9 @@ impl Worth {
         self.value
     }
 
-    /// The highest worth the history reached and when, in epoch seconds.
-    pub fn best(&self) -> Option<(i64, i64)> {
-        self.record.as_ref().map(|r| (r.value, r.at))
+    /// When the worth first reached `target`, in epoch seconds.
+    pub fn first_reaching(&self, target: i64) -> Option<i64> {
+        self.rises.iter().find(|r| r.value >= target).map(|r| r.at)
     }
 }
 
