@@ -244,6 +244,7 @@ pub fn restart_rebuilt(app: AppHandle) -> Result<(), String> {
     }
     cmd.spawn()
         .map_err(|e| format!("Scarlet could not restart: {e}"))?;
+    crate::placement::save_now(&app);
     app.exit(0);
     Ok(())
 }
@@ -346,6 +347,7 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
         u
     };
     let _ = app.emit("update-changed", info(&app));
+    crate::placement::save_now(&app);
     let emitter = app.clone();
     let mut done = 0u64;
     let result = update

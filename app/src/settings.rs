@@ -10,6 +10,7 @@
 //!   (the folder Tauri's `app_config_dir` returns), WebView2 in its default
 //!   `%LOCALAPPDATA%` profile, the data folder under Documents.
 
+use crate::placement::Placement;
 use crate::session_groups::{Mark, SessionMode};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -73,6 +74,9 @@ pub struct Settings {
     /// The stretches the player started and stopped in Manual mode; at most one is open.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub session_marks: Vec<Mark>,
+    /// Where the window was last moved to or closed, so it opens there again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<Placement>,
 }
 
 fn default_keep_addon() -> bool {
@@ -313,6 +317,7 @@ fn fallback() -> Settings {
             setup_done: true,
             session_mode: SessionMode::Auto,
             session_marks: Vec::new(),
+            window: None,
         };
     }
     let wow = detect_wow();
@@ -332,6 +337,7 @@ fn fallback() -> Settings {
         setup_done: false,
         session_mode: SessionMode::Auto,
         session_marks: Vec::new(),
+        window: None,
     }
 }
 
@@ -384,6 +390,28 @@ pub fn update(f: impl FnOnce(&mut Settings)) -> Result<Settings, String> {
     f(&mut cur);
     save(&cur)?;
     Ok(cur)
+}
+
+/// Changes the file as written, under the same lock as `update`. A missing or half-written file
+/// stays as it is instead of being replaced by defaults, and nothing is written when `f` returns
+/// false.
+pub fn update_written(f: impl FnOnce(&mut Settings) -> bool) {
+    let _g = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut cur) = try_load() else {
+        return;
+    };
+    if f(&mut cur) {
+        let _ = save(&cur);
+    }
+}
+
+/// Records where the window is; the file is left alone when it already says so.
+pub fn save_window(p: Placement) {
+    update_written(|s| {
+        let changed = s.window != Some(p);
+        s.window = Some(p);
+        changed
+    });
 }
 
 /// Why a non-empty `wow` cannot be read, in plain words; None when it holds a game folder

@@ -345,12 +345,10 @@ pub fn save_view(app: AppHandle, view: String) {
         }
         st.last_view = view.clone();
     }
-    // The file as written, not `update`: a missing or half-written file stays as it is
-    // instead of being replaced by defaults.
-    if let Some(mut s) = settings::try_load() {
+    settings::update_written(|s| {
         s.last_view = view;
-        let _ = settings::save(&s);
-    }
+        true
+    });
 }
 
 /// The number of WoW Forever clients running now, in every folder, for the sidebar.

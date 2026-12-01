@@ -483,6 +483,20 @@ function prepareSite(ctx, s) {
 
 const booted = (app) => app.until(`document.querySelectorAll("#nav .item").length > 0 && document.querySelector("#pagetitle").textContent !== ""`, "the page booted", 10000);
 
+const WINDOW_STATE = path.join(import.meta.dirname, "window-state.ps1");
+
+async function windowState(app, settle = null) {
+  let state;
+  for (let tries = 0; tries < 20; tries++) {
+    const run = spawnSync("pwsh", ["-NoProfile", "-File", WINDOW_STATE, "-AppPid", String(app.pid)], { encoding: "utf8", windowsHide: true });
+    if (run.status !== 0) throw new Error(`window-state.ps1 failed: ${run.stderr || run.stdout}`);
+    state = JSON.parse(run.stdout);
+    if (!settle || JSON.stringify(state.rect) === JSON.stringify(settle)) break;
+    await sleep(100);
+  }
+  return state;
+}
+
 async function startApp(ctx) {
   prepareSite(ctx, ctx.site.app);
   ctx.footprint = footprint();
@@ -3317,6 +3331,75 @@ const CHECKS = [
       expectEqual("exceptions, console errors and failed requests", app.problems, []);
     },
   },
+  {
+    lane: "app",
+    name: "the window opens where it was left: its place, its size and whether it was maximized, after a close and a restart",
+    async run(ctx) {
+      const s = ctx.site.placed;
+      const settingsFile = path.join(s.home, "settings.json");
+      const left = { left: 200, top: 150, right: 1300, bottom: 850 };
+      const wanted = [left.left, left.top, left.right, left.bottom];
+      const base = { wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } };
+      const savedWindow = () => JSON.parse(read(settingsFile)).window;
+      const started = async (home) => {
+        const app = await launch({ exe: ctx.exe, home, reducedMotion: true });
+        await booted(app);
+        return app;
+      };
+      fs.mkdirSync(s.wow, { recursive: true });
+      fs.mkdirSync(s.home, { recursive: true });
+      fs.writeFileSync(settingsFile, JSON.stringify({ ...base, window: { ...left, maximized: false } }));
+
+      let app = await started(s.home);
+      try {
+        expectEqual("the window shown at the saved rectangle", await windowState(app), { shown: true, rect: wanted });
+        expectEqual("the page's visibility", await app.evaluate(`document.visibilityState`), "visible");
+        await app.evaluate(`document.querySelector("#win-max").click()`);
+        await app.until(`document.documentElement.classList.contains("maximized")`, "the window maximized");
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+      expectEqual("the window saved on close", savedWindow(), { ...left, maximized: true });
+
+      app = await started(s.home);
+      try {
+        await app.until(`document.documentElement.classList.contains("maximized")`, "the window opened maximized");
+        const maximized = await windowState(app);
+        expectEqual("the maximized window shown", maximized.shown, true);
+        if (maximized.rect[2] - maximized.rect[0] < left.right - left.left + 100) throw mismatch("width of the maximized window", "wider than the saved rectangle", maximized.rect);
+        await app.evaluate(`document.querySelector("#win-max").click()`);
+        await app.until(`!document.documentElement.classList.contains("maximized")`, "the window restored");
+        expectEqual("the restored window back at the saved rectangle", (await windowState(app, wanted)).rect, wanted);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+      expectEqual("the window saved on close after a restore", savedWindow(), { ...left, maximized: false });
+
+      fs.writeFileSync(settingsFile, JSON.stringify({ ...base, window: { left: -40000, top: -40000, right: -38900, bottom: -39300, maximized: false } }));
+      app = await started(s.home);
+      try {
+        const rescued = await windowState(app);
+        expectEqual("a window saved on a monitor that is gone opens on a monitor, at its size", [rescued.shown, rescued.rect[0] > -20000 && rescued.rect[1] > -20000, rescued.rect[2] - rescued.rect[0], rescued.rect[3] - rescued.rect[1]], [true, true, 1100, 700]);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+
+      const fresh = path.join(path.dirname(s.home), "fresh");
+      fs.mkdirSync(fresh, { recursive: true });
+      fs.writeFileSync(path.join(fresh, "settings.json"), JSON.stringify(base));
+      app = await started(fresh);
+      try {
+        const opened = await windowState(app);
+        expectEqual("a home with no saved window shows the window", opened.shown && opened.rect[2] - opened.rect[0] > 900, true);
+        expectEqual("the default size of the page", await app.evaluate(`[innerWidth, innerHeight]`), [1280, 840]);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+      const written = JSON.parse(read(path.join(fresh, "settings.json"))).window;
+      expectEqual("the window saved on the first close", [written.maximized, written.right > written.left, written.bottom > written.top], [false, true, true]);
+    },
+  },
 ];
 
 async function keepEvidence(ctx, check, number) {
@@ -3418,7 +3501,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

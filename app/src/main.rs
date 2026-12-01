@@ -24,6 +24,7 @@ mod loot;
 mod mapart;
 mod openmap;
 mod ops;
+mod placement;
 mod playtime;
 mod prices;
 mod professions;
@@ -204,6 +205,7 @@ fn main() {
             feats::feats_get,
             feats::feats_seen,
         ])
+        .on_window_event(placement::on_event)
         .setup(move |app| {
             let mut window = tauri::WebviewWindowBuilder::new(
                 app,
@@ -218,12 +220,15 @@ fn main() {
             .background_color(tauri::window::Color(0x14, 0x14, 0x16, 255))
             .inner_size(1280.0 * WINDOW_ZOOM, 840.0 * WINDOW_ZOOM)
             .min_inner_size(960.0, 620.0)
-            .zoom_hotkeys_enabled(true);
+            .zoom_hotkeys_enabled(true)
+            .visible(false);
             if let Some(dir) = settings::webview_data() {
                 let _ = std::fs::create_dir_all(&dir);
                 window = window.data_directory(dir);
             }
-            window.build()?.set_zoom(WINDOW_ZOOM)?;
+            let window = window.build()?;
+            window.set_zoom(WINDOW_ZOOM)?;
+            placement::open(&window);
 
             scarlet::upload::api::set_agent(
                 "scarlet-app",
