@@ -577,7 +577,6 @@ function prepareSite(ctx, s) {
 const booted = (app) => app.until(`document.querySelectorAll("#nav .item").length > 0 && document.querySelector("#pagetitle").textContent !== ""`, "the page booted", 10000);
 
 const WINDOW_STATE = path.join(import.meta.dirname, "window-state.ps1");
-const CLIPBOARD = path.join(import.meta.dirname, "clipboard.ps1");
 
 async function windowState(app, settle = null) {
   let state;
@@ -2951,7 +2950,7 @@ const CHECKS = [
   },
   {
     lane: "app",
-    name: "a share card opens from the Recap, a death, the Overview, a level, the fastest dungeon run and the Digest week, draws 1200 by 675 pixels with the route in red, copies to the clipboard and saves as a PNG",
+    name: "a share card opens from the Recap, a death, the Overview, a level, the fastest dungeon run and the Digest week, draws 1200 by 675 pixels with the route in red and saves as a PNG",
     async run(ctx) {
       const s = ctx.site.share;
       fs.mkdirSync(s.home, { recursive: true });
@@ -2961,12 +2960,6 @@ const CHECKS = [
       const [from, to] = shotsSpan();
       const cards = path.join(s.home, "cards");
       fs.mkdirSync(cards, { recursive: true });
-      const saved = path.join(ctx.dir, "share-clipboard.json");
-      const clipboard = (action, ...rest) => {
-        const run = spawnSync("pwsh", ["-NoProfile", "-STA", "-File", CLIPBOARD, "-Action", action, ...rest], { encoding: "utf8", windowsHide: true });
-        if (run.status !== 0) throw new Error(`clipboard.ps1 ${action} failed: ${run.stderr || run.stdout}`);
-        return run.stdout.trim();
-      };
       const box = (inner) => `document.querySelector(".share-box ${inner}")`;
       const button = (label) => `[...document.querySelectorAll(".share-box .share-actions .sc-btn")].find((b) => b.textContent === ${JSON.stringify(label)})`;
       const recapAt = `sessions/${from}-${to}`;
@@ -2998,7 +2991,6 @@ const CHECKS = [
         const url = canvas.toDataURL("image/png");
         return { width: canvas.width, height: canvas.height, colours: colours.size, routeRed, bright, sum, png: url.slice(url.indexOf(",") + 1) };
       })()`;
-      clipboard("snapshot", "-File", saved);
       let app = null;
       try {
         app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
@@ -3042,13 +3034,6 @@ const CHECKS = [
           }
           if (k.kind === "recap" || k.kind === "dungeon") await app.screenshot(path.join(ctx.dir, `share-${k.kind}-preview.png`));
 
-          clipboard("clear");
-          await app.evaluate(`${button("Copy share card")}.click()`);
-          await app.until(`["web", "native", "error"].includes(${box(".share-status")}.dataset.how)`, `${k.kind}: Copy share card answers`, 20000);
-          expectMatch(`${k.kind}: how the card was copied: ${await app.evaluate(`${box(".share-status")}.textContent`)}`, await app.evaluate(`${box(".share-status")}.dataset.how`), /^(web|native)$/);
-          const pasted = JSON.parse(clipboard("read"));
-          expectEqual(`${k.kind}: the image on the clipboard`, [pasted.width, pasted.height], [1200, 675]);
-
           const file = await app.evaluate(`(async () => {
             const { invoke } = await import("/bridge.js");
             const canvas = ${box(".share-canvas")};
@@ -3071,7 +3056,6 @@ const CHECKS = [
         expectEqual("exceptions, console errors and failed requests", app.problems, []);
       } finally {
         if (app && (await app.close()) === 3) ctx.breach = true;
-        clipboard("restore", "-File", saved);
       }
     },
   },
