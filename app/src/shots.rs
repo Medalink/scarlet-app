@@ -20,7 +20,7 @@ const PIN_SHOT_MS: i64 = 10_000;
 const NEAR_SECS: i64 = 2;
 const WRONG_EXT: u32 = 30;
 const THUMB_WIDTH: u32 = 480;
-const THUMB_DIR: &str = "shots";
+pub(crate) const THUMB_DIR: &str = "shots";
 const THUMB_CUT: u32 = 1;
 const MAX_FILE_BYTES: u64 = 96 * 1024 * 1024;
 const MAX_SIDE: u32 = 16_384;
@@ -81,8 +81,6 @@ fn settings_now(app: &AppHandle) -> Settings {
         .clone()
 }
 
-/// The `Screenshots` folder of each configured World of Warcraft folder, in settings order, and which of
-/// them sit beside the saved variables of the character asked about.
 struct Folders {
     shots: Vec<PathBuf>,
     mine: Vec<bool>,
@@ -103,6 +101,33 @@ fn folders(cfg: &Settings, character: Option<&str>) -> Folders {
         out.shots.push(game.join("Screenshots"));
     }
     out
+}
+
+fn thumb_source(file: &str) -> Option<&str> {
+    let stem = file.strip_suffix(".webp")?;
+    let mut it = stem.rsplitn(4, '-');
+    let numbers = [it.next()?, it.next()?, it.next()?];
+    let base = it.next()?;
+    let (head, ext) = base.rsplit_once('_')?;
+    let (date, time) = head.strip_prefix(PREFIX)?.split_once('_')?;
+    (numbers
+        .iter()
+        .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        && digits(date, 6)
+        && digits(time, 6)
+        && EXTENSIONS.contains(&ext))
+    .then_some(base)
+}
+
+fn prune(cache: &Path, homes: &HashMap<String, Vec<usize>>) {
+    let live: std::collections::HashSet<String> =
+        homes.keys().map(|n| n.replace('.', "_")).collect();
+    for e in std::fs::read_dir(cache).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if thumb_source(&name).is_some_and(|base| !live.contains(base)) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 struct Entry {
@@ -126,15 +151,23 @@ impl Entry {
 struct Index(Vec<Entry>);
 
 impl Index {
-    fn read(dirs: &Folders) -> Index {
+    fn read(dirs: &Folders, cache: &Path) -> Index {
         let mut homes: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut complete = true;
         for (d, dir) in dirs.shots.iter().enumerate() {
-            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let Ok(read) = std::fs::read_dir(dir) else {
+                complete = false;
+                continue;
+            };
+            for e in read.flatten() {
                 let name = e.file_name().to_string_lossy().to_string();
                 if parts(&name).is_some() {
                     homes.entry(name).or_default().push(d);
                 }
             }
+        }
+        if complete && !dirs.shots.is_empty() {
+            prune(cache, &homes);
         }
         let mut files: Vec<Entry> = Vec::new();
         for (name, held) in homes {
@@ -382,7 +415,7 @@ pub async fn moments(
 ) -> Vec<Moment> {
     let cfg = settings_now(&app);
     blocking(move || {
-        let index = Index::read(&folders(&cfg, Some(&character)));
+        let index = Index::read(&folders(&cfg, Some(&character)), &cfg.data.join(THUMB_DIR));
         collect(&app, &character, from_ms, to_ms, &index)
     })
     .await

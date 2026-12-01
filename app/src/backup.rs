@@ -224,7 +224,8 @@ fn add_tree(
         let Ok(kind) = entry.file_type() else {
             continue;
         };
-        if file_name.starts_with(PREFIX) || kind.is_symlink() {
+        let thumbnails = name == "out" && file_name == crate::shots::THUMB_DIR;
+        if file_name.starts_with(PREFIX) || kind.is_symlink() || thumbnails {
             continue;
         }
         if kind.is_dir() {

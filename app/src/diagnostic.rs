@@ -17,7 +17,7 @@ use zip::write::SimpleFileOptions;
 
 const REMOVED: &str = "(removed)";
 const PROFILE_TOKEN: &str = "%USERPROFILE%";
-const APP_FOLDERS: [&str; 3] = ["maps", "openmap", "openmap-dungeons"];
+const APP_FOLDERS: [&str; 4] = ["maps", "openmap", "openmap-dungeons", "shots"];
 const CHARACTER_FOLDERS: &str = "character folders";
 const LOG_TAIL_BYTES: u64 = 1 << 20;
 const PREFIX: &str = "Scarlet-diagnostic-";
