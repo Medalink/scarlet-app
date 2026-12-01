@@ -277,6 +277,30 @@ async function mapArt(body) {
     artSeg.appendChild(b);
   }
   artField.appendChild(artSeg);
-  body.append(artField, artNote);
+  const live = makeSwitch("Download map detail for sharper maps", s.live_maps !== false);
+  live.id = "live-maps";
+  live.style.display = "flex";
+  live.style.width = "fit-content";
+  live.style.marginTop = "16px";
+  const liveNote = el("div", "status");
+  let saving = false;
+  live.onclick = async () => {
+    if (saving) return;
+    saving = true;
+    const on = !live.classList.contains("on");
+    setSwitch(live, on);
+    liveNote.className = "status";
+    liveNote.textContent = "";
+    try {
+      await invoke("set_live_maps", { on });
+    } catch (e) {
+      setSwitch(live, !on);
+      liveNote.className = "status err";
+      liveNote.textContent = String(e);
+    } finally {
+      saving = false;
+    }
+  };
+  body.append(artField, artNote, live, liveNote);
   showArt(s.map_art || "dark");
 }

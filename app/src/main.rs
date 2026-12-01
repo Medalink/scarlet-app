@@ -166,6 +166,7 @@ fn main() {
             replay::map_replay,
             mapart::map_art_status,
             mapart::set_map_art,
+            mapart::set_live_maps,
             mapart::map_image_openmap,
             mapart::map_image_dark,
             mapart::map_detail,

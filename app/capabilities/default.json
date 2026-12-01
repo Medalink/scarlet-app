@@ -43,6 +43,7 @@
     "allow-map-replay",
     "allow-map-art-status",
     "allow-set-map-art",
+    "allow-set-live-maps",
     "allow-map-image-openmap",
     "allow-map-image-dark",
     "allow-map-detail",

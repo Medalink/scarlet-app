@@ -34,6 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "map_replay",
             "map_art_status",
             "set_map_art",
+            "set_live_maps",
             "map_image_openmap",
             "map_image_dark",
             "map_detail",

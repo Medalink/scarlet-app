@@ -883,7 +883,7 @@ function detailKit(ctx, s) {
   asked();
   const files = () => (fs.existsSync(folder) ? fs.readdirSync(folder).sort() : []);
   const clear = () => files().forEach((name) => fs.rmSync(path.join(folder, name)));
-  const setting = (on, server = ctx.website.url) => fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, live_map: on, upload: { enabled: false, server } }));
+  const setting = (on, server = ctx.website.url) => fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, live_maps: on, upload: { enabled: false, server } }));
   const marker = `document.querySelector("#map-canvas").dataset.live ?? null`;
   const covered = `(() => {
     const canvas = document.querySelector("#map-canvas");
@@ -937,7 +937,7 @@ function detailKit(ctx, s) {
     })()`);
   };
   const session = async (on, run, server) => {
-    setting(on, server);
+    if (on !== null) setting(on, server);
     const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
     try {
       await booted(app);
@@ -3455,7 +3455,7 @@ const CHECKS = [
   },
   {
     lane: "app",
-    name: "with live_map on the Map view opens a map's detail file in a Worker and draws it live, sharp at 16x and under the paths, and draws the sheet as before with the setting off, the file absent, the file corrupt, the context lost or the Worker failing",
+    name: "with live maps on the Map view opens a map's detail file in a Worker and draws it live, sharp at 16x and under the paths, and draws the sheet as before with the setting off, the file absent, the file corrupt, the context lost or the Worker failing",
     async run(ctx) {
       const s = ctx.site.live;
       fs.mkdirSync(s.home, { recursive: true });
@@ -3472,7 +3472,7 @@ const CHECKS = [
       expectEqual("exporting the live map fixture", exportSite(ctx, s).code, 0);
       const folder = path.join(path.dirname(s.out), "map-detail");
       const file = path.join(folder, `${ELWYNN}.detail`);
-      const setting = (on) => fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, live_map: on, upload: { enabled: false, server: ctx.website.url } }));
+      const setting = (on) => fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, live_maps: on, upload: { enabled: false, server: ctx.website.url } }));
       const covered = `(() => {
         const canvas = document.querySelector("#map-canvas");
         const px = canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height).data;
@@ -3566,7 +3566,7 @@ const CHECKS = [
       };
 
       const baked = await session(false, async (app) => {
-        expectEqual("map_art_status.live with live_map off", await liveStatus(app), false);
+        expectEqual("map_art_status.live with live maps off", await liveStatus(app), false);
         return sheet(app);
       });
 
@@ -3574,12 +3574,12 @@ const CHECKS = [
       fs.writeFileSync(file, inventedDetail(ELWYNN));
       const off = await session(false, async (app) => {
         const again = await sheet(app);
-        if (meanDiff(baked, again) > 1) throw mismatch("the Map view with live_map off and a detail file present against without one", "the same sheet", `mean difference ${meanDiff(baked, again).toFixed(2)}`);
+        if (meanDiff(baked, again) > 1) throw mismatch("the Map view with live maps off and a detail file present against without one", "the same sheet", `mean difference ${meanDiff(baked, again).toFixed(2)}`);
         return again;
       });
 
       const widths = await session(true, async (app) => {
-        expectEqual("map_art_status.live with live_map on", await liveStatus(app), true);
+        expectEqual("map_art_status.live with live maps on", await liveStatus(app), true);
         await app.until(`${marker} === "live"`, "the Map view draws the map live", 20000);
         const live = await app.evaluate(blocks);
         const differs = meanDiff(off, live);
@@ -3854,14 +3854,14 @@ const CHECKS = [
 
       fs.rmSync(file);
       const missing = await session(true, async (app) => {
-        expectEqual("map_art_status.live with live_map on", await liveStatus(app), true);
+        expectEqual("map_art_status.live with live maps on", await liveStatus(app), true);
         return sheet(app);
       });
-      if (meanDiff(off, missing) > 1) throw mismatch("the Map view with live_map on and no detail file against the sheet", "the same sheet", `mean difference ${meanDiff(off, missing).toFixed(2)}`);
+      if (meanDiff(off, missing) > 1) throw mismatch("the Map view with live maps on and no detail file against the sheet", "the same sheet", `mean difference ${meanDiff(off, missing).toFixed(2)}`);
 
       fs.writeFileSync(file, Buffer.concat([Buffer.from("SDTL"), Buffer.alloc(64, 7)]));
       const corrupt = await session(true, sheet);
-      if (meanDiff(off, corrupt) > 1) throw mismatch("the Map view with live_map on and a corrupt detail file against the sheet", "the same sheet", `mean difference ${meanDiff(off, corrupt).toFixed(2)}`);
+      if (meanDiff(off, corrupt) > 1) throw mismatch("the Map view with live maps on and a corrupt detail file against the sheet", "the same sheet", `mean difference ${meanDiff(off, corrupt).toFixed(2)}`);
       fs.rmSync(file);
 
       setting(true);
@@ -3880,7 +3880,7 @@ const CHECKS = [
   },
   {
     lane: "app",
-    name: "with live_map on the Map view draws the maps around the map live from their own detail files where their coordinates put them, leaves the around sheet where a map has no file, frees them on leaving the view, and asks for none of them with the setting off",
+    name: "with live maps on the Map view draws the maps around the map live from their own detail files where their coordinates put them, leaves the around sheet where a map has no file, frees them on leaving the view, and asks for none of them with the setting off",
     async run(ctx) {
       const DUSKWOOD = 1431;
       const s = ctx.site.neighbours;
@@ -3896,7 +3896,7 @@ const CHECKS = [
           else fs.rmSync(detailFile(id), { force: true });
         }
       };
-      const setting = (on) => fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, live_map: on, upload: { enabled: false, server: ctx.website.url } }));
+      const setting = (on) => fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, live_maps: on, upload: { enabled: false, server: ctx.website.url } }));
       const covered = `(() => {
         const canvas = document.querySelector("#map-canvas");
         const px = canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height).data;
@@ -4030,15 +4030,15 @@ const CHECKS = [
       const sheetOnly = await session(false, async (app) => {
         await toTheSouthEdge(app);
         await sleep(2500);
-        expectEqual("the live marker with live_map off", await app.evaluate(marker), null);
-        expectEqual("the maps drawn live around the map with live_map off", await app.evaluate(around), []);
-        expectEqual("the textures held with live_map off", await app.evaluate(`window.__held()`), 0);
+        expectEqual("the live marker with live maps off", await app.evaluate(marker), null);
+        expectEqual("the maps drawn live around the map with live maps off", await app.evaluate(around), []);
+        expectEqual("the textures held with live maps off", await app.evaluate(`window.__held()`), 0);
         const calls = await invoked(app);
-        expectEqual("map_neighbours calls with live_map off", countOf(calls, "map_neighbours"), 0);
-        expectEqual("map_detail calls for a map other than the one shown with live_map off", calls.filter(([c, m]) => c === "map_detail" && m !== ELWYNN), []);
+        expectEqual("map_neighbours calls with live maps off", countOf(calls, "map_neighbours"), 0);
+        expectEqual("map_detail calls for a map other than the one shown with live maps off", calls.filter(([c, m]) => c === "map_detail" && m !== ELWYNN), []);
         return app.evaluate(picture);
       });
-      expectEqual("the requests to the website with live_map off", ctx.website.maps.log.splice(0), []);
+      expectEqual("the requests to the website with live maps off", ctx.website.maps.log.splice(0), []);
 
       place([ELWYNN]);
       const held = await session(true, async (app) => {
@@ -4142,7 +4142,7 @@ const CHECKS = [
   },
   {
     lane: "app",
-    name: "with live_map on a map's detail file is downloaded once from the website, kept across restarts, fetched again only when the website lists other bytes, and never trusted when it fails a check; with live_map off nothing is asked for",
+    name: "with live maps on a map's detail file is downloaded once from the website, kept across restarts, fetched again only when the website lists other bytes, and never trusted when it fails a check; with live maps off nothing is asked for",
     async run(ctx) {
       const s = ctx.site.download;
       fs.mkdirSync(s.home, { recursive: true });
@@ -4199,10 +4199,10 @@ const CHECKS = [
       clear();
       await session(false, async (app) => {
         await stays(app);
-        expectEqual("map_detail with live_map off", await app.evaluate(`(async () => (await (await import("/bridge.js")).invoke("map_detail", { map: ${ELWYNN} })).byteLength)()`), 0);
+        expectEqual("map_detail with live maps off", await app.evaluate(`(async () => (await (await import("/bridge.js")).invoke("map_detail", { map: ${ELWYNN} })).byteLength)()`), 0);
       });
-      expectEqual("the requests with live_map off", asked(), []);
-      expectEqual("the cache folder with live_map off", files(), []);
+      expectEqual("the requests with live maps off", asked(), []);
+      expectEqual("the cache folder with live maps off", files(), []);
 
       publish({ [ELWYNN]: elwynn, [WESTFALL]: westfall });
       const asking = [["cut short", (body) => ({ body, cut: Math.floor(body.length / 2) })], ["with wrong bytes of the right length", (body) => ({ body: Buffer.from(body.map((b, i) => (i === body.length - 1 ? b ^ 1 : b))) })], ["longer than listed", (body) => ({ body: Buffer.concat([body, Buffer.alloc(16, 1)]) })]];
@@ -4228,6 +4228,16 @@ const CHECKS = [
       asked();
       await session(true, offline, "http://127.0.0.1:9");
       expectEqual("the cache folder after the website was down", files(), [elwynnFile, "manifest.json"].sort());
+      state.down = true;
+      await session(true, async (app) => {
+        await offline(app);
+        state.down = false;
+        await app.evaluate(goTo("Elwynn"));
+        await live(app);
+        await app.evaluate(goTo("Westfall"));
+        await app.until(`${marker} === "live"`, "a map whose download failed is tried again when it is shown again, and draws live", 20000);
+      });
+      asked();
 
       clear();
       const hostile = { format: 1, maps: { [ELWYNN]: { ...entryOf(ELWYNN, elwynn), file: "../../x.bin" }, [WESTFALL]: { ...entryOf(WESTFALL, westfall), bytes: 10 * 1024 ** 3 }, "01": { ...entryOf(1, elwynn), file: `01.${hash(elwynn).slice(0, 16)}.bin` }, [IRONFORGE]: entryOf(IRONFORGE, westfall) } };
@@ -4245,7 +4255,86 @@ const CHECKS = [
   },
   {
     lane: "app",
-    name: "with live_map on a map's detail file that comes with the installer is drawn live without a download when the website lists the same bytes, replaced by one download when it lists other bytes, drawn as it is when the website cannot be asked, and never preferred to a hand-placed file; with live_map off it is not drawn",
+    name: "live maps are on for a settings file without the key and for one that holds the old live_map false, the Settings switch shows and changes them, and with it off the Map view draws the sheet and asks the website for nothing, across a restart",
+    async run(ctx) {
+      const s = ctx.site.liveDefault;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeWow(s.wow);
+      expectEqual("exporting the live maps default fixture", exportSite(ctx, s).code, 0);
+      const kit = detailKit(ctx, s);
+      const { LISTING, nameOf, publish, asked, files, clear, session, live, stays, only, eventually } = kit;
+      const file = path.join(s.home, "settings.json");
+      const write = (extra) => fs.writeFileSync(file, JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url }, ...extra }));
+      const saved = () => JSON.parse(fs.readFileSync(file, "utf8"));
+      const elwynn = inventedDetail(ELWYNN);
+      const elwynnFile = nameOf(ELWYNN, elwynn);
+      const url = `/map-tiles/detail/${elwynnFile}`;
+      publish({ [ELWYNN]: elwynn });
+      const status = (app) => app.evaluate(`(async () => (await import("/bridge.js")).invoke("map_art_status"))()`).then((got) => got.live);
+      const box = `document.querySelector("#live-maps")`;
+      const toSettings = async (app) => {
+        await open(app, "settings", /Download map detail for sharper maps/, null, "settings/map");
+        await app.until(`${box}?.getAttribute("aria-checked") !== undefined`, "the switch is drawn");
+      };
+      const toMap = async (app) => {
+        await open(app, "map", /Elwynn Forest 2m 9s Westfall 2m 4s/);
+        await app.until(`${kit.covered} > 0.5`, "the Map view draws art over most of its canvas", 15000);
+      };
+      const shows = async (app, on) => {
+        expectEqual("the switch's state", await app.evaluate(`${box}.getAttribute("aria-checked")`), String(on));
+        expectEqual("the switch's label", await app.evaluate(`${box}.textContent.trim()`), "Download map detail for sharper maps");
+      };
+
+      write({});
+      await session(null, async (app) => {
+        expectEqual("map_art_status.live for a settings file without the key", await status(app), true);
+        await live(app);
+      });
+      expectEqual("the requests of a map opened with no key in the settings file", asked(), [LISTING, url]);
+
+      clear();
+      write({ live_map: false });
+      await session(null, async (app) => {
+        expectEqual("map_art_status.live for a settings file with live_map false", await status(app), true);
+        await live(app);
+      });
+      expectEqual("the requests of a map opened with live_map false in the settings file", asked(), [LISTING, url]);
+
+      write({});
+      await session(null, async (app) => {
+        await live(app);
+        await toSettings(app);
+        await shows(app, true);
+        await app.screenshot(path.join(ctx.dir, "settings-live-switch.png"));
+        asked();
+        await app.evaluate(`${box}.click()`);
+        await app.until(`${box}.getAttribute("aria-checked") === "false"`, "the switch turns off");
+        await eventually("live_maps false in the settings file", () => saved().live_maps === false);
+        expectEqual("the old key in the settings file", "live_map" in saved(), false);
+        await toMap(app);
+        await stays(app);
+        expectEqual("map_art_status.live after the switch is turned off", await status(app), false);
+        expectEqual("the requests after the switch is turned off", asked(), []);
+      });
+      expectEqual("the cache folder after the switch is turned off", files(), [elwynnFile, "manifest.json"].sort());
+
+      await session(null, async (app) => {
+        await stays(app);
+        expectEqual("the requests of a restart with the switch off", asked(), []);
+        await toSettings(app);
+        await shows(app, false);
+        await app.evaluate(`${box}.click()`);
+        await app.until(`${box}.getAttribute("aria-checked") === "true"`, "the switch turns on");
+        await toMap(app);
+        await live(app);
+        expectEqual("the files asked for after the switch is turned on again (the kept one is used)", only(asked(), "file"), []);
+        expectEqual("live_maps in the settings file", saved().live_maps, true);
+      });
+    },
+  },
+  {
+    lane: "app",
+    name: "with live maps on a map's detail file that comes with the installer is drawn live without a download when the website lists the same bytes, replaced by one download when it lists other bytes, drawn as it is when the website cannot be asked, and never preferred to a hand-placed file; with live maps off it is not drawn",
     async run(ctx) {
       const s = ctx.site.bundled;
       fs.mkdirSync(s.home, { recursive: true });
@@ -4312,8 +4401,8 @@ const CHECKS = [
 
         clear();
         await session(false, stays);
-        expectEqual("the requests with live_map off and a carried file", asked(), []);
-        expectEqual("the cache folder with live_map off and a carried file", files(), []);
+        expectEqual("the requests with live maps off and a carried file", asked(), []);
+        expectEqual("the cache folder with live maps off and a carried file", files(), []);
       } finally {
         fs.rmSync(carried, { recursive: true, force: true });
         web.answer = () => null;
@@ -6540,7 +6629,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

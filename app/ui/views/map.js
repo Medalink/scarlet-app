@@ -3,7 +3,7 @@
 // folder, or the player's OpenMap). Settings' Map art choice OpenMap adds the game look, the art as
 // OpenMap draws it, when its addon is installed. The game look colours the paths by session and draws
 // a teleport as a dashed jump. The survey look draws the paths in one colour with place names and the
-// layers the buttons switch. With the live_map setting on, the map's detail file, when it has one, draws
+// layers the buttons switch. With the live_maps setting on, the map's detail file, when it has one, draws
 // the survey look live over the sheet (maplive.js).
 
 import { invoke, el, dur, esc, PALETTE, state, openmapMissing } from "../lib.js";
@@ -45,10 +45,8 @@ function releaseLive(found) {
   found.opening = null;
   found.nb?.dispose();
   found.nb = undefined;
-  if (found.live) {
-    closeLive(found.live);
-    found.live = undefined;
-  }
+  if (found.live) closeLive(found.live);
+  found.live = undefined;
   if (onScreen === found) onScreen = null;
 }
 

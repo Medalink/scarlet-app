@@ -21,7 +21,7 @@ pub struct ArtStatus {
     reason: Option<&'static str>,
     version: Option<String>,
     wow: String,
-    /// The `live_map` setting: draw the Survey look live from a map's detail file.
+    /// The `live_maps` setting: draw the Survey look live from a map's detail file.
     live: bool,
 }
 
@@ -39,8 +39,24 @@ pub fn map_art_status(app: AppHandle) -> ArtStatus {
         reason: found.as_ref().err().copied(),
         version: found.ok().map(|i| i.version),
         wow: s.wow.display().to_string(),
-        live: s.live_map,
+        live: s.live_maps,
     }
+}
+
+/// Turn "Download map detail for sharper maps" on or off; the Map view reads it the next time it is drawn.
+#[tauri::command(async)]
+pub fn set_live_maps(app: AppHandle, on: bool) -> Result<bool, String> {
+    settings::update_then(
+        |c| c.live_maps = on,
+        |saved| {
+            state(&app)
+                .settings
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .live_maps = saved.live_maps;
+        },
+    )?;
+    Ok(on)
 }
 
 #[tauri::command(async)]
@@ -117,7 +133,7 @@ pub fn map_image_dark(app: AppHandle, map: u32, around: Option<bool>) -> tauri::
 
 /// A map's detail file (the format `tools/terrain/detail.mjs` writes) from the `map-detail` folder
 /// beside the data folder, else from the app's `detail` resource folder; empty when neither has it.
-/// With `live_map` on, a map the folder lacks is downloaded into it first (see `mapdetail`).
+/// With `live_maps` on, a map the folder lacks is downloaded into it first (see `mapdetail`).
 #[tauri::command]
 pub async fn map_detail(app: AppHandle, map: u32) -> tauri::ipc::Response {
     let (data, live) = {
@@ -125,7 +141,7 @@ pub async fn map_detail(app: AppHandle, map: u32) -> tauri::ipc::Response {
             .settings
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        (s.data.clone(), s.live_map)
+        (s.data.clone(), s.live_maps)
     };
     let resources = app.path().resource_dir().ok().map(|d| d.join("detail"));
     let bytes = tauri::async_runtime::spawn_blocking(move || {

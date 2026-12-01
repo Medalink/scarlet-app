@@ -102,7 +102,7 @@ Versions come from tags only. No committed file holds one:
 ## City detail files
 
 The installer carries the map detail files of the four outdoor cities (uiMapIDs 1453, 1454, 1456 and 1457, about
-3 MB), so those maps draw live with `live_map` on and no download. Every other map is downloaded from the website on
+3 MB), so those maps draw live with `live_maps` on and no download. Every other map is downloaded from the website on
 first open (see `app/src/mapdetail.rs`). The files are not committed: `app/detail-pins.json` holds, per city, the
 website's file name, length and SHA-256.
 

@@ -50,10 +50,10 @@ pub struct Settings {
     /// player's OpenMap addon).
     #[serde(default = "default_map_art")]
     pub map_art: String,
-    /// Draw the Map view's Survey look live from a map's detail file. No control in Settings: set
-    /// `live_map` in settings.json.
-    #[serde(default)]
-    pub live_map: bool,
+    /// Draw the Map view's Survey look live from a map's detail file, downloaded from the Scarlet
+    /// website. On until the player turns it off in Settings.
+    #[serde(default = "default_live_maps")]
+    pub live_maps: bool,
     /// Uploading to the Scarlet website: off until the player turns it on.
     #[serde(default)]
     pub upload: scarlet::upload::config::UploadConfig,
@@ -98,6 +98,10 @@ fn default_keep_addon() -> bool {
 }
 
 fn default_setup_done() -> bool {
+    true
+}
+
+fn default_live_maps() -> bool {
     true
 }
 
@@ -324,7 +328,7 @@ fn fallback() -> Settings {
             last_view: "overview".into(),
             open_with_wow: false,
             map_art: default_map_art(),
-            live_map: false,
+            live_maps: default_live_maps(),
             upload: Default::default(),
             track: None,
             keep_addon: true,
@@ -348,7 +352,7 @@ fn fallback() -> Settings {
         last_view: "overview".into(),
         open_with_wow: false,
         map_art: default_map_art(),
-        live_map: false,
+        live_maps: default_live_maps(),
         upload: Default::default(),
         track: None,
         keep_addon: true,

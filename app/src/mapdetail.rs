@@ -1,5 +1,5 @@
 //! Map detail files for the live Map view: the `map-detail` folder beside the data folder holds them, and
-//! with `live_map` on a missing one is downloaded once from the Scarlet website and kept.
+//! with `live_maps` on a missing one is downloaded once from the Scarlet website and kept.
 //!
 //! The website lists every file in `/map-tiles/detail/manifest.json` with its length and SHA-256, and a file's
 //! name carries the start of its hash, so a name never changes bytes. A cached file is read only when it is
@@ -7,7 +7,7 @@
 //! once it passes them. The last manifest is kept in the folder, so a cached map opens offline. A release
 //! build carries the files of a few maps in the app's `detail` resource folder: one that is the file the
 //! manifest names is answered from there, never downloaded and never copied into the folder, and with no
-//! manifest at all it is answered as it is. Nothing in here makes a request or writes a file while `live_map`
+//! manifest at all it is answered as it is. Nothing in here makes a request or writes a file while `live_maps`
 //! is off.
 
 use crate::classpage;
