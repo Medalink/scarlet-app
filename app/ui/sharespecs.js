@@ -174,7 +174,7 @@ export async function dungeonSpec(name, dungeon, run, shot) {
     kind: "dungeon",
     name,
     class: cls,
-    title: `Fastest ${dungeon} run`,
+    title: "Fastest run",
     where: dungeon,
     at: run.start * MS,
     figures: figuresOf([
