@@ -281,7 +281,6 @@ function drawText(ctx, spec, parts) {
   ctx.letterSpacing = "0px";
 }
 
-/** Draws the card of `spec` on `canvas` at 1200 x 675. `parts` is what `loadParts` gave; `backdrop` puts the screenshot behind. */
 function paint(canvas, spec, parts, backdrop) {
   canvas.width = CARD_WIDTH;
   canvas.height = CARD_HEIGHT;

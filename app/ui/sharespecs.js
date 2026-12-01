@@ -16,7 +16,6 @@ const MS = 1000;
 
 const classes = new Map();
 
-/** The class key of character `ch`, from its overview; null when it has none. */
 function classOf(ch) {
   if (!classes.has(ch)) {
     classes.set(
@@ -39,7 +38,6 @@ async function shotAt(ch, code, ms) {
   return claimShots(list, [{ code, ms }])[0]?.file ?? null;
 }
 
-/** The first four of `rows` (`[label, value, text]`) whose value is not zero, as card figures. */
 const figuresOf = (rows) =>
   rows
     .filter(([, value]) => value)
@@ -48,7 +46,6 @@ const figuresOf = (rows) =>
 
 const kills = (n) => ["Kills", n, num(n)];
 
-/** Where the session of `recap` was at `at` seconds into it: the stretch of the zone list that holds it. */
 function zoneAt(recap, at) {
   let name = recap.zone;
   for (const z of recap.zones ?? []) if (z.at <= at) name = z.name;
