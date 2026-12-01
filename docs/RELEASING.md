@@ -8,7 +8,7 @@ same two commits promoted.
 
 Every land on `main` of `Medalink/scarlet-app` or `Medalink/scarlet` builds the next beta. Once scarlet-app's edge
 ring has delivered the land, the flow ring `beta` starts the T3 workflow `scarlet-release` on medaviper through its
-webhook. The workflow waits while a game runs, as the edge builder does, then runs the beta lane below with
+webhook. The workflow builds at once, while a game runs too, one build at a time, and runs the beta lane below with
 `-AppSha <sha> -Stores yes`. There is no daily question and no promote question.
 
 A beta publishes the GitHub prerelease, updates the Beta feed and uploads the addon to CurseForge and Wago as a beta
