@@ -376,8 +376,6 @@ pub struct PlaceOut {
     secs: i64,
     worth: Pair<i64>,
     rate: Pair<Option<i64>>,
-    /// The place's 1-based rank among the places of the tab at the other basis.
-    rank_other: usize,
     top: Vec<TopItem>,
 }
 
@@ -397,15 +395,11 @@ struct PlaceAgg {
 
 type PlaceKey = (String, Cell);
 
-fn place_order(a: &PlaceOut, b: &PlaceOut, chosen: bool) -> std::cmp::Ordering {
-    let standing = |p: &PlaceOut| {
-        if chosen {
-            (p.rate.chosen, p.worth.chosen)
-        } else {
-            (p.rate.other, p.worth.other)
-        }
-    };
-    let ((ar, aw), (br, bw)) = (standing(a), standing(b));
+fn place_order(a: &PlaceOut, b: &PlaceOut) -> std::cmp::Ordering {
+    let ((ar, aw), (br, bw)) = (
+        (a.rate.chosen, a.worth.chosen),
+        (b.rate.chosen, b.worth.chosen),
+    );
     br.is_some()
         .cmp(&ar.is_some())
         .then(br.cmp(&ar))
@@ -464,7 +458,6 @@ impl Model<'_> {
                 .worth
                 .map(|w| enough.then(|| (w as f64 * 3600.0 / p.secs).round() as i64))
                 .pair(basis),
-            rank_other: 0,
             top: top
                 .into_iter()
                 .take(3)
@@ -483,12 +476,7 @@ impl Model<'_> {
             .iter()
             .map(|(k, p)| self.place_out(k, p, basis))
             .collect();
-        out.sort_by(|a, b| place_order(a, b, true));
-        let mut by_other: Vec<usize> = (0..out.len()).collect();
-        by_other.sort_by(|&a, &b| place_order(&out[a], &out[b], false));
-        for (rank, i) in by_other.into_iter().enumerate() {
-            out[i].rank_other = rank + 1;
-        }
+        out.sort_by(place_order);
         out
     }
 }
@@ -741,7 +729,6 @@ pub struct BestItem {
 
 #[derive(Serialize)]
 pub struct Callouts {
-    place: Option<PlaceOut>,
     item: Option<BestItem>,
     profession: Option<ProfRow>,
     character: Option<CharRow>,
@@ -1030,7 +1017,6 @@ fn view(st: &Store, ch: Option<&str>, period: &str, tab: &str, basis: Basis) -> 
             figure: r.figure,
         });
     let callouts = Callouts {
-        place: places.first().filter(|p| p.worth.chosen > 0).cloned(),
         item: best_item,
         profession: if tab == all {
             professions.first().cloned()

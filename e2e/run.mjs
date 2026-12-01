@@ -2799,8 +2799,8 @@ const CHECKS = [
       const page = await app.evaluate(BODY);
       expectMatch("the chart of the All tab is titled by its total", page, /Total by (day|week)/);
       expectNoMatch("the chart of the All tab", page, /Worth by/);
-      expectMatch("the figures and the note", page,/^(?=.*Total)(?=.*Gathered)(?=.*Crafting profit)(?=.*2 crafts have no recipe on record and are left out of profit)(?=.*Best place)(?=.*Best item)(?=.*Best profession)/);
-      expectEqual("place rows on the page", (await text(app, "#body .pf-place")).length, 5);
+      expectMatch("the figures and the note", page,/^(?=.*Total)(?=.*Gathered)(?=.*Crafting profit)(?=.*2 crafts have no recipe on record and are left out of profit)(?=.*Best zone)(?=.*Best item)(?=.*Best profession)/);
+      expectEqual("one row a zone on the All tab, its spots and professions under its name", (await text(app, "#body .pf-place .pf-pl small")).map((t) => t.split(" · ")).map(([spots, names]) => `${spots} · ${names.split(", ").sort().join(", ")}`).sort(), ["2 spots · Herbalism, Mining", "3 spots · Fishing, Herbalism, Mining"]);
       const heads = await text(app, "#body .pf-table th");
       expectEqual("item columns, with no price change while no prices by day are held", heads, ["Item", "Quantity", "Each", "Worth", "Cost", "Profit"]);
       expectEqual("items on the All tab", (await text(app, "#body .pf-table tbody tr")).length, all.items.length);
@@ -2832,7 +2832,12 @@ const CHECKS = [
       await app.until(`document.querySelector("#body .pf-table tbody tr").classList.contains("pf-on") && ${opened} === ${JSON.stringify(first)}`, "the first item row opened with Enter");
       await app.evaluate(`document.querySelectorAll("#body .pf-place")[1].focus()`);
       expectEqual("place rows are buttons, which Space and Enter press", await app.evaluate(`document.querySelectorAll("#body .pf-place")[1].tagName`), "BUTTON");
-      await app.until(`document.querySelectorAll("#body .pf-map .pf-pin").length > 0 && document.querySelector("#body .pf-map canvas")`, "the zone's sheet drawn with pins");
+      await app.until(`document.querySelector("#body .pf-map canvas.pf-heat")`, "the zone's sheet drawn with its heat");
+      const heat = await app.evaluate(`(() => { const c = document.querySelector("#body .pf-map canvas.pf-heat"); const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; })()`);
+      if (!(heat > 100)) throw mismatch("pixels of heat on the zone's sheet", "more than 100", String(heat));
+      expectEqual("no numbered pins on the zone's sheet", await app.evaluate(`document.querySelectorAll("#body .pf-map button").length`), 0);
+      expectMatch("the heat's key", await app.evaluate(`document.querySelector("#body .pf-heat-key").innerText.replace(/\\s+/g, " ")`), /^Less ?More ?Gold gathered$/);
+      await app.screenshot(path.join(ctx.dir, "professions-heat.png"));
       const search = `(() => { const q = document.querySelector("#body .pf-items input"); q.value = "bloom"; q.dispatchEvent(new Event("input")); })()`;
       await app.evaluate(search);
       await app.until(`document.querySelectorAll("#body .pf-table tbody tr").length === 1`, "the search narrows to one item");
@@ -2934,7 +2939,7 @@ const CHECKS = [
         await app.viewport(width, height);
         for (const [label, tab] of [["all", "all"], ["herb", "herb"], ["crafting", "c197"]]) {
           await openProfessions(app, tab);
-          if (tab !== "c197") await app.until(`document.querySelectorAll("#body .pf-pin").length > 0`, "pins drawn");
+          if (tab !== "c197") await app.until(`document.querySelector("#body .pf-map canvas.pf-heat")`, "the heat drawn");
           const wide = await app.evaluate(`document.documentElement.scrollWidth > document.documentElement.clientWidth`);
           expectEqual(`${label} at ${width}: no sideways scroll`, wide, false);
           await shoot(label, width, height);
@@ -3139,7 +3144,6 @@ const CHECKS = [
         const detailNow = await professionItemPairs(app, ctx, "herb", 2447, false, "all", "now", who.name);
         expectEqual("sold money is real coin, the same on both bases", [detail.sold.vendor.copper, detailNow.sold.vendor.copper, detail.sold.auction.copper, detailNow.sold.auction.copper], [300, 300, 0, 0]);
         expectEqual("held units are the same on both bases and their worth follows the basis", [detail.sold.held.units, detailNow.sold.held.units, detail.sold.held.copper.chosen === detailNow.sold.held.copper.other, detail.sold.held.copper.chosen !== detailNow.sold.held.copper.chosen], [15, 15, true, true]);
-        expectEqual("places carry their rank at the other basis", thenView.places.every((p) => Number.isInteger(p.rank_other) && p.rank_other >= 1 && p.rank_other <= thenView.places.length), true);
 
         const percentText = (item) => {
           const r = (worthOf(item, false) - worthOf(item, true)) / worthOf(item, true);
@@ -3301,7 +3305,7 @@ const CHECKS = [
       const app = await gathererApp(ctx);
       const herb = await professionsView(app, ctx, "herb");
       await openProfessions(app, "herb");
-      await app.until(`document.querySelectorAll("#body .pf-map .pf-pin").length > 0 && document.querySelector("#body .pf-open")`, "the zone's sheet with its link to the Map");
+      await app.until(`document.querySelector("#body .pf-map canvas.pf-heat") && document.querySelector("#body .pf-open")`, "the zone's sheet with its link to the Map");
       await app.evaluate(`document.querySelector("#body .pf-open").click()`);
       await app.until(`document.querySelector("#nav .item.active")?.dataset.key === "map" && document.querySelector("#body[data-ready='1'] .map-best:not([hidden])")`, "the Map view opened on the zone");
       expectEqual("the route", await app.evaluate(`location.hash`), `#map/${herb.places[0].map}`);

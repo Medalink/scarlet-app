@@ -1,6 +1,6 @@
 // Professions: what each gathering and crafting profession made, from the player's own lines and today's prices.
-// Gathering tabs rank places by gold an hour and show the zone's sheet beside the list; crafting tabs show profit
-// after reagents. The prices come from the website when it answers, else from what the player saw in the game.
+// Gathering tabs rank zones by gold an hour and show a heatmap of the selected zone's spots beside the list;
+// crafting tabs show profit after reagents. The prices come from the website when it answers, else from what the player saw in the game.
 
 import { invoke, el, elText, state, esc, num, dur, money, moneyHtml, displayName, tile, tiles, stack, lineChart, wireLineCharts, wireTips, stamp, keyMs, shortDay } from "../lib.js";
 import { surveyArt, restyle } from "./mapart.js";
@@ -12,7 +12,6 @@ const BASES = [["then", "At the time"], ["now", "Current"]];
 const PRICE_EVERY_MS = 15 * 60 * 1000;
 const PLACES_PER_PAGE = 10;
 const ITEMS_PER_PAGE = 25;
-const MAX_PINS = 40;
 const ART_WIDTH = 900;
 const ART_KEEP = 6;
 const MIN_RATE_SECS = 300;
@@ -321,11 +320,11 @@ function callouts(view, open) {
     b.append(line instanceof Node ? line : el("span", "sc-sub", line));
     cards.push(b);
   };
-  if (c.place) {
-    const p = c.place;
-    const pair = p.rate.chosen == null ? p.worth : p.rate;
-    const line = el("span", "sc-sub", `${p.rate.chosen == null ? moneyHtml(p.worth.chosen) : `${moneyHtml(p.rate.chosen)} an hour`} ${chip(pair)} at ${coords(p)}`);
-    card("Best place", p.zone, line, () => open.place(p));
+  const best = sortedZones(zonesOf(view.places ?? []), "rate")[0];
+  if (best?.worth.chosen > 0) {
+    const pair = best.rate.chosen == null ? best.worth : best.rate;
+    const line = el("span", "sc-sub", `${best.rate.chosen == null ? moneyHtml(best.worth.chosen) : `${moneyHtml(best.rate.chosen)} an hour`} ${chip(pair)}`);
+    card("Best zone", best.zone, line, () => open.place(best));
   }
   if (c.item) card("Best item", c.item.name, el("span", "sc-sub", `${moneyHtml(c.item.figure.chosen)} ${c.item.crafted ? "profit" : "worth"} ${chip(c.item.figure)}`), () => open.item(c.item));
   if (c.profession) {
@@ -408,52 +407,121 @@ function daysPanel(view) {
   return p;
 }
 
-function sortedPlaces(list, key) {
-  if (key === "rate") return list;
-  return [...list].sort((a, b) => (key === "secs" ? b[key] - a[key] : b[key].chosen - a[key].chosen) || (a.id < b.id ? -1 : 1));
+function zonesOf(places) {
+  const byMap = new Map();
+  for (const p of places) {
+    let z = byMap.get(p.map);
+    if (!z) byMap.set(p.map, (z = { map: p.map, zone: p.zone, cells: [], secs: 0, attempts: 0, worth: { chosen: 0, other: 0 }, byProfession: new Map() }));
+    z.cells.push(p);
+    z.secs += p.secs;
+    z.attempts += p.attempts;
+    z.worth.chosen += p.worth.chosen;
+    z.worth.other += p.worth.other;
+    z.byProfession.set(p.profession, (z.byProfession.get(p.profession) ?? 0) + p.worth.chosen);
+  }
+  return [...byMap.values()].map((z) => {
+    const rate = (w) => (z.secs >= MIN_RATE_SECS ? Math.round((w * 3600) / z.secs) : null);
+    const professions = [...z.byProfession].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+    return { map: z.map, zone: z.zone, cells: z.cells, secs: z.secs, attempts: z.attempts, worth: z.worth, rate: { chosen: rate(z.worth.chosen), other: rate(z.worth.other) }, professions };
+  });
 }
 
-async function mapBox(sorted, selected, pick, openmap, token) {
+function sortedZones(zones, key, side = "chosen") {
+  const pair = key === "rate" ? "rate" : "worth";
+  const cmp = (a, b) => (key === "secs" ? b.secs - a.secs : (b[pair][side] ?? -1) - (a[pair][side] ?? -1)) || b.worth[side] - a.worth[side] || (a.map < b.map ? -1 : a.map > b.map ? 1 : 0);
+  return [...zones].sort(cmp);
+}
+
+const HEAT_RADIUS = 0.03;
+
+function heatRamp() {
+  const c = el("canvas");
+  c.width = 256;
+  c.height = 1;
+  const ctx = c.getContext("2d");
+  const g = ctx.createLinearGradient(0, 0, 256, 0);
+  g.addColorStop(0, "rgba(255, 45, 85, 0)");
+  g.addColorStop(0.15, "rgba(255, 45, 85, 0.55)");
+  g.addColorStop(0.55, "rgba(255, 45, 85, 0.9)");
+  g.addColorStop(1, "rgb(255, 214, 102)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 1);
+  return ctx.getImageData(0, 0, 256, 1).data;
+}
+
+function drawHeat(canvas, cells, key) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const weight = (p) => (key === "secs" ? p.secs : p.worth.chosen);
+  const top = Math.max(0, ...cells.map(weight));
+  if (top <= 0) return;
+  const mix = el("canvas");
+  mix.width = w;
+  mix.height = h;
+  const m = mix.getContext("2d");
+  m.globalCompositeOperation = "lighter";
+  const r = w * HEAT_RADIUS;
+  for (const p of cells) {
+    const a = weight(p) / top;
+    if (a <= 0) continue;
+    const cx = (p.x / 100) * w;
+    const cy = (p.y / 100) * h;
+    const g = m.createRadialGradient(cx, cy, 0, cx, cy, r);
+    g.addColorStop(0, `rgba(0, 0, 0, ${a})`);
+    g.addColorStop(1, "rgba(0, 0, 0, 0)");
+    m.fillStyle = g;
+    m.fillRect(cx - r, cy - r, r * 2, r * 2);
+  }
+  const img = m.getImageData(0, 0, w, h);
+  const ramp = heatRamp();
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const k = Math.min(255, d[i + 3]) * 4;
+    d[i] = ramp[k];
+    d[i + 1] = ramp[k + 1];
+    d[i + 2] = ramp[k + 2];
+    d[i + 3] = ramp[k + 3];
+  }
+  canvas.getContext("2d").putImageData(img, 0, 0);
+}
+
+async function mapBox(selected, key, openmap, token) {
   const box = el("div", "pf-map");
-  const here = sorted.map((p, i) => ({ p, rank: i + 1 })).filter((x) => x.p.map === selected.map);
   const head = el("div", "pf-map-h");
   const open = elText("a", "pf-open", "Open in Map");
   open.href = `#map/${selected.map}`;
-  head.append(elText("b", "", selected.zone), elText("span", "dim", `${num(here.length)} of ${plural(sorted.length, "place", "places")}`), open);
+  head.append(elText("b", "", selected.zone), elText("span", "dim", plural(selected.cells.length, "spot", "spots")), open);
   const frame = el("div", "pf-mapbox");
   box.append(head, frame);
   const art = await artFor(selected.map, openmap);
   if (token !== alive) return box;
+  const heat = el("canvas", "pf-heat");
   if (art) {
     const c = el("canvas");
-    c.width = art.canvas.width;
-    c.height = art.canvas.height;
+    c.width = heat.width = art.canvas.width;
+    c.height = heat.height = art.canvas.height;
     c.getContext("2d").drawImage(art.canvas, 0, 0);
     frame.style.aspectRatio = `1 / ${art.asp}`;
     frame.append(c);
   } else {
+    heat.width = ART_WIDTH;
+    heat.height = ART_WIDTH * 2 / 3;
     frame.style.aspectRatio = "3 / 2";
     frame.append(elText("span", "pf-noart", "No map art for this zone"));
   }
-  for (const { p, rank } of here.slice(0, MAX_PINS)) {
-    const pin = el("button", `pf-pin${p.id === selected.id ? " on" : ""}`, String(rank));
-    pin.type = "button";
-    pin.style.left = `${p.x}%`;
-    pin.style.top = `${p.y}%`;
-    pin.title = `${p.zone}, ${coords(p)}`;
-    pin.onclick = () => pick(p);
-    frame.append(pin);
-  }
+  drawHeat(heat, selected.cells, key);
+  frame.append(heat);
+  const legend = el("div", "pf-heat-key");
+  legend.append(elText("span", "dim", "Less"), el("i", "pf-heat-bar"), elText("span", "dim", "More"), elText("span", "dim", key === "secs" ? "Time spent" : "Gold gathered"));
+  box.append(legend);
   return box;
 }
 
 const underHtml = (pair) => under(pair)?.outerHTML ?? "";
 
-function otherRanks(list, key) {
+function otherRanks(zones, key) {
   if (key === "secs") return null;
-  if (key === "rate") return new Map(list.map((p) => [p.id, p.rank_other]));
-  const order = [...list].sort((a, b) => b.worth.other - a.worth.other || (a.id < b.id ? -1 : 1));
-  return new Map(order.map((p, i) => [p.id, i + 1]));
+  return new Map(sortedZones(zones, key, "other").map((z, i) => [z.map, i + 1]));
 }
 
 function rankMove(rank, otherRank) {
@@ -463,10 +531,10 @@ function rankMove(rank, otherRank) {
   return `<span class="dl pf-mvr ${then > now ? "up" : "dn"}" title="Ranked ${then} at the time, ${now} at current prices">${then > now ? "▲" : "▼"}${Math.abs(then - now)}</span>`;
 }
 
-function placeTrack(p, scope) {
+function placeTrack(z, scope) {
   const { key, scale } = scope;
-  if (key === "secs") return `<span class="pf-track"><i style="width:${scale > 0 ? ((p.secs / scale) * 100).toFixed(1) : 0}%"></i></span>`;
-  const pair = key === "worth" ? p.worth : p.rate;
+  if (key === "secs") return `<span class="pf-track"><i style="width:${scale > 0 ? ((z.secs / scale) * 100).toFixed(1) : 0}%"></i></span>`;
+  const pair = key === "worth" ? z.worth : z.rate;
   if (pair.chosen == null || pair.other == null) return "";
   const at = (v) => ((v / scale) * 100).toFixed(1);
   const [now, then] = nowThen(pair);
@@ -474,23 +542,24 @@ function placeTrack(p, scope) {
   return `<span class="pf-db"><i class="ln ${now >= then ? "up" : "dn"}" style="left:${at(lo)}%;width:${at(Math.max(now, then) - lo)}%"></i><i class="d${basis === "then" ? " on" : ""}" style="left:${at(then)}%"></i><i class="d${basis === "now" ? " on" : ""}" style="left:${at(now)}%"></i></span>`;
 }
 
-function placeRow(p, rank, on, withProfession, pick, scope) {
+function placeRow(z, rank, on, withProfession, pick, scope) {
   const row = el("button", `pf-place${on ? " on" : ""}`);
   row.type = "button";
   const byWorth = scope.key === "worth";
+  const spots = plural(z.cells.length, "spot", "spots");
   row.innerHTML = `<span class="pf-no">${rank}</span>
-    <span class="pf-pl"><b>${esc(p.zone)}</b><small>${coords(p)}${withProfession ? ` · ${esc(p.profession)}` : ""}</small></span>
-    <span class="pf-v">${rateHtml(p.rate.chosen)}${byWorth ? "" : underHtml(p.rate)}</span>
-    <span class="pf-w">${moneyHtml(p.worth.chosen)}<small>${dur(p.secs)}</small>${byWorth ? underHtml(p.worth) : ""}</span>
-    ${rankMove(rank, scope.ranks?.get(p.id))}${placeTrack(p, scope)}`;
-  row.onclick = () => pick(p);
+    <span class="pf-pl"><b>${esc(z.zone)}</b><small>${spots}${withProfession ? ` · ${esc(z.professions.join(", "))}` : ""}</small></span>
+    <span class="pf-v">${rateHtml(z.rate.chosen)}${byWorth ? "" : underHtml(z.rate)}</span>
+    <span class="pf-w">${moneyHtml(z.worth.chosen)}<small>${dur(z.secs)}</small>${byWorth ? underHtml(z.worth) : ""}</span>
+    ${rankMove(rank, scope.ranks?.get(z.map))}${placeTrack(z, scope)}`;
+  row.onclick = () => pick(z);
   return row;
 }
 
-function placeScope(list, key) {
-  const peak = (p) => (key === "secs" ? p.secs : Math.max((key === "worth" ? p.worth : p.rate).chosen ?? 0, (key === "worth" ? p.worth : p.rate).other ?? 0));
-  const scale = Math.max(1, ...list.map(peak)) * (key === "secs" ? 1 : 1.02);
-  return { key, scale, ranks: otherRanks(list, key) };
+function placeScope(zones, key) {
+  const peak = (z) => (key === "secs" ? z.secs : Math.max((key === "worth" ? z.worth : z.rate).chosen ?? 0, (key === "worth" ? z.worth : z.rate).other ?? 0));
+  const scale = Math.max(1, ...zones.map(peak)) * (key === "secs" ? 1 : 1.02);
+  return { key, scale, ranks: otherRanks(zones, key) };
 }
 
 function basisKey() {
@@ -501,17 +570,17 @@ function basisKey() {
 
 function placesPanel(view, redraw, openmap, token) {
   const p = el("div", "panel pf-places");
-  p.append(elText("h3", "", "Places"));
+  p.append(elText("h3", "", "Zones"));
   if (!view.places.length) {
     p.append(elText("div", "empty", view.has_positions ? "No place made any gold." : "These attempts have no position recorded."));
     return p;
   }
-  const sorted = sortedPlaces(view.places, ui.pSort);
-  const selected = sorted.find((x) => x.id === ui.pSel) ?? sorted[0];
+  const sorted = sortedZones(zonesOf(view.places), ui.pSort);
+  const selected = sorted.find((x) => x.map === ui.pSel) ?? sorted[0];
   const scope = placeScope(sorted, ui.pSort);
   const bar = el("div", "pf-bar2");
   bar.append(
-    segment("Sort places", PLACE_SORTS, () => ui.pSort, (v) => {
+    segment("Sort zones", PLACE_SORTS, () => ui.pSort, (v) => {
       ui.pSort = v;
       ui.pPage = 0;
       redraw();
@@ -522,11 +591,11 @@ function placesPanel(view, redraw, openmap, token) {
   const list = el("div", "pf-list");
   const all = view.tab === "all";
   const start = ui.pPage * PLACES_PER_PAGE;
-  const pick = (place) => {
-    ui.pSel = place.id;
+  const pick = (zone) => {
+    ui.pSel = zone.map;
     redraw();
   };
-  sorted.slice(start, start + PLACES_PER_PAGE).forEach((x, i) => list.append(placeRow(x, start + i + 1, x.id === selected.id, all, pick, scope)));
+  sorted.slice(start, start + PLACES_PER_PAGE).forEach((x, i) => list.append(placeRow(x, start + i + 1, x.map === selected.map, all, pick, scope)));
   list.append(pager(sorted.length, ui.pPage, PLACES_PER_PAGE, (n) => {
     ui.pPage = n;
     redraw();
@@ -534,7 +603,7 @@ function placesPanel(view, redraw, openmap, token) {
   const side = el("div");
   split.append(list, side);
   p.append(bar, split);
-  mapBox(sorted, selected, pick, openmap, token).then((box) => {
+  mapBox(selected, ui.pSort, openmap, token).then((box) => {
     if (token === alive) side.replaceChildren(box);
   });
   return p;
@@ -890,8 +959,8 @@ export async function render(body, sub) {
       } else {
         const open = {
           place: (p) => {
-            ui.pSel = p.id;
-            ui.pPage = 0;
+            ui.pSel = p.map;
+            ui.pPage = Math.max(0, Math.floor(sortedZones(zonesOf(view.places), ui.pSort).findIndex((z) => z.map === p.map) / PLACES_PER_PAGE));
             redraw();
           },
           item: (it) => {

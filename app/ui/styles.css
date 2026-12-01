@@ -1813,9 +1813,10 @@ button.pf-call:hover { border-color: var(--muted); background: rgba(255, 255, 25
 .pf-mapbox { position: relative; width: 100%; background: var(--panel); border: 1px solid var(--line2); border-radius: 3px; overflow: hidden; }
 .pf-mapbox canvas { display: block; width: 100%; height: 100%; }
 .pf-noart { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 13px; }
-.pf-pin { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; display: grid; place-items: center; padding: 0; border-radius: 50%; border: 1px solid var(--fg); background: rgba(20, 20, 22, 0.88); color: var(--fg); font: 700 11px/1 var(--body); cursor: pointer; }
-.pf-pin:hover { border-color: var(--accent); }
-.pf-pin.on { background: var(--accent); border-color: var(--accent); color: var(--ink); z-index: 1; }
+.pf-mapbox canvas.pf-heat { position: absolute; inset: 0; pointer-events: none; }
+.pf-heat-key { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.pf-heat-key span:last-child { margin-left: auto; }
+.pf-heat-bar { width: 120px; height: 8px; border-radius: 2px; background: linear-gradient(90deg, rgba(255, 45, 85, 0.1), #ff2d55 55%, #ffd666); }
 .pf-table th[data-k] { cursor: pointer; user-select: none; }
 .pf-table th[data-k]:hover { color: var(--fg); }
 .pf-table th[aria-sort="ascending"]::after { content: " \25B2"; font-size: 0.7em; }
