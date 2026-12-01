@@ -1115,12 +1115,16 @@ export const RESET = {
   addon: { before: { start: 1795400000, lines: [[20, "gm", "N", ELWYNN, 4390, 6700, 2447]] }, after: { start: 1795500000, lines: [[20, "gm", "N", ELWYNN, 4400, 6710, 2447]] } },
 };
 
-/** Writes the World of Warcraft folder of `RESET` as the first store (`stage` "before") or the one that began again ("after"); `unreadable` adds a chunk in an encoding no reader knows. */
-export function writeReset(wow, stage, { unreadable = false } = {}) {
+/**
+ * Writes the World of Warcraft folder of `RESET` as the first store (`stage` "before") or the one that began again ("after");
+ * `unreadable` adds a chunk in an encoding no reader knows, `moreAddonLines` that many addon lines after the first.
+ */
+export function writeReset(wow, stage, { unreadable = false, moreAddonLines = 0 } = {}) {
   const sessions = RESET[stage];
   const chunks = sessions.map((s, i) => chunk(i + 1, RESET.name, s.start, text(s.lines), i % 2 ? "txt" : "d64"));
   if (unreadable) chunks.push({ ...chunk(chunks.length + 1, RESET.name, sessions[0].start + 86400, ["0\tES"], "txt"), e: "zz" });
-  const addons = { v: 1, seq: 1, chunks: [chunk(1, RESET.name, RESET.addon[stage].start, text(RESET.addon[stage].lines), "txt")], buf: [] };
+  const more = Array.from({ length: moreAddonLines }, (_, i) => [21 + i, "gm", "N", ELWYNN, 4400 + i, 6710, 2447]);
+  const addons = { v: 1, seq: 1, chunks: [chunk(1, RESET.name, RESET.addon[stage].start, text([...RESET.addon[stage].lines, ...more]), "txt")], buf: [] };
   const tables = [
     `ScarletDB = ${lua({ v: 1, seq: chunks.length, chunks, buf: [], chars: { [RESET.name]: { v: 1 } } })}`,
     `ScarletAddonsDB = ${lua(addons)}`,

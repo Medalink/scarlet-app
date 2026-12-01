@@ -378,6 +378,8 @@ main:has(.ch-head) #pagetitle { display: none; }
 .chip .n { margin-left: 6px; font-size: 10px; opacity: 0.65; }
 
 .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.recent-pager { margin-top: 12px; gap: 12px; }
+.recent-pager[hidden] { display: none; }
 
 .seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 3px; overflow: hidden; flex: none; }
 .seg button { font: 500 14px/1 var(--body); color: var(--text); background: none; border: 0; padding: 8px 12px; cursor: pointer; }
