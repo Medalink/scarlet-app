@@ -2768,9 +2768,10 @@ const CHECKS = [
           const s = document.querySelector("#body .shot-strip");
           const imgs = [...s.querySelectorAll("button.shot .shot-img")];
           if (imgs.length === 8 && imgs.every((i) => i.complete && i.naturalWidth > 0)) return true;
-          s.scrollLeft += s.clientWidth / 2;
+          const next = imgs.find((i) => !(i.complete && i.naturalWidth > 0));
+          if (next) next.scrollIntoView({ block: "nearest", inline: "center" });
           return false;
-        })()`, "the eight thumbnails load as the strip scrolls past them", 15000);
+        })()`, "the eight thumbnails load as the strip brings each into view", 15000);
         await app.evaluate(`document.querySelector("#body .shot-strip").scrollLeft = 0`);
         const tones = await app.evaluate(`(async () => {
           const out = [];
