@@ -457,12 +457,24 @@ function drawPath(root, sheet, { ox, oy, boxH, unit, levels, k = 1, mask = null 
     line.setAttribute("mask", `url(#${id})`);
   }
   root.append(line);
+  const glow = svg("g", { opacity: 0.3, style: `filter:blur(${(6 * k).toFixed(2)}px)` });
+  const casing = svg("g", { opacity: 0.85 });
+  const cores = svg("g", {});
+  line.append(glow, casing, cores);
+  const underlay = (group, seg, flown, stroke, width) => {
+    group.append(svg("path", {
+      d: `M${seg.map((p) => p.map((n) => n.toFixed(1)).join(" ")).join(" L")}`, fill: "none", stroke, "stroke-width": width * k,
+      "stroke-dasharray": flown ? `${5 * k} ${5 * k}` : null, "stroke-linejoin": "round", "stroke-linecap": "round",
+    }));
+  };
   for (const run of runs) {
     const size = run.flown ? run.pts.length : step;
     for (let at = 0; at < run.pts.length - 1; at += size - 1) {
       const seg = run.pts.slice(at, at + size);
       const age = (run.end - run.pts.length + 1 + at + seg.length - 1) / Math.max(1, pts.length - 1);
-      line.append(
+      underlay(glow, seg, run.flown, run.flown ? "#9a7df2" : "#ff2d55", 14);
+      underlay(casing, seg, run.flown, "#141416", 4.4);
+      cores.append(
         svg("polyline", {
           points: seg.map((p) => p.map((n) => n.toFixed(1)).join(",")).join(" "), fill: "none",
           stroke: run.flown ? "#9a7df2" : "#ff2d55", "stroke-width": (run.flown ? 1.6 : 2) * k, "stroke-dasharray": run.flown ? `${5 * k} ${5 * k}` : null,

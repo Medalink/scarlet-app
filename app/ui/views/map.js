@@ -354,7 +354,7 @@ export async function render(body, sub) {
       ctx.save();
       ctx.scale(k, k);
       const pins = layersOn.best && best ? best.pins.map((p) => ({ rank: p.rank, x: p.x * 100, y: p.y * 100 })) : [];
-      drawLayers(ctx, { ...layers, walks: layersOn.paths ? walks : [], best: pins }, rx, ry, moving ? { ...layersOn, met: false } : layersOn, names);
+      drawLayers(ctx, { ...layers, walks: layersOn.paths ? walks : [], best: pins }, rx, ry, moving ? { ...layersOn, met: false } : layersOn, names, { glow: !moving });
       if (layersOn.names) drawLabels(ctx, names, rx, ry, [0, 0, cw, ch]);
       ctx.restore();
       return;

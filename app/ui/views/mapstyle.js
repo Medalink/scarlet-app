@@ -686,7 +686,7 @@ function drawPin(ctx, x, y, rank) {
 //           quests [[x, y, 1 accepted | 2 turned in]], found [{ name, x, y }], camps }
 //   labels: the merged names (mergeLabels), used to frame a discovered area
 export function drawLayers(ctx, data, X, Y, on = {}, labels = [], o = {}) {
-  const core = o.core ?? 0.34, halo = o.halo ?? 0.03;
+  const core = o.core ?? 0.55, halo = o.halo ?? 0.045, casing = o.casing ?? 0.8;
   ctx.save();
   ctx.lineCap = ctx.lineJoin = "round";
   if (on.met && data.met?.length) {
@@ -714,25 +714,39 @@ export function drawLayers(ctx, data, X, Y, on = {}, labels = [], o = {}) {
       ctx.stroke();
     }
   }
-  for (const [width, alpha] of [[7, halo], [1.5, core]]) {
-    ctx.lineWidth = width; ctx.strokeStyle = `rgba(255,45,85,${alpha})`;
-    for (const p of data.walks) {
-      ctx.beginPath();
-      p.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))));
-      ctx.stroke();
+  if (data.walks.length) {
+    ctx.beginPath();
+    for (const p of data.walks) p.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))));
+    ctx.lineWidth = 4.6; ctx.strokeStyle = `rgba(20,20,22,${casing})`; ctx.stroke();
+    const passes = o.glow === false ? [[2, core]] : [[12, halo * 0.5], [6.5, halo * 1.5], [2, core]];
+    for (const [width, alpha] of passes) {
+      ctx.lineWidth = width; ctx.strokeStyle = `rgba(255,45,85,${alpha})`;
+      for (const p of data.walks) {
+        ctx.beginPath();
+        p.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))));
+        ctx.stroke();
+      }
     }
   }
   if (on.travel) {
     // A flight is a dashed line; a teleport a dotted one that ends in a ring where it set you down.
     const line = (list, dash) => {
-      ctx.setLineDash(dash); ctx.lineWidth = 1.4; ctx.strokeStyle = "rgba(255,107,142,0.7)";
-      const drawn = new Set();
+      const drawn = new Set(), jumps = [];
       for (const [a, b] of list || []) {
         const key = [a, b].map((p) => p.map((v) => Math.round(v / 150)).join(",")).sort().join("|");
         if (drawn.has(key)) continue;
         drawn.add(key);
-        ctx.beginPath(); ctx.moveTo(X(a[0]), Y(a[1])); ctx.lineTo(X(b[0]), Y(b[1])); ctx.stroke();
+        jumps.push([a, b]);
       }
+      const stroke = (width, style) => {
+        ctx.setLineDash(dash); ctx.lineWidth = width; ctx.strokeStyle = style;
+        ctx.beginPath();
+        for (const [a, b] of jumps) { ctx.moveTo(X(a[0]), Y(a[1])); ctx.lineTo(X(b[0]), Y(b[1])); }
+        ctx.stroke();
+      };
+      stroke(3.8, `rgba(20,20,22,${casing})`);
+      if (o.glow !== false) stroke(7, "rgba(255,107,142,0.16)");
+      stroke(1.6, "rgba(255,125,155,0.95)");
       ctx.setLineDash([]);
     };
     line(data.flights, [7, 6]);
