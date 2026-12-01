@@ -2763,7 +2763,14 @@ const CHECKS = [
           await app.evaluate(`${strip}.map((c) => [c.dataset.moment, c.dataset.kind, c.dataset.file ?? null])`),
           [["lv", "shot", names[0]], ["bk", "shot", names[1]], ["pn", "pin", names[2]], ["de", "shot", names[3]], ["ep", "shot", names[4]], ["pn", "pin", null], ["bk", "shot", names[5]], ["bk", "shot", names[6]], ["bk", "shot", names[7]]],
         );
-        await app.until(`(() => { const s = document.querySelector("#body .shot-strip"); s.scrollLeft = s.scrollWidth; return [...s.querySelectorAll("button.shot .shot-img")].every((i) => i.complete && i.naturalWidth > 0); })()`, "the eight thumbnails load once the strip scrolls to them", 15000);
+        await app.evaluate(`document.querySelector("#body .recap-shots").scrollIntoView({ block: "center" })`);
+        await app.until(`(() => {
+          const s = document.querySelector("#body .shot-strip");
+          const imgs = [...s.querySelectorAll("button.shot .shot-img")];
+          if (imgs.length === 8 && imgs.every((i) => i.complete && i.naturalWidth > 0)) return true;
+          s.scrollLeft += s.clientWidth / 2;
+          return false;
+        })()`, "the eight thumbnails load as the strip scrolls past them", 15000);
         await app.evaluate(`document.querySelector("#body .shot-strip").scrollLeft = 0`);
         const tones = await app.evaluate(`(async () => {
           const out = [];
