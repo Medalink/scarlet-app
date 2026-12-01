@@ -2034,6 +2034,8 @@ const shotsSession = () =>
     [123, "E", 0, 2002, 1, 60],
     [124, "B", 2002, "Gearwright Mox"],
     [125, "SS", shotFile(125, "jpg"), "", "bk"],
+    [127, "N", 2003, "Shade of Mox"],
+    [128, "B", 2003, "Shade of Mox"],
     [140, "Z", 33, 33, "party", 1, "Shadowfang Keep", "Shadowfang Keep"],
     [141, "GP", 1, 5],
     [150, "SS", shotFile(150, "png"), "", "bk"],

@@ -14,15 +14,28 @@ const SHOT_NEAR_MS = 15000;
 export const momentsOf = (character, from, to) =>
   invoke("moments", { character, fromMs: from, toMs: to }).catch(() => []);
 
-/** The matched screenshot of `code` nearest `ms` within 15 s, or null. */
-export function shotNear(list, code, ms) {
-  let best = null;
-  for (const m of list) {
-    if (!m.file || m.moment !== code) continue;
-    const gap = Math.abs(m.ms - ms);
-    if (gap <= SHOT_NEAR_MS && (!best || gap < Math.abs(best.ms - ms))) best = m;
+/**
+ * The screenshot each of `wants` (`{ code, ms }`) takes, or null: nearest pairs first, within 15 s, one shot to
+ * one want and one want to one shot.
+ */
+export function claimShots(list, wants) {
+  const pairs = [];
+  wants.forEach((w, i) => {
+    if (!w) return;
+    list.forEach((m, j) => {
+      const gap = Math.abs(m.ms - w.ms);
+      if (m.file && m.moment === w.code && gap <= SHOT_NEAR_MS) pairs.push([gap, i, j]);
+    });
+  });
+  pairs.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  const out = wants.map(() => null);
+  const taken = new Set();
+  for (const [, i, j] of pairs) {
+    if (out[i] || taken.has(j)) continue;
+    out[i] = list[j];
+    taken.add(j);
   }
-  return best;
+  return out;
 }
 
 const fetchUrl = (file, size) =>

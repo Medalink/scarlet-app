@@ -2781,6 +2781,8 @@ const CHECKS = [
         expectEqual("the pin without a picture is text only", await app.evaluate(`${strip}[5].querySelector("img") === null && ${strip}[5].innerText.includes("Second spot")`), true);
         expectEqual("the pin's note is on its card", await app.evaluate(`${strip}[2].innerText.includes("Boar farm spot")`), true);
         await app.until(`document.querySelectorAll("#body .moment.has-shot").length === 3`, "the level-up row and each boss-kill row get a thumbnail", 15000);
+        expectEqual("the boss kill three seconds after a taken picture borrows no picture", await app.evaluate(`(() => { const row = [...document.querySelectorAll("#body .moment")].find((r) => r.innerText.includes("Shade of Mox")); return row ? row.classList.contains("has-shot") : "no row"; })()`), false);
+        expectEqual("each picture on one row", await app.evaluate(`new Set([...document.querySelectorAll("#body .moment .shot")].map((b) => b.dataset.file)).size`), 3);
         await app.evaluate(`document.querySelector("#body .recap-shots").scrollIntoView({ block: "center" })`);
         await app.screenshot(path.join(ctx.dir, "shots-recap.png"));
 

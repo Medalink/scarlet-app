@@ -9,7 +9,7 @@ import { crest, tierChip, countText, amount } from "../featcard.js";
 import { webState } from "../link.js";
 import { surveyArt, restyle } from "./mapart.js";
 import { counted, play } from "../motion.js";
-import { momentsOf, shotNear, momentCard, thumbnail, momentName, lightbox } from "../shots.js";
+import { momentsOf, claimShots, momentCard, thumbnail, momentName, lightbox } from "../shots.js";
 
 const YARDS_PER_MILE = 1760;
 const clockOf = (sec) => clockTime(sec * 1000);
@@ -410,10 +410,11 @@ function momentsPanel(recap, shots) {
   if (!rows.length) return null;
   const box = panel(heading("Levels, deaths and feats"));
   const seen = shots.filter((s) => s.file);
-  for (const m of rows) {
+  const taken = claimShots(seen, rows.map((m) => (SHOT_OF[m.kind] ? { code: SHOT_OF[m.kind], ms: (recap.start + m.at) * 1000 } : null)));
+  for (const [i, m] of rows.entries()) {
     const row = el("div", "moment");
     row.append(elText("span", "sc-mono", clockOf(recap.start + m.at)), momentIcon(m), elText("span", "", m.text));
-    const hit = SHOT_OF[m.kind] ? shotNear(seen, SHOT_OF[m.kind], (recap.start + m.at) * 1000) : null;
+    const hit = taken[i];
     if (hit) {
       const open = el("button", "shot shot-row");
       open.type = "button";
