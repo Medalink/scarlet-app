@@ -73,6 +73,12 @@ pub struct Agg {
     /// LO loot windows by source kind (`c` creature, `g` object, `i` bag item, `o` other).
     pub loot_sources: std::collections::BTreeMap<String, u64>,
     pub mates: std::collections::HashSet<String>,
+    /// Seconds grouped with each player (GM end lines), tokens of emotes used (EM) and tracked words said (WD).
+    pub mate_s: std::collections::BTreeMap<String, i64>,
+    pub emote_uses: std::collections::BTreeMap<String, i64>,
+    pub words: std::collections::BTreeMap<String, i64>,
+    /// Trades that the client reported complete (TR end lines).
+    pub trades: u64,
     /// Distinct creatures seen (NS), players met (PM), vendors and trainers catalogued (VS, TC), items
     /// identified (II).
     pub creatures: std::collections::HashSet<String>,
@@ -187,8 +193,20 @@ const REGISTRY: &[(&str, Handler)] = &[
         a.group_s += s;
     }),
     ("GM", |a, f, _ms| {
-        if g(f, 0) == "1" && !g(f, 1).is_empty() {
-            a.mates.insert(g(f, 1).to_string());
+        if g(f, 1).is_empty() {
+            return;
+        }
+        match g(f, 0) {
+            "1" => {
+                a.mates.insert(g(f, 1).to_string());
+            }
+            "0" => *a.mate_s.entry(g(f, 1).to_string()).or_default() += num(f, 2).max(0),
+            _ => {}
+        }
+    }),
+    ("TR", |a, f, _ms| {
+        if g(f, 0) == "0" && g(f, 2) == "1" {
+            a.trades += 1;
         }
     }),
     ("DM", |a, f, _ms| match g(f, 0) {
@@ -201,11 +219,22 @@ const REGISTRY: &[(&str, Handler)] = &[
         "t" => a.taken += num(f, 1),
         _ => {}
     }),
-    ("EM", |a, _f, _ms| a.emotes += 1),
-    ("WD", |a, f, _ms| match g(f, 0) {
-        "lol" => a.lols += num(f, 1).max(1) as u64,
-        "rip" => a.rips += num(f, 1).max(1) as u64,
-        _ => {}
+    ("EM", |a, f, _ms| {
+        a.emotes += 1;
+        if !g(f, 0).is_empty() {
+            *a.emote_uses.entry(g(f, 0).to_string()).or_default() += 1;
+        }
+    }),
+    ("WD", |a, f, _ms| {
+        let said = num(f, 1).max(1);
+        match g(f, 0) {
+            "lol" => a.lols += said as u64,
+            "rip" => a.rips += said as u64,
+            _ => {}
+        }
+        if !g(f, 0).is_empty() {
+            *a.words.entry(g(f, 0).to_string()).or_default() += said;
+        }
     }),
     ("CT", |a, f, _ms| {
         a.chat_sent += num(f, 2).max(0) as u64;
