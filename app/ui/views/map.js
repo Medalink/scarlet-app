@@ -148,19 +148,18 @@ export async function render(body, sub) {
   zFit.setAttribute("aria-label", "Reset zoom");
   zoomCtl.append(zIn, zOut, zFit);
 
-  stage.append(canvas, note, bestNote, readout, zoomCtl);
-  if (openmap) stage.appendChild(seg);
   const replayBtn = el("button", "rp-toggle", "Replay");
   replayBtn.type = "button";
   replayBtn.setAttribute("aria-pressed", String(replayOn));
-  const bar = el("div", "map-bar");
-  bar.append(toggles, replayBtn);
+  const tools = el("div", "map-tools");
+  tools.append(...(openmap ? [seg] : []), replayBtn);
+  stage.append(canvas, note, bestNote, readout, zoomCtl, tools);
   const panes = el("div", "map-panes");
   panes.appendChild(stage);
   const replayHost = el("div", "rp-host");
   replayHost.hidden = !replayOn;
   const main = el("div", "map-main");
-  main.append(bar, panes, replayHost);
+  main.append(toggles, panes, replayHost);
   wrap.append(side, main);
   body.appendChild(wrap);
 
