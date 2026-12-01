@@ -434,7 +434,7 @@ function shotsPanel(shots) {
   const seen = list.filter((s) => s.file);
   if (!seen.length) return null;
   const strip = el("div", "shot-strip");
-  for (const m of list) strip.append(momentCard(m, () => lightbox(seen, seen.indexOf(m))));
+  for (const m of list) strip.append(momentCard(m, () => lightbox(seen, seen.indexOf(m)), true));
   const box = panel(heading("Moments"), strip);
   box.classList.add("recap-shots");
   return box;

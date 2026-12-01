@@ -44,19 +44,44 @@ function cached(cache, file, size) {
 
 const thumbs = new Map();
 
-/** An <img> that fills in when its thumbnail arrives; the box leaves with it when none does. */
-export function thumbnail(file, alt) {
+const starts = new WeakMap();
+let sight = null;
+
+function whenSeen(img, start) {
+  sight ??= new IntersectionObserver(
+    (seen) => {
+      for (const { target, isIntersecting } of seen) {
+        if (!isIntersecting) continue;
+        sight.unobserve(target);
+        starts.get(target)?.();
+        starts.delete(target);
+      }
+    },
+    { rootMargin: "240px" },
+  );
+  starts.set(img, start);
+  sight.observe(img);
+}
+
+/**
+ * An <img> that fills in when its thumbnail arrives; the box leaves with it when none does. With `lazy` the
+ * thumbnail is asked for once the picture is near the screen, for a long strip that scrolls.
+ */
+export function thumbnail(file, alt, lazy = false) {
   const img = el("img", "shot-img");
   img.alt = alt;
   img.decoding = "async";
-  cached(thumbs, file, "thumb").then((url) => {
-    if (url) img.src = url;
-    else {
-      const card = img.closest(".shot");
-      if (card?.dataset.kind === "pin") img.remove();
-      else card?.remove();
-    }
-  });
+  const load = () =>
+    cached(thumbs, file, "thumb").then((url) => {
+      if (url) img.src = url;
+      else {
+        const card = img.closest(".shot");
+        if (card?.dataset.kind === "pin") img.remove();
+        else card?.remove();
+      }
+    });
+  if (lazy) whenSeen(img, load);
+  else load();
   return img;
 }
 
@@ -163,14 +188,14 @@ export function lightbox(list, at) {
 }
 
 /** A button-like card of one moment: the thumbnail when it has a file, its time, name and note. */
-export function momentCard(m, onOpen) {
+export function momentCard(m, onOpen, lazy = false) {
   const card = el(m.file ? "button" : "div", `shot${m.file ? "" : " pin-only"}`);
   if (m.file) card.type = "button";
   card.dataset.moment = m.moment;
   card.dataset.kind = m.kind;
   if (m.file) {
     card.dataset.file = m.file;
-    card.append(thumbnail(m.file, `${momentName(m)} at ${dayTime(m.ms)}`));
+    card.append(thumbnail(m.file, `${momentName(m)} at ${dayTime(m.ms)}`, lazy));
   }
   const text = el("span", "shot-text");
   text.append(elText("b", "", momentName(m)), elText("i", "", dayTime(m.ms)));

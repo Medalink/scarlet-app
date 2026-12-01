@@ -2753,7 +2753,8 @@ const CHECKS = [
           await app.evaluate(`${strip}.map((c) => [c.dataset.moment, c.dataset.kind, c.dataset.file ?? null])`),
           [["lv", "shot", names[0]], ["bk", "shot", names[1]], ["pn", "pin", names[2]], ["pn", "pin", null], ["bk", "shot", names[3]]],
         );
-        await app.until(`[...document.querySelectorAll("#body .recap-shots button.shot .shot-img")].every((i) => i.complete && i.naturalWidth > 0)`, "the four thumbnails load", 15000);
+        await app.until(`(() => { const s = document.querySelector("#body .shot-strip"); s.scrollLeft = s.scrollWidth; return [...s.querySelectorAll("button.shot .shot-img")].every((i) => i.complete && i.naturalWidth > 0); })()`, "the four thumbnails load once the strip scrolls to them", 15000);
+        await app.evaluate(`document.querySelector("#body .shot-strip").scrollLeft = 0`);
         const tones = await app.evaluate(`(async () => {
           const out = [];
           for (const img of document.querySelectorAll("#body .recap-shots button.shot .shot-img")) {

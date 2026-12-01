@@ -9,6 +9,7 @@ use scarlet::events::name_key;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex};
 use tauri::AppHandle;
 
 const EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "tga"];
@@ -20,6 +21,9 @@ const THUMB_WIDTH: u32 = 480;
 const THUMB_DIR: &str = "shots";
 const THUMB_CUT: u32 = 1;
 const MAX_FILE_BYTES: u64 = 96 * 1024 * 1024;
+const MAX_SIDE: u32 = 16_384;
+const MAX_DECODE_BYTES: u64 = 256 * 1024 * 1024;
+const DECODE_SLOTS: usize = 3;
 
 /// One moment: a screenshot or a pin. `x` and `y` are map coordinates times 10000, as in `P`; the pin
 /// fields are null on a shot, and `file` is null when no screenshot file matched.
@@ -273,16 +277,50 @@ fn resolve(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
     dirs.iter().map(|d| d.join(name)).find(|p| p.is_file())
 }
 
+struct Gate {
+    free: Mutex<usize>,
+    freed: Condvar,
+}
+
+struct Slot(&'static Gate);
+
+impl Gate {
+    fn enter(&'static self) -> Slot {
+        let mut free = self.free.lock().unwrap_or_else(|e| e.into_inner());
+        while *free == 0 {
+            free = self.freed.wait(free).unwrap_or_else(|e| e.into_inner());
+        }
+        *free -= 1;
+        Slot(self)
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        *self.0.free.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.0.freed.notify_one();
+    }
+}
+
+static DECODES: Gate = Gate {
+    free: Mutex::new(DECODE_SLOTS),
+    freed: Condvar::new(),
+};
+
 fn load(path: &Path) -> Option<image::DynamicImage> {
     if std::fs::metadata(path).ok()?.len() > MAX_FILE_BYTES {
         return None;
     }
-    image::ImageReader::open(path)
+    let mut reader = image::ImageReader::open(path)
         .ok()?
         .with_guessed_format()
-        .ok()?
-        .decode()
-        .ok()
+        .ok()?;
+    let mut limits = image::Limits::no_limits();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(MAX_DECODE_BYTES);
+    reader.limits(limits);
+    reader.decode().ok()
 }
 
 fn thumb(path: &Path, name: &str, cache: &Path) -> Option<Vec<u8>> {
@@ -300,6 +338,7 @@ fn thumb(path: &Path, name: &str, cache: &Path) -> Option<Vec<u8>> {
     if let Ok(bytes) = std::fs::read(&key) {
         return Some(bytes);
     }
+    let _slot = DECODES.enter();
     let img = load(path)?;
     let img = if img.width() > THUMB_WIDTH {
         let h = (u64::from(img.height()) * u64::from(THUMB_WIDTH) / u64::from(img.width())).max(1);
@@ -329,6 +368,7 @@ fn full(path: &Path, name: &str) -> Option<Vec<u8>> {
         }
         return std::fs::read(path).ok();
     }
+    let _slot = DECODES.enter();
     let mut out = std::io::Cursor::new(Vec::new());
     load(path)?
         .write_to(&mut out, image::ImageFormat::Png)
