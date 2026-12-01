@@ -9,6 +9,7 @@ import { crest, tierChip, countText, amount } from "../featcard.js";
 import { webState } from "../link.js";
 import { surveyArt, restyle } from "./mapart.js";
 import { counted, play } from "../motion.js";
+import { momentsOf, shotNear, momentCard, thumbnail, momentName, lightbox } from "../shots.js";
 
 const YARDS_PER_MILE = 1760;
 const clockOf = (sec) => clockTime(sec * 1000);
@@ -402,15 +403,40 @@ function momentRows(recap) {
   return rows.sort((a, b) => a.at - b.at);
 }
 
-function momentsPanel(recap) {
+const SHOT_OF = { level: "lv", boss: "bk" };
+
+function momentsPanel(recap, shots) {
   const rows = momentRows(recap);
   if (!rows.length) return null;
   const box = panel(heading("Levels, deaths and feats"));
+  const seen = shots.filter((s) => s.file);
   for (const m of rows) {
     const row = el("div", "moment");
     row.append(elText("span", "sc-mono", clockOf(recap.start + m.at)), momentIcon(m), elText("span", "", m.text));
+    const hit = SHOT_OF[m.kind] ? shotNear(seen, SHOT_OF[m.kind], (recap.start + m.at) * 1000) : null;
+    if (hit) {
+      const open = el("button", "shot shot-row");
+      open.type = "button";
+      open.dataset.file = hit.file;
+      open.setAttribute("aria-label", `${momentName(hit)} screenshot`);
+      open.append(thumbnail(hit.file, `${momentName(hit)}`));
+      open.onclick = () => lightbox(seen, seen.indexOf(hit));
+      row.classList.add("has-shot");
+      row.append(open);
+    }
     box.append(row);
   }
+  return box;
+}
+
+function shotsPanel(shots) {
+  const list = shots.filter((s) => s.file || s.kind === "pin");
+  const seen = list.filter((s) => s.file);
+  if (!seen.length) return null;
+  const strip = el("div", "shot-strip");
+  for (const m of list) strip.append(momentCard(m, () => lightbox(seen, seen.indexOf(m))));
+  const box = panel(heading("Moments"), strip);
+  box.classList.add("recap-shots");
   return box;
 }
 
@@ -437,7 +463,7 @@ async function onTheWebsite(recap) {
   return invoke("session_on_web", { character: recap.character, start: recap.start, end: recap.end }).catch(() => null);
 }
 
-function draw(into, recap, paces, run, nav, onAll, onWeb) {
+function draw(into, recap, paces, run, nav, onAll, onWeb, shots) {
   into.replaceChildren(head(recap, paces, run, nav, onAll, onWeb));
   const c = recap.counters;
   const totals = {};
@@ -467,8 +493,9 @@ function draw(into, recap, paces, run, nav, onAll, onWeb) {
     into.append(bar);
   }
   const rows = [
+    row("one", shotsPanel(shots)),
     row("one", featsPanel(recap)),
-    row("two", comparePanel(recap), momentsPanel(recap)),
+    row("two", comparePanel(recap), momentsPanel(recap, shots)),
     row("three", timePanel(recap), experiencePanel(recap), killedPanel(recap)),
     row("one", counts(recap)),
     row("one", lootPanel(recap)),
@@ -486,9 +513,9 @@ export async function renderRecaps(body, run, nav) {
   const show = async (i) => {
     const recap = run.recaps[i];
     const mine = ++latest;
-    const onWeb = await onTheWebsite(recap);
+    const [onWeb, shots] = await Promise.all([onTheWebsite(recap), momentsOf(recap.character, recap.start * 1000 - 1000, recap.end * 1000 + 1000)]);
     if (mine !== latest) return;
-    draw(content, recap, run.paces[i] ?? [], run, nav, onAll, onWeb);
+    draw(content, recap, run.paces[i] ?? [], run, nav, onAll, onWeb, shots);
     play(page, `${location.hash}:${recap.character}`);
   };
   if (run.recaps.length > 1) {

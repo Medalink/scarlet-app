@@ -692,6 +692,9 @@ ul, ol { list-style: none; }
 .map-best[hidden] { display: none; }
 .map-readout { position: absolute; top: 52px; right: 12px; padding: 4px 8px; font: 500 11px/1.2 var(--mono); color: var(--text); background: rgba(20, 20, 22, 0.84); backdrop-filter: blur(8px); border: 1px solid var(--line2); border-radius: 3px; pointer-events: none; }
 .map-readout[hidden] { display: none; }
+.map-pin { position: absolute; z-index: 3; width: 220px; pointer-events: none; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); }
+.map-pin[hidden] { display: none; }
+.map-pin .shot { width: 100%; }
 .map-zoom { position: absolute; right: 12px; bottom: 12px; display: flex; flex-direction: column; border: 1px solid var(--line2); border-radius: 3px; overflow: hidden; background: rgba(20, 20, 22, 0.84); backdrop-filter: blur(8px); }
 .map-zoom button { width: 32px; height: 30px; border: 0; background: none; color: var(--text); font: 600 13px/1 var(--body); cursor: pointer; display: grid; place-items: center; }
 .map-zoom button + button { border-top: 1px solid var(--line2); }
@@ -1302,6 +1305,29 @@ main:has(.recap) #pagetitle { display: none; }
 .moment { display: grid; grid-template-columns: 76px 22px minmax(0, 1fr); gap: 10px; align-items: center; padding: 7px 0; font-size: 13.5px; }
 .moment + .moment { border-top: 1px solid var(--line); }
 .moment b { color: var(--fg); font-weight: 600; }
+.moment.has-shot { grid-template-columns: 76px 22px minmax(0, 1fr) auto; }
+.shot { display: flex; flex-direction: column; gap: 6px; padding: 0; border: 1px solid var(--line2); border-radius: 3px; background: var(--card); color: var(--text); font: inherit; text-align: left; overflow: hidden; }
+button.shot { cursor: pointer; }
+button.shot:hover, button.shot:focus-visible { border-color: var(--soft); }
+.shot-img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--win); }
+.shot-text { display: flex; flex-direction: column; gap: 1px; padding: 0 8px 7px; font-size: 12.5px; min-width: 0; }
+.shot-text b { color: var(--fg); font-weight: 600; }
+.shot-text i { font-style: normal; color: var(--muted); }
+.shot-note { color: var(--text); overflow-wrap: anywhere; }
+.pin-only .shot-text { padding-top: 7px; }
+.shot-strip { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; }
+.shot-strip > .shot { flex: 0 0 188px; }
+.shot.shot-row { flex-direction: row; width: 96px; }
+.shot-row .shot-img { aspect-ratio: 16 / 9; }
+.shot-box { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 40px 72px; background: rgba(8, 8, 10, 0.92); }
+.shot-full { max-width: 100%; max-height: calc(100% - 44px); object-fit: contain; border: 1px solid var(--line2); background: var(--win); }
+.shot-cap { display: flex; gap: 12px; align-items: baseline; color: var(--text); font-size: 13px; }
+.shot-cap b { color: var(--fg); font-weight: 600; }
+.shot-btn { position: absolute; width: 44px; height: 44px; border: 1px solid var(--line2); border-radius: 3px; background: var(--panel); color: var(--fg); font: 24px/1 inherit; cursor: pointer; }
+.shot-btn:hover, .shot-btn:focus-visible { border-color: var(--soft); }
+.shot-btn.prev { left: 14px; top: 50%; }
+.shot-btn.next { right: 14px; top: 50%; }
+.shot-btn.x { right: 14px; top: 14px; }
 .compare-grid { display: grid; grid-template-columns: 150px minmax(0, 1fr) 92px; column-gap: 14px; row-gap: 13px; align-items: center; margin-top: 12px; }
 .compare-grid > b { color: var(--fg); text-align: right; font-weight: 600; }
 .near-feats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 20px; margin-top: 10px; }
@@ -1676,6 +1702,7 @@ button.feat-row:hover .feat-row-name { color: var(--soft); }
 .dg-spark { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin-top: 12px; }
 .dg-run { display: grid; grid-template-columns: minmax(140px, 1.4fr) 90px 70px 70px 70px minmax(90px, 1fr); column-gap: 14px; align-items: center; min-height: 36px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; color: var(--text); }
 .dg-run b { color: var(--fg); font-weight: 600; }
+.dg-shots { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; }
 .dg-run.dg-complete .dg-when::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 8px; background: var(--accent); }
 .dg-heads { min-height: 0; padding: 0 0 6px; border-top: 0; }
 .dg-dim-text { color: var(--muted); }

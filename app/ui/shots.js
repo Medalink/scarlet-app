@@ -1,0 +1,141 @@
+// The player's own screenshots on the moments they were taken for: the `moments` list, thumbnails, and a
+// lightbox that steps through a list of them.
+
+import { invoke, el, elText } from "./lib.js";
+import { dayTime } from "./dates.js";
+
+export const MOMENT_NAMES = { lv: "Level up", de: "Death", bk: "Boss kill", ep: "Epic item", nc: "New collectible", dw: "Duel won", pk: "PvP kill", pn: "Pin" };
+
+export const momentName = (m) => MOMENT_NAMES[m.moment] ?? "Screenshot";
+
+const SHOT_NEAR_MS = 15000;
+
+/** The character's shots and pins from `from` to `to` (ms), or [] when the command is not there. */
+export const momentsOf = (character, from, to) =>
+  invoke("moments", { character, fromMs: from, toMs: to }).catch(() => []);
+
+/** The matched screenshot of `code` nearest `ms` within 15 s, or null. */
+export function shotNear(list, code, ms) {
+  let best = null;
+  for (const m of list) {
+    if (!m.file || m.moment !== code) continue;
+    const gap = Math.abs(m.ms - ms);
+    if (gap <= SHOT_NEAR_MS && (!best || gap < Math.abs(best.ms - ms))) best = m;
+  }
+  return best;
+}
+
+const urls = new Map();
+
+function address(file, size) {
+  const key = `${size}:${file}`;
+  if (!urls.has(key)) {
+    urls.set(
+      key,
+      invoke("screenshot_image", { file, size })
+        .then((raw) => (raw.byteLength ? URL.createObjectURL(new Blob([raw])) : null))
+        .catch(() => null),
+    );
+  }
+  return urls.get(key);
+}
+
+/** An <img> that fills in when its thumbnail arrives; the box leaves with it when none does. */
+export function thumbnail(file, alt) {
+  const img = el("img", "shot-img");
+  img.alt = alt;
+  img.decoding = "async";
+  address(file, "thumb").then((url) => {
+    if (url) img.src = url;
+    else {
+      const card = img.closest(".shot");
+      if (card?.dataset.kind === "pin") img.remove();
+      else card?.remove();
+    }
+  });
+  return img;
+}
+
+let open = null;
+
+/** The lightbox on `list[at]` (moments with a file); Escape closes, the arrows and buttons step. */
+export function lightbox(list, at) {
+  open?.close();
+  let i = at;
+  const back = el("div", "shot-box");
+  back.setAttribute("role", "dialog");
+  back.setAttribute("aria-modal", "true");
+  back.setAttribute("aria-label", "Screenshot");
+  const img = el("img", "shot-full");
+  const cap = el("div", "shot-cap");
+  const btn = (cls, text, label, on) => {
+    const b = elText("button", `shot-btn ${cls}`, text);
+    b.type = "button";
+    b.setAttribute("aria-label", label);
+    b.onclick = (e) => {
+      e.stopPropagation();
+      on();
+    };
+    return b;
+  };
+  let token = 0;
+  const show = async () => {
+    const m = list[i];
+    const mine = ++token;
+    cap.replaceChildren(elText("b", "", momentName(m)), dayTime(m.ms), ...(m.note ? [elText("span", "", m.note)] : []));
+    prev.hidden = i === 0;
+    next.hidden = i === list.length - 1;
+    const url = await address(m.file, "full");
+    if (mine === token && url) img.src = url;
+  };
+  const step = (d) => {
+    const to = i + d;
+    if (to < 0 || to >= list.length) return;
+    i = to;
+    show();
+  };
+  const key = (e) => {
+    if (e.key === "Escape") close();
+    else if (e.key === "ArrowLeft") step(-1);
+    else if (e.key === "ArrowRight") step(1);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const from = document.activeElement;
+  const close = () => {
+    document.removeEventListener("keydown", key, true);
+    back.remove();
+    open = null;
+    from?.focus?.();
+  };
+  const prev = btn("prev", "‹", "Previous screenshot", () => step(-1));
+  const next = btn("next", "›", "Next screenshot", () => step(1));
+  const x = btn("x", "×", "Close", close);
+  img.onclick = (e) => e.stopPropagation();
+  back.onclick = close;
+  back.append(img, cap, prev, next, x);
+  document.body.append(back);
+  document.addEventListener("keydown", key, true);
+  open = { close };
+  x.focus();
+  show();
+}
+
+/** A button-like card of one moment: the thumbnail when it has a file, its time, name and note. */
+export function momentCard(m, onOpen) {
+  const card = el(m.file ? "button" : "div", `shot${m.file ? "" : " pin-only"}`);
+  if (m.file) card.type = "button";
+  card.dataset.moment = m.moment;
+  card.dataset.kind = m.kind;
+  if (m.file) {
+    card.dataset.file = m.file;
+    card.append(thumbnail(m.file, `${momentName(m)} at ${dayTime(m.ms)}`));
+  }
+  const text = el("span", "shot-text");
+  text.append(elText("b", "", momentName(m)), elText("i", "", dayTime(m.ms)));
+  if (m.note) text.append(elText("span", "shot-note", m.note));
+  card.append(text);
+  if (m.file) card.onclick = onOpen;
+  return card;
+}

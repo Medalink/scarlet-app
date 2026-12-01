@@ -5,6 +5,7 @@
 import { invoke, el, elText, state, esc, num, dur, tile, tiles, fillRow, spark, tip, wireTips, openmapMissing, niceTicks, dayTime, shortDay } from "../lib.js";
 import { counted, play } from "../motion.js";
 import { C } from "./mapstyle.js";
+import { momentsOf, thumbnail, lightbox, momentName } from "../shots.js";
 
 const TABS = [
   ["overview", "Overview"],
@@ -83,7 +84,23 @@ function median(values) {
   return s.length % 2 ? s[mid] : Math.round((s[mid - 1] + s[mid]) / 2);
 }
 
-function overview(e) {
+function runShots(row, run, bossShots) {
+  const mine = bossShots.filter((m) => m.ms >= run.start * 1000 - 1000 && m.ms <= run.end * 1000 + 5000);
+  if (!mine.length) return;
+  const box = el("div", "dg-shots");
+  for (const m of mine) {
+    const open = el("button", "shot shot-row");
+    open.type = "button";
+    open.dataset.file = m.file;
+    open.setAttribute("aria-label", `${momentName(m)} screenshot`);
+    open.append(thumbnail(m.file, momentName(m)));
+    open.onclick = () => lightbox(bossShots, bossShots.indexOf(m));
+    box.append(open);
+  }
+  row.append(box);
+}
+
+function overview(e, bossShots) {
   const rec = e.rec;
   if (!rec || !rec.runs.length) return [line("No runs recorded yet")];
   const runs = rec.runs;
@@ -128,6 +145,7 @@ function overview(e) {
       elText("span", "dg-dim-text", r.group_size > 0 ? plural(r.group_size, "player", "players") : ""),
     );
     if (r.complete) row.dataset.tip = "Complete|Every boss was killed";
+    runShots(row, r, bossShots);
     log.append(row);
   }
   if (runs.length > RUN_LIST_LIMIT) log.append(elText("p", "dim", `Showing the newest ${RUN_LIST_LIMIT} of ${num(runs.length)}.`));
@@ -638,7 +656,10 @@ export async function render(body, sub) {
   }
   main.append(tabs);
   const content = el("div", "dg-body");
-  const parts = tab === "map" ? mapTab(entry, data, mine) : PAGES[tab](entry);
+  const runs = entry.rec?.runs ?? [];
+  const bossShots = tab === "overview" && state.ch && runs.length ? (await momentsOf(state.ch, Math.min(...runs.map((r) => r.start)) * 1000 - 1000, Math.max(...runs.map((r) => r.end)) * 1000 + 5000)).filter((m) => m.file && m.moment === "bk") : [];
+  if (mine.stale) return;
+  const parts = tab === "map" ? mapTab(entry, data, mine) : PAGES[tab](entry, bossShots);
   content.append(...parts);
   main.append(content);
   page.append(side, main);
