@@ -5,16 +5,19 @@
 mod addon_sync;
 mod addons;
 mod agg;
+mod backup;
 mod browse;
 mod card_extras;
 mod classpage;
 mod commands;
+mod diagnostic;
 mod discover;
 mod dungeon_maps;
 mod dungeons;
 mod farm;
 mod feats;
 mod feats_catalog;
+mod health;
 mod intel_sync;
 mod items;
 mod launch;
@@ -129,6 +132,11 @@ fn main() {
             playtime::playtime,
             race::level_race,
             race::race_characters,
+            health::data_health,
+            backup::backup_get,
+            backup::backup_set,
+            backup::backup_now,
+            diagnostic::diagnostic_save,
             commands::timeline,
             commands::sessions,
             commands::session_cards,
@@ -259,6 +267,7 @@ fn main() {
                 std::thread::spawn(move || run::watch_window(app));
             }
             upload::start_if_on_after_launch(app.handle());
+            backup::maybe_auto(app.handle());
             // Keeps the startup entry pointing at this exe and the watcher running after
             // a rebuild or a kill.
             if s.open_with_wow {

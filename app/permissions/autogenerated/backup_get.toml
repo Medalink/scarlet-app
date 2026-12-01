@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-backup-get"
+description = "Enables the backup_get command without any pre-configured scope."
+commands.allow = ["backup_get"]
+
+[[permission]]
+identifier = "deny-backup-get"
+description = "Denies the backup_get command without any pre-configured scope."
+commands.deny = ["backup_get"]

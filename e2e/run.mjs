@@ -355,6 +355,29 @@ const characterFolders = (s) => fs.readdirSync(s.out).filter((name) => fs.exists
 
 const read = (file) => fs.readFileSync(file, "utf8");
 
+function zipEntries(file) {
+  const zip = fs.readFileSync(file);
+  let end = zip.length - 22;
+  while (end >= 0 && zip.readUInt32LE(end) !== 0x06054b50) end--;
+  if (end < 0) throw new Error(`${file} is not a zip file`);
+  const entries = new Map();
+  let at = zip.readUInt32LE(end + 16);
+  for (let i = 0; i < zip.readUInt16LE(end + 10); i++) {
+    const method = zip.readUInt16LE(at + 10);
+    const size = zip.readUInt32LE(at + 20);
+    const nameLength = zip.readUInt16LE(at + 28);
+    const extraLength = zip.readUInt16LE(at + 30);
+    const commentLength = zip.readUInt16LE(at + 32);
+    const local = zip.readUInt32LE(at + 42);
+    const name = zip.toString("utf8", at + 46, at + 46 + nameLength);
+    const from = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+    const packed = zip.subarray(from, from + size);
+    entries.set(name, method === 8 ? zlib.inflateRawSync(packed) : packed);
+    at += 46 + nameLength + extraLength + commentLength;
+  }
+  return entries;
+}
+
 const hashOf = (dir) =>
   Object.fromEntries(
     fs
@@ -1785,6 +1808,118 @@ const CHECKS = [
       await app.evaluate(`document.querySelector("#body").scrollTop = document.querySelector("#body").scrollHeight`);
       await app.screenshot(path.join(ctx.dir, "race-lower.png"));
       await app.evaluate(`document.querySelector("#body").scrollTop = 0`);
+      expectEqual("exceptions, console errors and failed requests", app.problems, []);
+    },
+  },
+  {
+    lane: "app",
+    name: "data health shows a row per character with the overview's recorded time and unrecorded stretches",
+    async run(ctx) {
+      const app = running(ctx);
+      await selectCharacter(app, "");
+      await app.evaluate(`location.hash = "overview"`);
+      await open(app, "data", /Data health .*Testa Fixture .*Probe Lane|Data health .*Probe Lane .*Testa Fixture/);
+      const call = (command, args = {}) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}))()`);
+      const health = await call("data_health");
+      expectEqual("rows in data_health", health.map((r) => r.character).sort(), CHARACTERS.map((c) => c.name).sort());
+      for (const row of health) {
+        const ov = (await call("overview", { ch: row.character })).ov;
+        expectEqual(`${row.character} recorded seconds`, row.recorded_s, ov.recorded);
+        expectEqual(`${row.character} stretches not recorded`, row.gaps.length, ov.gaps ?? 0);
+        expectEqual(`${row.character} unrecorded seconds`, row.gap_s, ov.gapSecs ?? 0);
+      }
+      const drawn = await app.evaluate(`({ rows: document.querySelectorAll("#body .dh-row").length, recorded: document.querySelectorAll("#body .dh-rec").length, gaps: document.querySelectorAll("#body .dh-gap").length })`);
+      expectEqual("rows drawn", drawn.rows, health.length);
+      expectEqual("recorded stretches drawn", drawn.recorded >= health.length, true);
+      expectEqual("unrecorded stretches drawn", drawn.gaps, health.reduce((n, r) => n + r.gaps.length, 0));
+      expectEqual("a recorded stretch says when and how long", await app.evaluate(`/^Recorded .* to .* \\(.+\\)$/.test(document.querySelector("#body .dh-rec").title)`), true);
+      await app.evaluate(`document.querySelector("#body .dh").scrollIntoView()`);
+      await app.screenshot(path.join(ctx.dir, "data-health.png"));
+      expectEqual("exceptions, console errors and failed requests", app.problems, []);
+    },
+  },
+  {
+    lane: "app",
+    name: "backups: a zip of the data folder and settings on request, automatically when due, only the newest kept, and a diagnostic file without secrets",
+    async run(ctx) {
+      const app = running(ctx);
+      const settingsFile = path.join(ctx.site.app.home, "settings.json");
+      const original = read(settingsFile);
+      const folder = path.join(ctx.dir, "backups");
+      const call = (command, args = {}) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}))()`);
+      const view = (v) => v.items.map((i) => i.name);
+      const outFiles = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).length;
+
+      expectEqual("backups are off by default", (await call("backup_get")).backup, null);
+      expectEqual("backing up before choosing a folder says so", await app.evaluate(`(async () => { try { await (await import("/bridge.js")).invoke("backup_now"); return "ok"; } catch (e) { return String(e); } })()`), "Choose a folder for backups first.");
+      const set = await call("backup_set", { folder, auto: false });
+      expectEqual("defaults after choosing a folder", [set.backup.keep, set.backup.every_days, set.backup.auto, set.items.length], [10, 1, false, 0]);
+
+      await app.evaluate(`location.hash = "overview"`);
+      await open(app, "data", /Backups .*Back up now .*No backups in this folder yet/);
+      await app.evaluate(`[...document.querySelectorAll("#body button")].find((b) => b.textContent === "Back up now").click()`);
+      await app.until(`document.querySelectorAll("#body [data-backup]").length === 1`, "the backup list shows the new backup");
+      const first = view(await call("backup_get"));
+      expectMatch("the backup's name", first[0], /^Scarlet-backup-\d{8}-\d{6}\.zip$/);
+      const made = zipEntries(path.join(folder, first[0]));
+      const names = [...made.keys()];
+      expectEqual("the zip holds out/ and settings.json", [names.includes("out/"), names.includes("settings.json")], [true, true]);
+      expectEqual("every data file is in the zip", names.filter((n) => !n.endsWith("/")).length - 1, outFiles(ctx.site.app.out));
+      expectEqual("the zip does not hold backups", names.some((n) => n.includes("Scarlet-backup-")), false);
+      expectMatch("the zip's settings", made.get("settings.json").toString(), /"backup"/);
+      await app.evaluate(`document.querySelector("#body").scrollTop = document.querySelector("#body").scrollHeight`);
+      await app.screenshot(path.join(ctx.dir, "backups.png"));
+      await app.evaluate(`document.querySelector("#body").scrollTop = 0`);
+
+      const aged = JSON.parse(read(settingsFile));
+      aged.backup.last_ms = 1;
+      fs.writeFileSync(settingsFile, JSON.stringify(aged));
+      await call("backup_set", { auto: true });
+      let listed = [];
+      for (let i = 0; i < 300 && listed.length < 2; i++) {
+        await sleep(50);
+        const v = await call("backup_get");
+        listed = v.running ? [] : view(v);
+      }
+      expectEqual("an overdue automatic backup is made without a request", listed.length, 2);
+      expectEqual("the automatic backup is newer", listed[1], first[0]);
+      const spaced = await call("backup_set", { everyDays: 7 });
+      expectEqual("how often is saved", spaced.backup.every_days, 7);
+      expectEqual("a recent automatic backup is not repeated", spaced.items.length, 2);
+
+      const kept = await call("backup_set", { keep: 1 });
+      expectEqual("keep is saved", kept.backup.keep, 1);
+      const after = await call("backup_now");
+      expectEqual("only the newest backup is kept", view(after).length, 1);
+      expectEqual("the newest is the one just made", after.items[0].name > listed[0], true);
+      fs.writeFileSync(path.join(folder, "notes.txt"), "mine");
+      await call("backup_now");
+      expectEqual("files that are not backups are left alone", fs.existsSync(path.join(folder, "notes.txt")), true);
+
+      await call("backup_set", { auto: false });
+      const planted = JSON.parse(read(settingsFile));
+      planted.api_key = "TOP-SECRET-KEY";
+      planted.upload = { ...planted.upload, token: "TOP-SECRET-TOKEN", server: "https://alice:TOP-SECRET-PASSWORD@example.test/up?key=TOP-SECRET-QUERY" };
+      fs.writeFileSync(settingsFile, JSON.stringify(planted));
+      const diagnostics = path.join(ctx.dir, "diagnostic");
+      const saved = await call("diagnostic_save", { folder: diagnostics });
+      fs.writeFileSync(settingsFile, original);
+      expectMatch("the diagnostic file's name", path.basename(saved), /^Scarlet-diagnostic-\d{8}-\d{6}\.zip$/);
+      const diag = zipEntries(saved);
+      expectEqual("the diagnostic zip holds no recorded lines", [...diag.keys()].every((n) => n === "diagnostic.json" || n === "scarlet.log"), true);
+      const text = diag.get("diagnostic.json").toString();
+      for (const [name, bytes] of diag) expectNoMatch(`${name} in the diagnostic file holds no secret`, bytes.toString("latin1"), /TOP-SECRET/);
+      const report = JSON.parse(text);
+      expectEqual("secrets are marked removed", [report.settings.api_key, report.settings.upload.token], ["(removed)", "(removed)"]);
+      expectEqual("the address keeps its host and drops the credentials", report.settings.upload.server, "https://example.test/up");
+      expectEqual("a row per character", report.characters.map((c) => c.character).sort(), CHARACTERS.map((c) => c.name).sort());
+      expectEqual("counts per character", report.characters.every((c) => c.events > 0 && c.first_ms <= c.last_ms && Object.keys(c.codes).length > 0), true);
+      expectEqual("the data health result is included", report.health.length, CHARACTERS.length);
+      expectEqual("the report names the app version, track and system", [typeof report.app.version, typeof report.app.track, typeof report.os], ["string", "string", "string"]);
+      expectEqual("folder sizes are counted", report.sizes.data_folder > 0, true);
+
+      await app.evaluate(`location.hash = "overview"`);
+      await open(app, "data", /Backups/);
       expectEqual("exceptions, console errors and failed requests", app.problems, []);
     },
   },

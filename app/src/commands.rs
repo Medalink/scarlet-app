@@ -65,6 +65,7 @@ pub fn reload(app: &AppHandle) {
     let store = Store::load(&dir);
     *s.store.write().unwrap_or_else(|e| e.into_inner()) = store;
     let _ = app.emit("store-changed", ());
+    crate::backup::maybe_auto(app);
 }
 
 #[derive(Serialize)]

@@ -1848,3 +1848,20 @@ button.pf-call:hover { border-color: var(--muted); background: rgba(255, 255, 25
 .race-xp-name i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .race-xp .stack { min-width: 2px; }
 .race-xp-total { color: var(--muted); font-size: 13px; min-width: 56px; text-align: right; }
+
+.dh-row { display: grid; grid-template-columns: minmax(120px, 190px) 1fr minmax(140px, auto); align-items: center; gap: 12px; margin-bottom: 10px; }
+.dh-name { color: var(--fg); font-size: 14px; }
+.dh-total { color: var(--muted); font-size: 13px; text-align: right; }
+.dh-track { position: relative; height: 14px; background: var(--card); border: 1px solid var(--line2); border-radius: 3px; overflow: hidden; }
+.dh-rec, .dh-gap { position: absolute; top: 0; bottom: 0; }
+.dh-rec { background: var(--muted); opacity: 0.55; }
+.dh-gap { background: var(--accent); }
+.dh-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 12.5px; margin: 2px 0 0; padding-left: 202px; }
+.dh-rec-key, .dh-gap-key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.dh-rec-key { background: var(--muted); opacity: 0.55; }
+.dh-gap-key { background: var(--accent); }
+.dh-sum { margin-top: 8px; }
+.dh-list { margin-top: 12px; }
+@media (max-width: 720px) { .dh-row { grid-template-columns: 1fr; gap: 4px; } .dh-total { text-align: left; } .dh-axis { padding-left: 0; } }
+.dh-section { margin-top: 1.7rem; }
+.dh-section > .section-title { margin-top: 0; }

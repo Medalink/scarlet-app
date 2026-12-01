@@ -77,6 +77,9 @@ pub struct Settings {
     /// Where the window was last moved to or closed, so it opens there again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<Placement>,
+    /// Zip backups of the data folder; none until the player chooses a folder for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<crate::backup::Backup>,
 }
 
 fn default_keep_addon() -> bool {
@@ -206,7 +209,7 @@ fn default_data() -> PathBuf {
     documents().join("Scarlet").join("out")
 }
 
-fn reg_string(root: HKEY, sub: &str, name: &str) -> Option<String> {
+pub fn reg_string(root: HKEY, sub: &str, name: &str) -> Option<String> {
     let sub = wide(sub);
     let name = wide(name);
     let mut bytes = 0u32;
@@ -318,6 +321,7 @@ fn fallback() -> Settings {
             session_mode: SessionMode::Auto,
             session_marks: Vec::new(),
             window: None,
+            backup: None,
         };
     }
     let wow = detect_wow();
@@ -338,6 +342,7 @@ fn fallback() -> Settings {
         session_mode: SessionMode::Auto,
         session_marks: Vec::new(),
         window: None,
+        backup: None,
     }
 }
 

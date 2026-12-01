@@ -266,6 +266,16 @@ pub struct Before {
     pub tracked: i64,
 }
 
+/// A stretch of play the sessions do not cover: from where the session before it ended to where
+/// the next one began (epoch ms), and the seconds the `/played` counter says it held. `secs` is 0
+/// when only the level jump shows it.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct GapSpan {
+    pub from_ms: i64,
+    pub to_ms: i64,
+    pub secs: i64,
+}
+
 /// One character's overview: the Digest.lua per-character table.
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 #[serde(default, rename_all = "camelCase")]
@@ -292,6 +302,9 @@ pub struct Overview {
     pub gaps: i64,
     #[serde(skip_serializing_if = "is_zero")]
     pub gap_secs: i64,
+    /// Where each of those stretches fell; not part of the Digest.lua table.
+    #[serde(skip)]
+    pub gap_spans: Vec<GapSpan>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub money: Option<i64>,
     /// Newest first.
@@ -595,6 +608,7 @@ struct Builder {
     gapped: std::collections::BTreeSet<u32>,
     gaps: i64,
     gap_ms: i64,
+    gap_spans_ms: Vec<GapSpan>,
     dinged_at: BTreeMap<u32, i64>,
     ding_wait: Option<(u32, i64)>,
     first_level: i64,
@@ -637,6 +651,7 @@ impl Builder {
             gapped: std::collections::BTreeSet::new(),
             gaps: 0,
             gap_ms: 0,
+            gap_spans_ms: Vec::new(),
             dinged_at: BTreeMap::new(),
             ding_wait: None,
             first_level: 0,
@@ -680,6 +695,11 @@ impl Builder {
             if ahead {
                 let from = self.closed.as_ref().map_or(l, |c| c.level);
                 self.mark_gap(from, l, 0);
+                self.gap_spans_ms.push(GapSpan {
+                    from_ms: self.closed.as_ref().map_or(ms, |c| c.end_ms),
+                    to_ms: ms,
+                    secs: 0,
+                });
             }
             if self.first_level == 0 {
                 self.first_level = i64::from(l);
@@ -756,10 +776,19 @@ impl Builder {
         if gap > GAP_TOLERANCE_MS {
             let marked = std::mem::replace(&mut o.gap_marked, true);
             let level = o.row.l0 as u32;
+            let to_ms = o.start_ms;
             if marked {
                 self.gap_ms += gap;
             } else {
                 self.mark_gap(prev.level, level, gap);
+            }
+            match self.gap_spans_ms.last_mut() {
+                Some(span) if marked && span.to_ms == to_ms => span.secs += gap,
+                _ => self.gap_spans_ms.push(GapSpan {
+                    from_ms: prev.end_ms,
+                    to_ms,
+                    secs: gap,
+                }),
             }
             return;
         }
@@ -1308,6 +1337,14 @@ impl Builder {
             first_level: self.first_level,
             gaps: self.gaps,
             gap_secs: round_s(self.gap_ms),
+            gap_spans: self
+                .gap_spans_ms
+                .into_iter()
+                .map(|s| GapSpan {
+                    secs: round_s(s.secs),
+                    ..s
+                })
+                .collect(),
             money,
             sessions,
             levels,

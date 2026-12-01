@@ -224,15 +224,24 @@ pub async fn browse_wow(app: AppHandle) -> Result<Option<String>, String> {
     .await
 }
 
-/// Opens the folder picker for the data folder. None: closed without a choice.
+const FOLDER_HEADINGS: [(&str, &str); 2] = [
+    ("backup", "Choose the backup folder"),
+    ("diagnostic", "Choose where to save the diagnostic file"),
+];
+
+/// Opens the folder picker, headed "Choose the data folder" unless `purpose` is `"backup"` or
+/// `"diagnostic"`. None: closed without a choice.
 #[tauri::command]
-pub async fn browse_data(app: AppHandle) -> Option<String> {
+pub async fn browse_data(app: AppHandle, purpose: Option<String>) -> Option<String> {
     let owner = app
         .get_webview_window("main")
         .and_then(|w| w.hwnd().ok())
         .map_or(0, |h| h.0 as isize);
-    blocking(move || pick_folder(owner, "Choose the data folder").map(|p| p.display().to_string()))
-        .await
+    let heading = FOLDER_HEADINGS
+        .iter()
+        .find(|(key, _)| purpose.as_deref() == Some(*key))
+        .map_or("Choose the data folder", |(_, heading)| heading);
+    blocking(move || pick_folder(owner, heading).map(|p| p.display().to_string())).await
 }
 
 /// Shows the data folder (`"data"`) or the folder of the settings file (`"settings"`) in Explorer.

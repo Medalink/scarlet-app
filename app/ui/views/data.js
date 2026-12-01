@@ -1,6 +1,7 @@
 // Data: sizes, export, combat-log compression and the watcher switch, then the lines other addons wrote.
 
 import { invoke, el, elText, num, bytes, state, esc, displayName, exactStamp, dayTime, shortDay, stampHtml, makeSwitch, setSwitch, tile, tiles } from "../lib.js";
+import { renderHealth, renderBackups, renderDiagnostic } from "./datacare.js";
 
 let lastStatus = "";
 let lastStatusClass = "status";
@@ -176,6 +177,10 @@ export async function render(body) {
   body.innerHTML = "";
   const stored = el("div");
   const other = el("div");
-  body.append(stored, other);
-  await Promise.all([renderStored(stored), renderOther(other)]);
+  const health = el("div", "dh-section");
+  const backups = el("div", "dh-section");
+  const diagnostic = el("div", "dh-section");
+  body.append(stored, other, health, backups, diagnostic);
+  renderDiagnostic(diagnostic);
+  await Promise.all([renderStored(stored), renderOther(other), renderHealth(health), renderBackups(backups)]);
 }
