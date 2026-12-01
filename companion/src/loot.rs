@@ -101,6 +101,14 @@ pub struct LootBook {
     roll_totals: BTreeMap<(String, Rule), RollTotals>,
 }
 
+/// What the book holds for one creature: kills, corpses looted, and corpses each item dropped from.
+#[derive(Default)]
+pub struct CreatureCounts {
+    pub kills: u64,
+    pub looted: u64,
+    pub items: BTreeMap<i64, u64>,
+}
+
 pub struct DropRow {
     pub npc: String,
     pub npc_name: String,
@@ -184,6 +192,28 @@ impl LootBook {
         let mut out: HashMap<&str, u64> = HashMap::new();
         for ((npc, _), n) in &self.kills {
             *out.entry(npc.as_str()).or_default() += n;
+        }
+        out
+    }
+
+    /// Per creature, under any loot rule: its kills, the corpses looted and the corpses each item dropped from.
+    pub fn creature_counts(&self) -> BTreeMap<i64, CreatureCounts> {
+        let mut out: BTreeMap<i64, CreatureCounts> = BTreeMap::new();
+        let id = |s: &str| s.parse::<i64>().ok().filter(|n| *n > 0);
+        for ((npc, _), n) in &self.kills {
+            if let Some(npc) = id(npc) {
+                out.entry(npc).or_default().kills += n;
+            }
+        }
+        for ((npc, _), n) in &self.looted {
+            if let Some(npc) = id(npc) {
+                out.entry(npc).or_default().looted += n;
+            }
+        }
+        for ((npc, item, _), (corpses, _)) in &self.drops {
+            if let (Some(npc), Some(item)) = (id(npc), id(item)) {
+                *out.entry(npc).or_default().items.entry(item).or_default() += corpses;
+            }
         }
         out
     }

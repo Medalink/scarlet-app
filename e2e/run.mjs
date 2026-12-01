@@ -12,7 +12,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { launch } from "./cdp.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, SHEETS, sheetSpan, writeSheets, DELVE, DEADMINES, writeDungeons } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, writeIntel, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, SHEETS, sheetSpan, writeSheets, DELVE, DEADMINES, writeDungeons } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const debugDir = (crate) => path.join(path.resolve(process.env.CARGO_TARGET_DIR || path.join(REPO, crate, "target")), "debug");
@@ -792,8 +792,11 @@ const CHECKS = [
     name: "the addon files are written",
     run(ctx) {
       const dir = path.join(ctx.site.cli.wow, "_forever_", "Interface", "AddOns", "ScarletData");
-      for (const file of ["Digest.lua", "Items.lua", "Recaps.lua", "Feats.lua", "ScarletData.toc"]) {
+      for (const file of ["Digest.lua", "Items.lua", "Recaps.lua", "Feats.lua", "Market.lua", "World.lua", "ScarletData.toc"]) {
         if (!fs.existsSync(path.join(dir, file))) throw mismatch("a file the export writes for the addon", file, "missing");
+      }
+      for (const file of ["Market.lua", "World.lua"]) {
+        expectMatch(`the toc lists ${file}`, read(path.join(dir, "ScarletData.toc")), new RegExp(`^${file.replace(".", "\\.")}$`, "m"));
       }
       const digest = read(path.join(dir, "Digest.lua"));
       for (const c of CHARACTERS) expectMatch(`Digest.lua names ${c.name}`, digest, new RegExp(`\\["${c.name}"\\]`));
@@ -806,6 +809,108 @@ const CHECKS = [
       expectNoMatch("Feats.lua gives a feat that is not a counter no b", feats, /\["veteran"\] = \{[^}]*\bb = /);
       expectMatch("the toc lists Feats.lua", read(path.join(dir, "ScarletData.toc")), /^Feats\.lua$/m);
       expectNoMatch("Digest.lua says nothing of the website when the CLI wrote it", digest, /\bweb = /);
+    },
+  },
+  {
+    lane: "cli",
+    name: "Market.lua and World.lua hold the player's own recipes, prices, deaths and creatures when the website has said nothing",
+    run(ctx) {
+      const dir = path.join(ctx.site.cli.wow, "_forever_", "Interface", "AddOns", "ScarletData");
+      const market = read(path.join(dir, "Market.lua"));
+      expectMatch("Market.lua names the recipe a character asked for", market, /\[2996\]=\{by=\{"Testa-Fixture",\},n=1,r=\{2589,2,\},spell=2963,\}/);
+      expectMatch("Market.lua prices an item from a vendor line", market, /\[769\]=\{0,-1,4,0,\}/);
+      expectNoMatch("Market.lua says nothing of a scan without the website", market, /\bscanned=|\bcredit=/);
+      const world = read(path.join(dir, "World.lua"));
+      expectMatch("World.lua is the player's own when the website has said nothing", world, /from="local"/);
+      expectMatch("World.lua counts the two deaths in Westfall and who killed", world, /\[1436\]=\{cells=\{191,1,210,1,\},deaths=2,killers=\{115,1,\},\}/);
+      expectMatch("World.lua gives the creature its most used spell", world, /\[115\]=\{n=1,spell=5101,\}/);
+      expectMatch("World.lua lists the player's own death with its recap", world, /amount=412,char="Testa-Fixture",hits=\{\{5102,20,\},\{0,61,\},\{5101,150,\},\{0,88,\},\{5101,412,\},\},killer="Harvest Reaper",level=6,map=1436,npc=115,spell=5101/);
+      expectMatch("World.lua names a fall as the world", world, /killer="Fall"/);
+      expectMatch("World.lua counts a creature's kills and loot", world, /\[113\]=\{items=\{769,1,2589,1,2592,1,\},k=1,looted=1,\}/);
+      expectNoMatch("World.lua has no site-only key", world, /\bdays=/);
+    },
+  },
+  {
+    lane: "cli",
+    name: "the website's cached figures reach Market.lua and World.lua, in bounds, with no player's name",
+    run(ctx) {
+      const s = ctx.site.intel;
+      writeIntel(s.wow, ctx.now);
+      const dir = path.join(s.wow, "_forever_", "Interface", "AddOns", "ScarletData");
+      const first = exportSite(ctx, s);
+      expectEqual("exit code", first.code, 0);
+      const local = read(path.join(dir, "World.lua"));
+      expectMatch("a character at level 14 has the 10 bracket", local, /\[10\]=\{npcs=\{\[115\]=\{n=1,spell=5101,\},\},zones=\{\[1436\]=\{cells=\{[\d,]+\},deaths=2,killers=\{115,1,\},\},\},\}/);
+      expectNoMatch("intel.json names the player who landed the killing blow", read(path.join(s.out, INTEL.character, "intel.json")), new RegExp(INTEL.rival));
+      for (const file of ["Market.lua", "World.lua", "Items.lua"]) {
+        expectNoMatch(`${file} names the other player`, read(path.join(dir, file)), new RegExp(INTEL.rival));
+      }
+      const many = 40_000;
+      fs.mkdirSync(path.join(s.out, "site"), { recursive: true });
+      fs.writeFileSync(
+        path.join(s.out, "site", "market.json"),
+        JSON.stringify({
+          scanned_at: "2026-11-30T12:00:00Z",
+          credit: { name: "Fixture Ledger", url: "https://fixture-ledger.example" },
+          items: Array.from({ length: many }, (_, i) => [100_000 + i, 1000 + i, i, 5, 9]),
+          recipes: [[2963, 2996, 1, [[2589, 2]]]],
+        }),
+      );
+      fs.writeFileSync(
+        path.join(s.out, "site", "world.json"),
+        JSON.stringify({
+          days: 7,
+          brackets: [
+            {
+              bracket: 10,
+              zones: [{ map: WESTFALL, deaths: 90, cells: Array.from({ length: 12 }, (_, i) => [i, 40 - i]), killers: Array.from({ length: 7 }, (_, i) => [200 + i, 30 - i]) }],
+              npcs: [{ npc: 200, n: 30, spell: 9001 }],
+            },
+          ],
+        }),
+      );
+      const second = exportSite(ctx, s);
+      expectEqual("exit code", second.code, 0);
+      const market = read(path.join(dir, "Market.lua"));
+      const world = read(path.join(dir, "World.lua"));
+      const bytes = (text) => Buffer.byteLength(text);
+      console.log(`      Market.lua ${bytes(market)} bytes from ${many} items, World.lua ${bytes(world)} bytes, local World.lua ${bytes(local)} bytes`);
+      if (bytes(market) > 600_000) throw mismatch("Market.lua size", "at most 600000 bytes", String(bytes(market)));
+      if (bytes(market) < 500_000) throw mismatch("Market.lua size", "trimmed to just under 600000 bytes, not emptied", String(bytes(market)));
+      expectMatch("Market.lua carries the credit", market, /\bcredit=\{\s*name="Fixture Ledger",\s*url="https:\/\/fixture-ledger\.example",\s*\}/);
+      expectMatch("Market.lua carries the scan time", market, new RegExp(`\\bscanned=${Date.parse("2026-11-30T12:00:00Z") / 1000},`));
+      expectMatch("Market.lua keeps the best seller", market, new RegExp(`\\[${100_000 + many - 1}\\]=\\{${1000 + many - 1},${many - 1},5,9,\\}`));
+      expectNoMatch("Market.lua cut the item that sells least", market, /\[100000\]=/);
+      expectNoMatch("Market.lua leaves out a recipe no character knows", market, /\[2996\]=/);
+      expectMatch("World.lua is the website's when it has answered", world, /from="site"/);
+      expectMatch("World.lua carries the days", world, /\bdays=7,/);
+      expectMatch("World.lua keeps the eight busiest cells of a zone", world, /\[1436\]=\{cells=\{0,40,1,39,2,38,3,37,4,36,5,35,6,34,7,33,\},deaths=90,killers=\{200,30,201,29,202,28,203,27,204,26,\},\}/);
+      expectNoMatch("World.lua keeps the player's own bracket when the website has answered", world, /\[1429\]/);
+      expectMatch("World.lua still lists the player's own deaths", world, /killer="Harvest Reaper"/);
+      expectNoMatch("World.lua names no player", world, new RegExp(INTEL.rival));
+      fs.rmSync(path.join(s.out, "site", "market.json"));
+      fs.rmSync(path.join(s.out, "site", "world.json"));
+      exportSite(ctx, s);
+      expectEqual("World.lua after the cache is gone", /from="local"/.test(read(path.join(dir, "World.lua"))), true);
+      expectNoMatch("Market.lua after the cache is gone", read(path.join(dir, "Market.lua")), /\bcredit=/);
+    },
+  },
+  {
+    lane: "cli",
+    name: "the addon's own Market.lua and World.lua are not removed with the old data files",
+    run(ctx) {
+      const s = ctx.site.intel;
+      const addons = path.join(s.wow, "_forever_", "Interface", "AddOns");
+      const own = path.join(addons, "Scarlet");
+      fs.writeFileSync(path.join(own, "Scarlet.toc"), "## Interface: 16001\n## Title: Scarlet\nScarlet.lua\n");
+      for (const file of ["Market.lua", "World.lua", "Items.lua"]) fs.writeFileSync(path.join(own, file), `-- the addon's own ${file}\n`);
+      const run = exportSite(ctx, s);
+      expectEqual("exit code", run.code, 0);
+      for (const file of ["Market.lua", "World.lua"]) {
+        expectEqual(`${file} in the Scarlet folder`, read(path.join(own, file)), `-- the addon's own ${file}\n`);
+      }
+      if (fs.existsSync(path.join(own, "Items.lua"))) throw mismatch("a leftover Items.lua the toc does not list", "removed", "kept");
+      expectMatch("the toc still lists the two files", read(path.join(addons, "ScarletData", "ScarletData.toc")), /^Market\.lua$[\s\S]*^World\.lua$/m);
     },
   },
   {
@@ -3505,7 +3610,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

@@ -11,9 +11,11 @@ use crate::fishing;
 use crate::foreverfishing;
 use crate::import;
 use crate::importarchive::Archive;
+use crate::intel;
 use crate::inventory::{self, Inventory};
 use crate::joins;
 use crate::lua::{self, Lua};
+use crate::market_lua;
 use crate::marks::{self, Cursor, Seen};
 use crate::mastercraft;
 use crate::naowhforever;
@@ -22,7 +24,9 @@ use crate::recap;
 use crate::renames::{self, Book};
 use crate::rxp;
 use crate::sales;
+use crate::site;
 use crate::tables;
+use crate::world_lua;
 use flate2::read::{DeflateDecoder, ZlibDecoder};
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
@@ -607,6 +611,7 @@ fn rebuild_derived(
         err!("scarlet: {name}: overview: {e}");
     }
     write_inventory(dir, name, &evs);
+    write_intel(dir, name, &evs);
     if let Some(rows) = rows {
         record_joins(dir, rows);
     }
@@ -828,6 +833,20 @@ fn write_inventory(dir: &Path, name: &str, evs: &[archive::Event]) {
         .and_then(|()| fs::rename(&tmp, dir.join("inventory.json")).map_err(|e| e.to_string()));
     if let Err(e) = written {
         err!("scarlet: {name}: inventory: {e}");
+    }
+}
+
+fn write_intel(dir: &Path, name: &str, evs: &[archive::Event]) {
+    let intel = intel::build(
+        name,
+        evs.iter()
+            .map(|e| (e.ms, e.code.as_str(), e.fields.as_slice())),
+    );
+    let written = serde_json::to_string(&intel)
+        .map_err(|e| e.to_string())
+        .and_then(|text| write_atomic(&dir.join("intel.json"), &text).map_err(|e| e.to_string()));
+    if let Err(e) = written {
+        err!("scarlet: {name}: intel: {e}");
     }
 }
 
@@ -1417,7 +1436,15 @@ fn save_accounts(wows: &[PathBuf], out: &Path) -> BTreeMap<String, Vec<String>> 
 }
 
 const DATA_ADDON: &str = "ScarletData";
-const DATA_FILES: [&str; 4] = ["Digest.lua", "Items.lua", "Recaps.lua", "Feats.lua"];
+const DATA_FILES: [&str; 6] = [
+    "Digest.lua",
+    "Items.lua",
+    "Recaps.lua",
+    "Feats.lua",
+    "Market.lua",
+    "World.lua",
+];
+const OLD_DATA_FILES: [&str; 4] = ["Digest.lua", "Items.lua", "Recaps.lua", "Feats.lua"];
 const FALLBACK_INTERFACE: &str = "16001";
 
 fn write_digest(wow: &Path, out: &Path, accounts: &BTreeMap<String, Vec<String>>) {
@@ -1449,6 +1476,7 @@ fn write_digest(wow: &Path, out: &Path, accounts: &BTreeMap<String, Vec<String>>
         if rebuild
             || !file.is_file()
             || !d.join("inventory.json").is_file()
+            || !d.join("intel.json").is_file()
             || !d.join("recaps.json").is_file()
             || !d.join("feats.json").is_file()
             || overview_is_stale(&d, &file)
@@ -1459,6 +1487,7 @@ fn write_digest(wow: &Path, out: &Path, accounts: &BTreeMap<String, Vec<String>>
                         err!("scarlet: {name}: overview: {e}");
                     }
                     write_inventory(&d, &name, &evs);
+                    write_intel(&d, &name, &evs);
                     write_recaps(&d, &name, &evs);
                 }
                 _ => continue,
@@ -1520,6 +1549,7 @@ fn write_digest(wow: &Path, out: &Path, accounts: &BTreeMap<String, Vec<String>>
         return;
     }
     write_items(&data, &chars, out, made);
+    write_market_and_world(&data, &chars, out, made);
     write_recap_file(&data, &recaps, made);
     write_feats_file(&data, wow, &chars, saved, made);
     refresh_web_sync(out);
@@ -1618,7 +1648,7 @@ fn data_toc(addons: &Path) -> String {
 
 fn remove_old_data(scarlet: &Path) {
     let toc = fs::read_to_string(scarlet.join("Scarlet.toc")).ok();
-    for file in DATA_FILES {
+    for file in OLD_DATA_FILES {
         let listed = toc
             .as_deref()
             .is_none_or(|t| t.lines().any(|l| l.trim().eq_ignore_ascii_case(file)));
@@ -1691,6 +1721,50 @@ fn write_items(data: &Path, chars: &[(String, Overview)], out: &Path, made: i64)
     let dest = data.join("Items.lua");
     if let Err(e) = write_atomic(&dest, &text) {
         out!("items: could not write {}: {e}", dest.display());
+    }
+}
+
+fn read_json<T: for<'de> serde::Deserialize<'de>>(path: &Path) -> Option<T> {
+    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+}
+
+fn write_market_and_world(data: &Path, chars: &[(String, Overview)], out: &Path, made: i64) {
+    let mut held: BTreeSet<i64> = BTreeSet::new();
+    let mut list: Vec<(String, intel::Intel, i64)> = Vec::new();
+    for (name, ov) in chars {
+        let dir = out.join(name);
+        if let Some(inv) = read_json::<Inventory>(&dir.join("inventory.json")) {
+            for lists in [
+                &inv.bags,
+                &inv.bank,
+                &inv.mail,
+                &inv.auctions,
+                &inv.warband,
+                &inv.guild,
+            ] {
+                held.extend(lists.keys().copied());
+            }
+        }
+        let intel = read_json::<intel::Intel>(&dir.join("intel.json")).unwrap_or_default();
+        list.push((name.clone(), intel, ov.level));
+    }
+    let market = site::read_market(out);
+    let world = site::read_world(out);
+    for (file, text) in [
+        (
+            "Market.lua",
+            market_lua::market_lua(made, market.as_ref(), &list, &held),
+        ),
+        (
+            "World.lua",
+            world_lua::world_lua(made, world.as_ref(), &list),
+        ),
+    ] {
+        let dest = data.join(file);
+        match write_atomic(&dest, &text) {
+            Ok(()) => out!("{file}: {} bytes -> {}", text.len(), dest.display()),
+            Err(e) => out!("{file}: could not write {}: {e}", dest.display()),
+        }
     }
 }
 

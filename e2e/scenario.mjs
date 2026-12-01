@@ -1318,6 +1318,42 @@ export function writeGatherer(wow, now = Date.now(), asks = false) {
   return wow;
 }
 
+export const INTEL = { character: "Intel-Fixture", rival: "Rival-Fixture", account: "E2EINTEL" };
+
+/** One level 14 character who dies once to a creature and once to another player, for Market.lua and World.lua. */
+export const intelCharacter = (now = Date.now()) => ({
+  name: INTEL.character,
+  account: INTEL.account,
+  sessions: [
+    session(noonDaysAgo(now, 2), [
+      [0, "S", "1.15.8", "WARRIOR", "Human", 14, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+      [1, "Z", WESTFALL, 0, "none", 0, "Westfall", "Sentinel Hill"],
+      [1, "IN", 2589, "Linen Cloth"],
+      [1, "II", 2589, 7, 0, "", 1, 0, 13, 0, 20],
+      [30, "N", 115, "Harvest Reaper"],
+      [60, "D"],
+      [60, "DL", WESTFALL, 5420, 5040],
+      [60, ...hit(1, { spell: 5101, amount: 300, source: "Harvest Reaper", over: 5, hp: 0, kind: "c", level: 12, rank: "elite", hits: 2, event: "SPELL_DAMAGE", flags: "ad", npc: 115 })],
+      [61, "R"],
+      [120, "D"],
+      [120, "DL", WESTFALL, 5650, 4760],
+      [120, ...hit(1, { spell: 5201, amount: 280, source: INTEL.rival, over: 3, hp: 0, kind: "p", level: 14, hits: 2, event: "SPELL_DAMAGE", flags: "ad" })],
+      [121, "R"],
+      [200, "ES"],
+    ]),
+  ],
+});
+
+/** Writes a World of Warcraft folder that holds `intelCharacter(now)` alone. */
+export function writeIntel(wow, now = Date.now()) {
+  const character = intelCharacter(now);
+  const file = savedVariablesPath(wow, character);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(character, null));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
 const midnightDaysAgo = (now, days) => {
   const d = new Date(now);
   return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate() - days).getTime() / 1000);

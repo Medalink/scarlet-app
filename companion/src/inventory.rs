@@ -207,6 +207,8 @@ pub fn items_lua(chars: &[(String, Inventory)], made: i64) -> String {
         c.insert("k".into(), list(&inv.bank));
         c.insert("tb".into(), Value::from(inv.bags_at));
         c.insert("tk".into(), Value::from(inv.bank_at));
+        c.insert("m".into(), list(&inv.mail));
+        c.insert("tm".into(), Value::from(inv.mail_at));
         by_char.insert(name.clone(), Value::Object(c));
     }
     let mut root = serde_json::Map::new();

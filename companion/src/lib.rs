@@ -38,12 +38,14 @@ pub mod gamedir;
 pub mod goals;
 pub mod import;
 pub mod importarchive;
+pub mod intel;
 pub mod inventory;
 pub mod joins;
 pub mod legacy;
 pub mod lifetime;
 pub mod loot;
 pub mod lua;
+pub mod market_lua;
 pub mod marks;
 pub mod mastercraft;
 pub mod naowhforever;
@@ -53,9 +55,11 @@ pub mod recap;
 pub mod renames;
 pub mod rxp;
 pub mod sales;
+pub mod site;
 pub mod tables;
 pub mod talents;
 pub mod upload;
+pub mod world_lua;
 
 pub use scarlet_part as part;
 
