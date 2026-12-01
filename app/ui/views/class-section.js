@@ -8,7 +8,7 @@ import { cardList } from "../featcard.js";
 import { TIER_NAMES } from "../glyphs.js";
 import { blocks, hydrate, iconTag, say } from "./classblocks.js";
 
-const CLASS_COLORS = {
+export const CLASS_COLORS = {
   warrior: "#c69b6d",
   paladin: "#f48cba",
   hunter: "#aad372",

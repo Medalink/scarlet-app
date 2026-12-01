@@ -10,6 +10,7 @@ import { mergeLabels, drawLabels, drawLayers, drawMark, LAYERS } from "./mapstyl
 import { surveyArt, restyle } from "./mapart.js";
 import { aroundRect } from "../around.js";
 import { placesScope } from "./professions.js";
+import { createReplay } from "./replay.js";
 
 const CREDIT = "Map art © Blizzard Entertainment, read from your OpenMap install";
 
@@ -30,6 +31,8 @@ try {
 // The mark drawn on a layer's button; the others have none.
 const SWATCH = { paths: "paths", met: "met", names: "names", travel: "teleport", deaths: "death", gather: "gather", people: "npc", quests: "quest", found: "found", camps: "camp", best: "best" };
 
+let replayOn = false, replayMap = null, lastBody = null;
+
 let dispose = null;
 export function cleanup() {
   dispose?.();
@@ -45,6 +48,8 @@ async function bestPlaces(map) {
 export async function render(body, sub) {
   cleanup();
   const asked = /^\d+$/.test(sub ?? "") ? Number(sub) : null;
+  if (body !== lastBody) replayOn = false;
+  lastBody = body;
   layersOn.best = asked !== null;
   // Ask first and clear after, so the page this one replaces is not emptied for a render that is
   // then stacked under another.
@@ -145,13 +150,22 @@ export async function render(body, sub) {
 
   stage.append(canvas, note, bestNote, readout, zoomCtl);
   if (openmap) stage.appendChild(seg);
+  const replayBtn = el("button", "rp-toggle", "Replay");
+  replayBtn.type = "button";
+  replayBtn.setAttribute("aria-pressed", String(replayOn));
+  const bar = el("div", "map-bar");
+  bar.append(toggles, replayBtn);
+  const panes = el("div", "map-panes");
+  panes.appendChild(stage);
+  const replayHost = el("div", "rp-host");
+  replayHost.hidden = !replayOn;
   const main = el("div", "map-main");
-  main.append(toggles, stage);
+  main.append(bar, panes, replayHost);
   wrap.append(side, main);
   body.appendChild(wrap);
 
   const listed = maps;
-  let current = asked ?? listed[0].id;
+  let current = asked ?? (replayOn && listed.some((m) => m.id === replayMap) ? replayMap : listed[0].id);
   let best = null;
   let view = null; // {x, y, w, h} in map-percent space
 
@@ -163,6 +177,7 @@ export async function render(body, sub) {
     item.innerHTML = `<div>${esc(m.name)}</div>${m.seconds > 0 ? `<div class="pts">${dur(m.seconds)}</div>` : ""}`;
     item.onclick = () => {
       current = m.id;
+      replayMap = current;
       side.querySelectorAll(".map-item").forEach((i) => {
         i.classList.remove("active");
         i.removeAttribute("aria-current");
@@ -177,6 +192,7 @@ export async function render(body, sub) {
 
   const ctx = canvas.getContext("2d");
   let polys = [];
+  let replay = null;
   // The survey look's data for the map: the walked lines in the recorded unit (map coordinates
   // times 10000), the other layers, and the place names merged from the client's table and the
   // player's own lines.
@@ -279,6 +295,7 @@ export async function render(body, sub) {
       invoke("map_layers", { map: current, ch: state.ch }).catch(() => null),
       invoke("map_labels", { map: current }).catch(() => []),
       layersOn.best ? bestPlaces(current) : null,
+      replay?.sync(),
     ]);
     if (mine !== token) return; // a newer map or look was picked meanwhile
     const before = art ? art.asp : 1;
@@ -305,11 +322,14 @@ export async function render(body, sub) {
 
   function fit() {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const p of polys)
-      for (const [x, y] of p.pts) {
-        x0 = Math.min(x0, x); y0 = Math.min(y0, y);
-        x1 = Math.max(x1, x); y1 = Math.max(y1, y);
-      }
+    const shown = replay?.bounds();
+    if (shown) [x0, y0, x1, y1] = shown;
+    else
+      for (const p of polys)
+        for (const [x, y] of p.pts) {
+          x0 = Math.min(x0, x); y0 = Math.min(y0, y);
+          x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+        }
     if (layersOn.best)
       for (const p of best?.pins ?? []) {
         const y = p.y * (art ? art.asp : 1);
@@ -339,55 +359,60 @@ export async function render(body, sub) {
   }
 
   function draw() {
-    const W = canvas.width, H = canvas.height;
-    ctx.clearRect(0, 0, W, H);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    paint(ctx, canvas.width, canvas.height, !!replay);
+    replay?.frame();
+  }
+
+  function paint(c, W, H, bare) {
     if (!view) return;
     const sx = W / view.w, sy = H / view.h;
     const X = (x) => (x - view.x) * sx;
     const Y = (y) => (y - view.y) * sy;
     if (art) {
-      ctx.imageSmoothingQuality = moving ? "low" : "high";
+      c.imageSmoothingQuality = moving ? "low" : "high";
       if (art.around) {
         const a = aroundRect({ x: 0, y: 0, width: 100, height: 100 * art.asp });
-        ctx.drawImage(art.around, X(a.x), Y(a.y), X(a.x + a.width) - X(a.x), Y(a.y + a.height) - Y(a.y));
+        c.drawImage(art.around, X(a.x), Y(a.y), X(a.x + a.width) - X(a.x), Y(a.y + a.height) - Y(a.y));
       }
-      ctx.drawImage(art.img, X(0), Y(0), X(100) - X(0), Y(100 * art.asp) - Y(0));
+      c.drawImage(art.img, X(0), Y(0), X(100) - X(0), Y(100 * art.asp) - Y(0));
     }
     if (look === "survey" && art) {
       // Marks and lettering are in CSS pixels, so they keep their size at every zoom; the
       // recorded unit is map coordinates times 10000.
       const k = devicePixelRatio, cw = W / k, ch = H / k;
       const rx = (v) => X(v / 100) / k, ry = (v) => Y(((v / 100) * art.asp)) / k;
-      ctx.save();
-      ctx.scale(k, k);
+      c.save();
+      c.scale(k, k);
       const pins = layersOn.best && best ? best.pins.map((p) => ({ rank: p.rank, x: p.x * 100, y: p.y * 100 })) : [];
-      drawLayers(ctx, { ...layers, walks: layersOn.paths ? walks : [], best: pins }, rx, ry, moving ? { ...layersOn, met: false } : layersOn, names, { glow: !moving });
-      if (layersOn.names) drawLabels(ctx, names, rx, ry, [0, 0, cw, ch]);
-      ctx.restore();
+      drawLayers(c, { ...layers, walks: layersOn.paths && !bare ? walks : [], best: pins }, rx, ry, moving ? { ...layersOn, met: false } : layersOn, names, { glow: !moving });
+      if (layersOn.names) drawLabels(c, names, rx, ry, [0, 0, cw, ch]);
+      c.restore();
       return;
     }
-    ctx.lineWidth = 2 * devicePixelRatio;
-    ctx.lineCap = "round";
+    if (bare) return;
+    c.lineWidth = 2 * devicePixelRatio;
+    c.lineCap = "round";
     for (const p of polys) {
       if (p.pts.length < 2) continue;
       // A teleport is a dashed jump between its two points.
-      ctx.setLineDash(p.dash ? [8 * devicePixelRatio, 6 * devicePixelRatio] : []);
-      ctx.strokeStyle = p.color;
-      ctx.beginPath();
-      ctx.moveTo(X(p.pts[0][0]), Y(p.pts[0][1]));
-      for (const [x, y] of p.pts) ctx.lineTo(X(x), Y(y));
+      c.setLineDash(p.dash ? [8 * devicePixelRatio, 6 * devicePixelRatio] : []);
+      c.strokeStyle = p.color;
+      c.beginPath();
+      c.moveTo(X(p.pts[0][0]), Y(p.pts[0][1]));
+      for (const [x, y] of p.pts) c.lineTo(X(x), Y(y));
       if (!moving) {
-        ctx.shadowColor = p.color;
-        ctx.shadowBlur = 7 * devicePixelRatio;
-        ctx.stroke();
-        ctx.shadowBlur = 0;
+        c.shadowColor = p.color;
+        c.shadowBlur = 7 * devicePixelRatio;
+        c.stroke();
+        c.shadowBlur = 0;
       }
       // Crisp core over the glow.
-      ctx.globalAlpha = moving ? 1 : 0.7;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
+      c.globalAlpha = moving ? 1 : 0.7;
+      c.stroke();
+      c.globalAlpha = 1;
     }
-    ctx.setLineDash([]);
+    c.setLineDash([]);
   }
 
   function zoomBy(k, fx = 0.5, fy = 0.5) {
@@ -438,6 +463,36 @@ export async function render(body, sub) {
   window.addEventListener("mouseup", () => (drag = null), { signal: ac.signal });
   canvas.ondblclick = () => { fit(); draw(); };
 
+  function startReplay() {
+    return createReplay({
+      host: replayHost,
+      stage,
+      canvas,
+      panes,
+      map: () => current,
+      asp: () => (art ? art.asp : 1),
+      view: () => view,
+      paint: (c, W, H) => paint(c, W, H, true),
+      refit: () => { fit(); draw(); },
+    });
+  }
+  if (replayOn) replay = startReplay();
+  replayBtn.onclick = async () => {
+    replayOn = !replayOn;
+    replayMap = current;
+    replayBtn.setAttribute("aria-pressed", String(replayOn));
+    replayHost.hidden = !replayOn;
+    if (replayOn) {
+      replay = startReplay();
+      await replay.sync();
+    } else {
+      replay.stop();
+      replay = null;
+    }
+    fit();
+    draw();
+  };
+
   const ro = new ResizeObserver(resize);
   ro.observe(canvas);
   dispose = () => {
@@ -445,6 +500,7 @@ export async function render(body, sub) {
     ro.disconnect();
     cancelAnimationFrame(frame);
     clearTimeout(settle);
+    replay?.stop();
   };
   resize();
   load();

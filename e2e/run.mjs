@@ -2565,6 +2565,69 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the Map view's Replay draws a run up to the playhead with its arrow and marks, lists the characters to compare, and sets two runs side by side",
+    async run(ctx) {
+      const app = running(ctx);
+      await selectCharacter(app, TESTA);
+      await open(app, "map", /Elwynn Forest 2m 9s Westfall 2m 4s/);
+      const overlay = (n = 0) => app.evaluate(`(() => { const o = document.querySelectorAll("#body .rp-over")[${n}]; return o ? { points: Number(o.dataset.points), marks: Number(o.dataset.marks), arrow: o.dataset.arrow } : null; })()`);
+      const slide = (v) => app.evaluate(`(() => { const s = document.querySelector("#body .rp-slider"); s.value = ${v}; s.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      const mode = (name) => app.evaluate(`[...document.querySelectorAll("#body .rp-modes button")].find((b) => b.textContent.trim() === ${JSON.stringify(name)}).click()`);
+      const toggle = `[...document.querySelectorAll("#body .map-bar > button")].find((b) => b.textContent.trim() === "Replay")`;
+      expectEqual("the Replay host before it is opened", await app.evaluate(`document.querySelector("#body .rp-host").hidden`), true);
+      expectEqual("overlays before Replay is opened", await app.evaluate(`document.querySelectorAll("#body .rp-over").length`), 0);
+      await app.evaluate(`${toggle}.click()`);
+      await app.until(`document.querySelector("#body .rp-host[data-state='ready']") && document.querySelector("#body .rp-readout").textContent !== ""`, "Replay shows the run", 15000);
+      expectEqual("the pressed mode", await app.evaluate(`[...document.querySelectorAll("#body .rp-modes button[aria-pressed='true']")].map((b) => b.textContent.trim())`), ["Run"]);
+      expectEqual("the modes", await app.evaluate(`[...document.querySelectorAll("#body .rp-modes button")].map((b) => b.textContent.trim())`), ["Run", "Levels", "Dates", "Compare", "Side by side"]);
+      const runs = await app.evaluate(`document.querySelectorAll("#body .rp-picks select[aria-label='Run'] option").length`);
+      if (runs < 1) throw mismatch("runs in the scrubber", "at least one", String(runs));
+      expectEqual("the speeds", await app.evaluate(`[...document.querySelectorAll("#body .rp-speed button")].map((b) => b.textContent.trim())`), ["1x", "10x", "60x", "600x"]);
+      await slide(1000);
+      await app.until(`Number(document.querySelector("#body .rp-over")?.dataset.points) > 1`, "the path drawn to the end of the run");
+      const end = await overlay();
+      if (end.arrow === "none") throw mismatch("the arrow at the head of the run", "drawn", end.arrow);
+      if (end.marks < 1) throw mismatch("marks on the run's path", "at least one", String(end.marks));
+      await slide(500);
+      await app.until(`Number(document.querySelector("#body .rp-over")?.dataset.points) < ${end.points}`, "less of the path at the middle of the run");
+      const half = await overlay();
+      if (!(half.points > 0)) throw mismatch("points drawn at the middle of the run", "some", String(half.points));
+      await app.screenshot(path.join(ctx.dir, "replay-run.png"));
+      await slide(0);
+      await app.evaluate(`document.querySelector("#body .rp-play").click()`);
+      await app.until(`Number(document.querySelector("#body .rp-slider").value) >= 50`, "Play steps the playhead on without animation", 6000);
+      await app.evaluate(`document.querySelector("#body .rp-play").click()`);
+      expectEqual("the Play button once paused", await app.evaluate(`document.querySelector("#body .rp-play").textContent`), "Play");
+      await mode("Levels");
+      await app.until(`document.querySelectorAll("#body .rp-picks select").length === 3`, "the character and the two levels to pick");
+      await slide(1000);
+      await app.until(`Number(document.querySelector("#body .rp-over")?.dataset.points) > 1`, "the explored path of the chosen levels");
+      expectEqual("the explored path has no arrow", await app.evaluate(`document.querySelector("#body .rp-over").dataset.arrow`), "none");
+      await mode("Dates");
+      await app.until(`document.querySelectorAll("#body .rp-picks input[type=date]").length === 2`, "the two dates to pick");
+      await app.until(`Number(document.querySelector("#body .rp-over")?.dataset.points) > 1`, "the explored path of the chosen dates");
+      await app.evaluate(`(() => { for (const i of document.querySelectorAll("#body .rp-picks input[type=date]")) { i.value = "2020-01-01"; i.dispatchEvent(new Event("change", { bubbles: true })); } })()`);
+      await app.until(`document.querySelector("#body .rp-readout").textContent === "No points in this range" && document.querySelector("#body .rp-over").dataset.points === "0"`, "no path on a day with no points");
+      await mode("Compare");
+      await app.until(`document.querySelectorAll("#body .rp-picks .rp-chip").length > 0`, "the characters that can be compared");
+      expectEqual("the characters on the Elwynn Forest map", (await app.evaluate(`[...document.querySelectorAll("#body .rp-picks .rp-chip")].map((b) => [b.textContent.trim(), b.getAttribute("aria-pressed")])`)).sort(), [[PROBE.replace("-", " "), "true"], [TESTA.replace("-", " "), "true"]].sort());
+      expectEqual("the key of the compared routes", await app.evaluate(`document.querySelectorAll("#body .rp-key .rp-key-item").length`), 2);
+      await slide(1000);
+      await app.until(`Number(document.querySelector("#body .rp-over")?.dataset.points) > 1`, "both routes drawn");
+      await app.screenshot(path.join(ctx.dir, "replay-compare.png"));
+      await mode("Side by side");
+      await app.until(`document.querySelectorAll("#body .rp-over").length === 2 && document.querySelectorAll("#body .rp-stats .rp-stat").length === 2 && Number(document.querySelectorAll("#body .rp-over")[1].dataset.points) > 1`, "two panes with their figures", 15000);
+      expectEqual("the figures of each pane", await app.evaluate(`[...document.querySelectorAll("#body .rp-stats .rp-stat")].map((s) => [...s.querySelectorAll(".rp-fig > span")].map((x) => x.textContent))`), [["Time", "XP/h", "Gold/h", "Kills", "Items"], ["Time", "XP/h", "Gold/h", "Kills", "Items"]]);
+      expectEqual("the runs to pick", await app.evaluate(`document.querySelectorAll("#body .rp-picks select").length`), 2);
+      await app.screenshot(path.join(ctx.dir, "replay-side.png"));
+      await app.evaluate(`${toggle}.click()`);
+      await app.until(`document.querySelectorAll("#body .rp-over").length === 0 && document.querySelector("#body .rp-host").hidden`, "Replay closed");
+      expectEqual("the layer buttons after Replay", await app.evaluate(`document.querySelectorAll("#body .map-layers button").length`), 11);
+      expectEqual("exceptions, console errors and failed requests of Replay", app.problems, []);
+    },
+  },
+  {
+    lane: "app",
     name: "the Character page leads with progress to the level cap and a Records row, and a session page shows its pace",
     async run(ctx) {
       const app = running(ctx);

@@ -7,13 +7,9 @@ use crate::store::{Row, Store};
 use serde::Serialize;
 use tauri::AppHandle;
 
-/// A track past this many points is thinned evenly; the times of the kept points stay as recorded.
 const MAX_POINTS: usize = 150_000;
-/// A mark is placed at the last point at most this long before its event.
 const MARK_AGE_MS: i64 = 600_000;
-/// A second death event this close to the last is the same death.
 const SAME_DEATH_MS: i64 = 3_000;
-/// The map's own coordinate range, as P writes it (map coordinates times 10000).
 const MAP_SPAN: i64 = 10_000;
 
 #[derive(Serialize)]
@@ -100,7 +96,6 @@ fn walk_of(r: &Row) -> Option<Walk> {
     })
 }
 
-/// The last point of `walk` at or before `ms`, when it is on `map` and recent.
 fn point_at(walk: &[Walk], map: u32, ms: i64) -> Option<(i64, i64)> {
     let at = walk.partition_point(|w| w.ms <= ms);
     let w = walk.get(at.checked_sub(1)?)?;
@@ -109,14 +104,14 @@ fn point_at(walk: &[Walk], map: u32, ms: i64) -> Option<(i64, i64)> {
 
 fn marks_of(map: u32, walk: &[Walk], lines: &[&Row]) -> Vec<Mark> {
     let mut marks = Vec::new();
-    let mut last_death = i64::MIN;
+    let mut last_death: Option<i64> = None;
     for (i, r) in lines.iter().enumerate() {
         let kind = match r.code.as_str() {
             "F" if r.fields.first().is_some_and(|f| f == "1") => MarkKind::Combat,
             "O" => MarkKind::Loot,
             "L" => MarkKind::Level,
-            "D" if r.ms - last_death > SAME_DEATH_MS => {
-                last_death = r.ms;
+            "D" if last_death.is_none_or(|d| r.ms - d > SAME_DEATH_MS) => {
+                last_death = Some(r.ms);
                 MarkKind::Death
             }
             _ => continue,
@@ -215,7 +210,6 @@ fn run_stats(st: &Store, ch: u32, t: &[i64], lines: &[&Row]) -> Vec<RunStat> {
     runs
 }
 
-/// The ms of every line that cuts a path in two: a session start, a teleport, a flight start or end.
 fn cuts_of(lines: &[&Row]) -> Vec<i64> {
     lines
         .iter()
