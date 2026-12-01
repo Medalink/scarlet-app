@@ -14,7 +14,7 @@ import { AROUND } from "../app/ui/around.js";
 import { launch } from "./cdp.mjs";
 import { impactChecks } from "./impact-checks.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots } from "./scenario.mjs";
 import { ROUTE, writeRoute } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
@@ -2715,6 +2715,150 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the Recap and the Map show the player's own screenshots on the moments they were taken for, and show nothing new without them",
+    async run(ctx) {
+      const s = ctx.site.shots;
+      fs.mkdirSync(s.home, { recursive: true });
+      const names = writeShots(s.wow);
+      expectEqual("exporting the screenshots fixture", exportSite(ctx, s).code, 0);
+      const [from, to] = shotsSpan();
+      const useFolder = (wow) =>
+        fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const strip = `[...document.querySelectorAll("#body .recap-shots .shot")]`;
+      const key = (name) => `document.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(name)}, bubbles: true, cancelable: true }))`;
+      const caption = `(document.querySelector(".shot-box .shot-cap")?.innerText ?? "")`;
+      const scan = `(() => {
+        const canvas = document.querySelector("#map-canvas");
+        const pop = document.querySelector(".map-pin");
+        const box = canvas.getBoundingClientRect();
+        const seen = {};
+        for (let y = 0; y < box.height; y += 4) {
+          for (let x = 0; x < box.width; x += 4) {
+            canvas.dispatchEvent(new MouseEvent("mousemove", { clientX: box.left + x, clientY: box.top + y, bubbles: true }));
+            if (!pop.hidden) seen[pop.innerText.replace(/\\s+/g, " ").trim()] ??= [box.left + x, box.top + y];
+          }
+        }
+        canvas.dispatchEvent(new MouseEvent("mouseleave"));
+        return seen;
+      })()`;
+      useFolder(s.wow);
+      let app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        await selectCharacter(app, SHOTS.name);
+        await app.evaluate(`location.hash = "sessions/${from}-${to}"`);
+        await app.until(`${strip}.length === 5`, "the Recap's Moments strip shows five moments", 15000);
+        expectEqual(
+          "the Moments strip: moment, kind and file of each card",
+          await app.evaluate(`${strip}.map((c) => [c.dataset.moment, c.dataset.kind, c.dataset.file ?? null])`),
+          [["lv", "shot", names[0]], ["bk", "shot", names[1]], ["pn", "pin", names[2]], ["pn", "pin", null], ["bk", "shot", names[3]]],
+        );
+        await app.until(`[...document.querySelectorAll("#body .recap-shots button.shot .shot-img")].every((i) => i.complete && i.naturalWidth > 0)`, "the four thumbnails load", 15000);
+        const tones = await app.evaluate(`(async () => {
+          const out = [];
+          for (const img of document.querySelectorAll("#body .recap-shots button.shot .shot-img")) {
+            const probe = document.createElement("canvas");
+            probe.width = probe.height = 8;
+            const c = probe.getContext("2d", { willReadFrequently: true });
+            c.drawImage(img, 0, 0, 8, 8);
+            const [r, g, b] = c.getImageData(4, 4, 1, 1).data;
+            out.push(["r", "g", "b"][[r, g, b].indexOf(Math.max(r, g, b))]);
+          }
+          return out;
+        })()`);
+        expectEqual("the main colour of the JPEG, PNG, TGA and second PNG thumbnails", tones, ["b", "r", "g", "r"]);
+        expectEqual("the pin without a picture is text only", await app.evaluate(`${strip}[3].querySelector("img") === null && ${strip}[3].innerText.includes("Second spot")`), true);
+        expectEqual("the pin's note is on its card", await app.evaluate(`${strip}[2].innerText.includes("Boar farm spot")`), true);
+        await app.until(`document.querySelectorAll("#body .moment.has-shot").length === 3`, "the level-up row and each boss-kill row get a thumbnail", 15000);
+        await app.evaluate(`document.querySelector("#body .recap-shots").scrollIntoView({ block: "center" })`);
+        await app.screenshot(path.join(ctx.dir, "shots-recap.png"));
+
+        await app.evaluate(`${strip}[0].click()`);
+        await app.until(`document.querySelector(".shot-box .shot-full")?.naturalWidth === ${160}`, "the lightbox opens on the first picture", 15000);
+        expectMatch("the lightbox caption of the first picture", await app.evaluate(caption), /^Level up/);
+        expectEqual("the lightbox hides Previous on the first picture", await app.evaluate(`document.querySelector(".shot-btn.prev").hidden`), true);
+        await app.evaluate(key("ArrowRight"));
+        await app.until(`${caption}.startsWith("Boss kill")`, "the right arrow steps to the boss kill");
+        await app.until(`document.querySelector(".shot-box .shot-full")?.complete && document.querySelector(".shot-box .shot-full").naturalWidth === 160`, "the PNG shows at full size");
+        await app.evaluate(key("ArrowRight"));
+        await app.until(`${caption}.startsWith("Pin") && ${caption}.includes("Boar farm spot")`, "the right arrow steps to the pin with its note");
+        await app.until(`document.querySelector(".shot-box .shot-full")?.complete && document.querySelector(".shot-box .shot-full").naturalWidth === 160`, "the TGA shows at full size");
+        await app.screenshot(path.join(ctx.dir, "shots-lightbox.png"));
+        await app.evaluate(key("ArrowRight"));
+        await app.until(`${caption}.startsWith("Boss kill") && ${caption}.includes("12:02")`, "the right arrow steps to the dungeon boss kill");
+        expectEqual("the lightbox hides Next on the last picture", await app.evaluate(`document.querySelector(".shot-btn.next").hidden`), true);
+        await app.evaluate(key("ArrowLeft"));
+        await app.until(`${caption}.startsWith("Pin")`, "the left arrow steps back to the pin");
+        await app.evaluate(`document.querySelector(".shot-btn.prev").click()`);
+        await app.until(`${caption}.startsWith("Boss kill") && ${caption}.includes("12:01")`, "the Previous button steps back");
+        await app.evaluate(key("Escape"));
+        await app.until(`document.querySelector(".shot-box") === null`, "Escape closes the lightbox");
+
+        await app.evaluate(`location.hash = "map"`);
+        await app.until(`[...document.querySelectorAll("#body .map-layers button")].some((b) => b.textContent.trim() === "Pins")`, "the Map has a Pins layer", 15000);
+        const pins = `[...document.querySelectorAll("#body .map-layers button")].find((b) => b.textContent.trim() === "Pins")`;
+        expectEqual("the Pins layer is off to begin with", await app.evaluate(`${pins}.getAttribute("aria-pressed")`), "false");
+        await app.until(`document.querySelector("#map-canvas") && document.querySelector("#body .map-item.active")`, "the map is listed");
+        await app.evaluate(`${pins}.click()`);
+        expectEqual("the Pins layer switches on", await app.evaluate(`${pins}.getAttribute("aria-pressed")`), "true");
+        await app.until(`(() => { window.__pinsSeen = ${scan}; return Object.keys(window.__pinsSeen).length >= 2; })()`, "hovering finds both pins", 15000);
+        const found = await app.evaluate(`window.__pinsSeen`);
+        const noted = Object.entries(found).find(([label]) => label.includes("Boar farm spot"));
+        const second = Object.entries(found).find(([label]) => label.includes("Second spot"));
+        if (!noted || !second) throw mismatch("what hovering the pins shows", "a note on each pin", JSON.stringify(Object.keys(found)));
+        expectEqual("the pin with a picture shows it on hover", noted[0].startsWith("Pin"), true);
+        const [x, y] = noted[1];
+        await app.evaluate(`(() => {
+          const canvas = document.querySelector("#map-canvas");
+          for (const type of ["mousemove", "mousedown", "mouseup", "click"]) canvas.dispatchEvent(new MouseEvent(type, { clientX: ${x}, clientY: ${y}, bubbles: true }));
+        })()`);
+        await app.until(`${caption}.includes("Boar farm spot")`, "clicking the pin opens its picture");
+        await app.screenshot(path.join(ctx.dir, "shots-map-lightbox.png"));
+        await app.evaluate(key("Escape"));
+        await app.until(`document.querySelector(".shot-box") === null`, "Escape closes the map's lightbox");
+        await app.evaluate(`document.querySelector("#map-canvas").dispatchEvent(new MouseEvent("mousemove", { clientX: ${x}, clientY: ${y}, bubbles: true }))`);
+        await app.until(`document.querySelector(".map-pin") && !document.querySelector(".map-pin").hidden`, "hovering the pin shows its card");
+        await app.screenshot(path.join(ctx.dir, "shots-map-pin.png"));
+
+        await app.evaluate(`location.hash = "dungeons/${DEADMINES}/overview"`);
+        await app.until(`document.querySelectorAll("#body .dg-run:not(.dg-heads) .shot").length === 1`, "the dungeon run gets the boss-kill thumbnail", 15000);
+        expectEqual("the file of the dungeon run's thumbnail", await app.evaluate(`document.querySelector("#body .dg-run .shot").dataset.file`), names[3]);
+        await app.until(`document.querySelector("#body .dg-run .shot .shot-img")?.complete && document.querySelector("#body .dg-run .shot .shot-img").naturalWidth > 0`, "the dungeon thumbnail loads", 15000);
+        await app.evaluate(`document.querySelector("#body .dg-run .shot").scrollIntoView({ block: "center" })`);
+        await app.screenshot(path.join(ctx.dir, "shots-dungeons.png"));
+        await app.evaluate(`document.querySelector("#body .dg-run .shot").click()`);
+        await app.until(`${caption}.startsWith("Boss kill")`, "clicking the thumbnail opens the lightbox");
+        await app.evaluate(key("Escape"));
+        await app.until(`document.querySelector(".shot-box") === null`, "Escape closes the dungeon lightbox");
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+
+      const bare = path.join(s.home, "no-wow");
+      fs.mkdirSync(bare, { recursive: true });
+      useFolder(bare);
+      app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        await selectCharacter(app, SHOTS.name);
+        await app.evaluate(`location.hash = "sessions/${from}-${to}"`);
+        await app.until(`document.querySelector("#body .recap-actions select") && document.querySelector("#body .moment")`, "the Recap draws without a WoW folder with screenshots", 15000);
+        expectEqual("shots, strips and thumbnails in the Recap with no screenshots", await app.evaluate(`document.querySelectorAll("#body .shot, #body .recap-shots, #body .has-shot").length`), 0);
+        await app.evaluate(`location.hash = "map"`);
+        await app.until(`document.querySelector("#body .map-layers")`, "the Map draws without screenshots", 15000);
+        expectEqual("the Pins layer with no screenshots", await app.evaluate(`[...document.querySelectorAll("#body .map-layers button")].some((b) => b.textContent.trim() === "Pins")`), false);
+        await app.evaluate(`location.hash = "dungeons/${DEADMINES}/overview"`);
+        await app.until(`document.querySelectorAll("#body .dg-run:not(.dg-heads)").length === 1`, "the dungeon run is listed without screenshots", 15000);
+        expectEqual("thumbnails on the dungeon run with no screenshots", await app.evaluate(`document.querySelectorAll("#body .shot, #body .dg-shots").length`), 0);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "the Dungeons view shows runs, bosses, creatures, loot and a floor map with kill places for an invented dungeon, and says so when there are none",
     async run(ctx) {
       const s = ctx.site.dungeons;
@@ -5054,7 +5198,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

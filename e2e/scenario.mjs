@@ -1914,3 +1914,151 @@ if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
   writeWow(wow, { later: process.argv.includes("--later") });
   console.log(`${wow}: ${CHARACTERS.length} characters, ${lineCount({ later: process.argv.includes("--later") })} lines`);
 }
+
+const SHOTS_START = new Date(2026, 10, 22, 12).getTime() / 1000;
+const SHOTS_RUN = 150;
+export const SHOT_NAMES = { lv: "Level up", bk: "Boss kill", pn: "Pin" };
+
+const twoDigits = (n) => String(n).padStart(2, "0");
+
+/** The name the client gives a screenshot taken `at` seconds into `SHOTS`, from the local clock. */
+export const shotFile = (at, ext) => {
+  const d = new Date((SHOTS_START + at) * 1000);
+  return `WoWScrnShot_${twoDigits(d.getMonth() + 1)}${twoDigits(d.getDate())}${twoDigits(d.getFullYear() % 100)}_${twoDigits(d.getHours())}${twoDigits(d.getMinutes())}${twoDigits(d.getSeconds())}.${ext}`;
+};
+
+const SHOT_WIDTH = 160;
+const SHOT_HEIGHT = 96;
+
+const shotPixel = (base, x, y) => {
+  if (x < 4 || y < 4 || x >= SHOT_WIDTH - 4 || y >= SHOT_HEIGHT - 4) return [235, 235, 225];
+  return [base[0] + Math.floor(x / 2), base[1] + y, base[2]];
+};
+
+const shotPng = (base) => {
+  const rows = Buffer.alloc(SHOT_HEIGHT * (1 + SHOT_WIDTH * 3));
+  for (let y = 0; y < SHOT_HEIGHT; y++) {
+    for (let x = 0; x < SHOT_WIDTH; x++) rows.set(shotPixel(base, x, y), y * (1 + SHOT_WIDTH * 3) + 1 + x * 3);
+  }
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(SHOT_WIDTH, 0);
+  head.writeUInt32BE(SHOT_HEIGHT, 4);
+  head[8] = 8;
+  head[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk("IHDR", head), pngChunk("IDAT", zlib.deflateSync(rows)), pngChunk("IEND", Buffer.alloc(0))]);
+};
+
+const shotTga = (base) => {
+  const head = Buffer.alloc(18);
+  head[2] = 2;
+  head.writeUInt16LE(SHOT_WIDTH, 12);
+  head.writeUInt16LE(SHOT_HEIGHT, 14);
+  head[16] = 24;
+  head[17] = 0x20;
+  const body = Buffer.alloc(SHOT_WIDTH * SHOT_HEIGHT * 3);
+  for (let y = 0; y < SHOT_HEIGHT; y++) {
+    for (let x = 0; x < SHOT_WIDTH; x++) {
+      const [r, g, b] = shotPixel(base, x, y);
+      body.set([b, g, r], (y * SHOT_WIDTH + x) * 3);
+    }
+  }
+  return Buffer.concat([head, body]);
+};
+
+const shotJpeg = (base) => {
+  const out = [0xff, 0xd8];
+  const segment = (marker, body) => out.push(0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 255, ...body);
+  segment(0xdb, [0, ...Array(64).fill(8)]);
+  segment(0xc0, [8, SHOT_HEIGHT >> 8, SHOT_HEIGHT & 255, SHOT_WIDTH >> 8, SHOT_WIDTH & 255, 3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0]);
+  segment(0xc4, [0x00, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  segment(0xc4, [0x10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  segment(0xda, [3, 1, 0x00, 2, 0x00, 3, 0x00, 0, 63, 0]);
+  let bits = 0;
+  let count = 0;
+  const put = (value, length) => {
+    for (let i = length - 1; i >= 0; i--) {
+      bits = (bits << 1) | ((value >> i) & 1);
+      if (++count === 8) {
+        out.push(bits);
+        if (bits === 0xff) out.push(0);
+        bits = count = 0;
+      }
+    }
+  };
+  const last = [0, 0, 0];
+  for (let by = 0; by < SHOT_HEIGHT / 8; by++) {
+    for (let bx = 0; bx < SHOT_WIDTH / 8; bx++) {
+      const [r, g, b] = shotPixel(base, bx * 8 + 4, by * 8 + 4);
+      const planes = [0.299 * r + 0.587 * g + 0.114 * b, 128 - 0.168736 * r - 0.331264 * g + 0.5 * b, 128 + 0.5 * r - 0.418688 * g - 0.081312 * b];
+      planes.forEach((value, c) => {
+        const level = Math.round(Math.min(255, Math.max(0, value))) - 128;
+        const diff = level - last[c];
+        last[c] = level;
+        const size = diff === 0 ? 0 : Math.floor(Math.log2(Math.abs(diff))) + 1;
+        put(size, 4);
+        if (size) put(diff > 0 ? diff : diff + (1 << size) - 1, size);
+        put(0, 1);
+      });
+    }
+  }
+  while (count) put(1, 1);
+  out.push(0xff, 0xd9);
+  return Buffer.from(out);
+};
+
+const shotsSession = () =>
+  session(SHOTS_START, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 5, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3500, 60],
+    [0, "ST", 5, 3500, 26, 21, 24, 20, 21, 180, 220, 100, 8],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [1, "SZ", ELWYNN, "Goldshire", 4210, 6580],
+    ...walk(5, ELWYNN, [[4210, 6580, 0], [4260, 6620, 14], [4320, 6660, 13], [4390, 6700, 13], [4450, 6760, 12], [4510, 6830, 12]]),
+    [30, "N", 113, "Stonetusk Boar"],
+    [36, "K", 113, 1],
+    [36, "F", 0, 8],
+    [36, "X", 95, 1295, 2800, "k", 113],
+    [50, "L", 6],
+    [51, "SS", shotFile(51, "jpg"), "", "lv"],
+    [70, "B", 2001, "Foreman Ashgrove"],
+    [71, "SS", shotFile(71, "jpg"), "", "bk"],
+    [90, "PN", ELWYNN, 4390, 6700, 82, 113, 40, "Boar farm spot"],
+    [91, "SS", shotFile(91, "jpg"), "", "pn"],
+    [110, "PN", ELWYNN, 4510, 6830, 55, "", "", "Second spot"],
+    [115, "Z", 1581, DEADMINES, "party", 1, "The Deadmines", "The Deadmines"],
+    [116, "GP", 1, 5],
+    [120, "N", 2002, "Gearwright Mox"],
+    [121, "E", 1, 2002, 1, 5, "Gearwright Mox"],
+    [122, "K", 2002, 1, "m1"],
+    [123, "E", 0, 2002, 1, 60],
+    [124, "B", 2002, "Gearwright Mox"],
+    [125, "SS", shotFile(125, "jpg"), "", "bk"],
+    [140, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [SHOTS_RUN, "ES"],
+  ]);
+
+/** A character with a level up, a boss kill and two pins, three of them with a screenshot in a folder `writeShots` fills. */
+export const SHOTS = { name: "Shot-Lane", account: "E2ESHOT", sessions: [shotsSession()] };
+
+/** The `from` and `to` of the session of `SHOTS`, in milliseconds. */
+export const shotsSpan = () => [SHOTS_START * 1000, (SHOTS_START + SHOTS_RUN) * 1000];
+
+/**
+ * Writes a World of Warcraft folder that holds `SHOTS` and its invented screenshots: a JPEG named for the second of its
+ * line, a PNG one second later than its line says, a TGA on the line's second but not its extension, and a picture no
+ * line belongs to. Returns the names of the pictures in the order of the moments they match.
+ */
+export function writeShots(wow) {
+  const file = savedVariablesPath(wow, SHOTS);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(SHOTS, null));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  const shots = path.join(wow, "_forever_", "Screenshots");
+  fs.mkdirSync(shots, { recursive: true });
+  const names = [shotFile(51, "jpg"), shotFile(72, "png"), shotFile(91, "tga"), shotFile(125, "png")];
+  fs.writeFileSync(path.join(shots, names[0]), shotJpeg([40, 60, 140]));
+  fs.writeFileSync(path.join(shots, names[1]), shotPng([150, 40, 50]));
+  fs.writeFileSync(path.join(shots, names[2]), shotTga([40, 120, 60]));
+  fs.writeFileSync(path.join(shots, names[3]), shotPng([200, 150, 40]));
+  fs.writeFileSync(path.join(shots, "WoWScrnShot_010100_000000.jpg"), shotJpeg([90, 90, 90]));
+  return names;
+}
