@@ -21,12 +21,9 @@ const STAMP: &str = "%Y%m%d-%H%M%S";
 const NAME_MAX: usize = 40;
 const PNG_MAX_BYTES: usize = 8 * 1024 * 1024;
 
-fn check_len(png: &[u8]) -> Result<(), String> {
-    if png.len() > PNG_MAX_BYTES {
-        return Err("The share card is too large.".into());
-    }
-    Ok(())
-}
+const CARD_WIDTH: u32 = 1200;
+const CARD_HEIGHT: u32 = 675;
+const IHDR_END: usize = 24;
 
 /// The route of character `ch` between `from` and `to` (ms) as a share card draws it: the survey sheet of the map it
 /// spent the most time on, with its level-ups as fractions of the span. None when the character has no such span.
@@ -43,8 +40,17 @@ pub async fn share_route(app: AppHandle, ch: String, from: i64, to: i64) -> Opti
 }
 
 fn decode(png: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
-    if !png.starts_with(&PNG_SIGNATURE) {
+    if png.len() > PNG_MAX_BYTES {
+        return Err("The share card is too large.".into());
+    }
+    if !png.starts_with(&PNG_SIGNATURE) || png.len() < IHDR_END || &png[12..16] != b"IHDR" {
         return Err("The share card is not a PNG.".into());
+    }
+    let size = |at: usize| u32::from_be_bytes([png[at], png[at + 1], png[at + 2], png[at + 3]]);
+    if (size(16), size(20)) != (CARD_WIDTH, CARD_HEIGHT) {
+        return Err(format!(
+            "The share card is not {CARD_WIDTH} by {CARD_HEIGHT} pixels."
+        ));
     }
     let img = image::load_from_memory_with_format(png, image::ImageFormat::Png)
         .map_err(|e| format!("The share card could not be read: {e}"))?;
@@ -147,7 +153,6 @@ fn file_slug(name: &str) -> String {
 }
 
 fn save(folder: &Path, name: &str, png: &[u8]) -> Result<PathBuf, String> {
-    check_len(png)?;
     decode(png)?;
     if !folder.is_absolute() || !folder.is_dir() {
         return Err("Choose an existing folder for the share card.".into());
