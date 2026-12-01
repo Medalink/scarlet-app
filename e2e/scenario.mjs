@@ -396,6 +396,7 @@ export function writeSheets(wow, out) {
 const DELVE_START = 1795700000;
 export const DEADMINES = 36;
 const FLOOR_TILES = 12;
+const FILLER_HALLS = 30;
 
 const deadminesSession = (day, full) => {
   const spot = (npc, x, y, z = 150) => ["KP", npc, DEADMINES, x, y, z];
@@ -504,6 +505,7 @@ export function writeDungeons(wow) {
       '  instances = { { "Eastern Kingdoms", 0, 1, {',
       `    { ${DEADMINES}, "The Deadmines", false, 10, 20 },`,
       '    { 33, "Shadowfang Keep", false, 14, 24 },',
+      ...Array.from({ length: FILLER_HALLS }, (_, n) => `    { ${900 + n}, "Fixture Hall ${n + 1}", false, ${30 + n}, ${40 + n} },`),
       "  } } },",
       "  bosses = {",
       `    [${DEADMINES}] = { "Foreman Ashgrove", "Gearwright Mox", "Captain Vane" },`,

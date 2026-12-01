@@ -1750,6 +1750,23 @@ const CHECKS = [
         if (minimap.lit < 500) throw mismatch("lit pixels on the minimap floor's canvas", "500 or more", String(minimap.lit));
         expectMatch("the minimap floor's status", minimap.status, /^6 of 7 kill places on this floor\.$/);
         await app.screenshot(path.join(ctx.dir, "dungeons-floor-minimap.png"));
+        await open(app, "dungeons", /Fixture Hall 30/, null, `dungeons/${DEADMINES}/overview`);
+        const picked = await app.evaluate(`(() => {
+          const list = document.querySelector("#body .dg-list");
+          list.scrollTop = list.scrollHeight;
+          const body = document.querySelector("#body");
+          body.scrollTop = body.scrollHeight;
+          const items = [...list.querySelectorAll(".dg-item")];
+          const item = items[items.length - 2];
+          const top = item.getBoundingClientRect().top;
+          item.click();
+          return { instance: item.dataset.instance, top, list: list.scrollTop };
+        })()`);
+        if (picked.list < 1) throw mismatch("how far the Dungeons list scrolled", "more than 0", String(picked.list));
+        await app.until(`document.querySelector("#body")?.dataset.ready === "1" && document.querySelector("#body .dg-item.active")?.dataset.instance === ${JSON.stringify(picked.instance)}`, `the dungeon picked low in the list opens`);
+        const landed = await app.evaluate(`document.querySelector("#body .dg-item.active").getBoundingClientRect().top`);
+        if (Math.abs(landed - picked.top) >= 1) throw mismatch("where the picked dungeon sits after the click", String(picked.top), String(landed));
+        await app.screenshot(path.join(ctx.dir, "dungeons-picked-low.png"));
         await open(app, "dungeons", /Shadowfang Keep/, null, "dungeons/33/map");
         await open(app, "dungeons", /No runs recorded yet|No kill places recorded yet/, null, "dungeons/33/overview");
         expectEqual("exceptions, console errors and failed requests", app.problems, []);
