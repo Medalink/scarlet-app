@@ -6,7 +6,7 @@ use crate::digest::field;
 use crate::digest_book::killer;
 use crate::shots::{Moment, moments_in};
 use crate::store::Store;
-use scarlet::events::name_key;
+use scarlet::events::{Deaths, name_key};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use tauri::AppHandle;
@@ -15,7 +15,7 @@ const SOFT_POINT_BUDGET: usize = 3_000;
 const MAP_SPAN: i64 = 10_000;
 const GAP_MS: i64 = 600_000;
 const HERE_MS: i64 = 600_000;
-const SAME_DEATH_MS: i64 = 3_000;
+const RECAP_MS: i64 = 3_000;
 const SHOT_NEAR_MS: i64 = 15_000;
 const EPIC: u8 = 4;
 const FIRST_STEP: i64 = 10;
@@ -221,7 +221,9 @@ struct Cursor {
     levels: Vec<(i64, u32)>,
     quality: HashMap<i64, u8>,
     unsure: Vec<(i64, Stop)>,
+    deaths: Deaths,
     last_death: Option<usize>,
+    place_open: bool,
 }
 
 impl Cursor {
@@ -250,7 +252,7 @@ impl Cursor {
     fn death_of(&mut self, ms: i64) -> Option<&mut Stop> {
         let i = self.last_death?;
         let stop = self.stops.get_mut(i)?;
-        (ms - stop.ms <= SAME_DEATH_MS).then_some(stop)
+        (ms - stop.ms <= RECAP_MS).then_some(stop)
     }
 }
 
@@ -262,14 +264,15 @@ fn events(st: &Store, ch: u32, points: &[Point]) -> Cursor {
         levels: Vec::new(),
         quality: HashMap::new(),
         unsure: Vec::new(),
+        deaths: Deaths::default(),
         last_death: None,
+        place_open: false,
     };
     let mut walker = Walker {
         points,
         seen: 0,
         floor: i64::MIN,
     };
-    let mut last_death_ms: Option<i64> = None;
     for r in st.events.iter().filter(|r| r.ch == ch) {
         match r.code.as_str() {
             "S" => {
@@ -294,13 +297,15 @@ fn events(st: &Store, ch: u32, points: &[Point]) -> Cursor {
                 let stop = cur.stop(&mut walker, r.ms, "bk", label.to_string());
                 cur.stops.push(stop);
             }
-            "D" if last_death_ms.is_none_or(|d| r.ms - d > SAME_DEATH_MS) => {
-                last_death_ms = Some(r.ms);
-                cur.last_death = Some(cur.stops.len());
-                let stop = cur.stop(&mut walker, r.ms, "de", "Died".into());
-                cur.stops.push(stop);
+            "D" => {
+                if cur.deaths.died(r.ms) {
+                    cur.last_death = Some(cur.stops.len());
+                    cur.place_open = true;
+                    let stop = cur.stop(&mut walker, r.ms, "de", "Died".into());
+                    cur.stops.push(stop);
+                }
             }
-            "DL" => {
+            "DL" if std::mem::take(&mut cur.place_open) => {
                 if let (Some(map), Some(x), Some(y)) = (
                     int(&r.fields, 0).and_then(|m| u32::try_from(m).ok()),
                     int(&r.fields, 1),
@@ -314,8 +319,10 @@ fn events(st: &Store, ch: u32, points: &[Point]) -> Cursor {
                 }
             }
             "DR" if field(&r.fields, 4) == "1" => {
-                let by = killer(st, &r.fields).map(|k| k.name);
-                if let (Some(by), Some(s)) = (by, cur.death_of(r.ms)) {
+                if cur.deaths.killing_blow(r.ms)
+                    && let (Some(by), Some(s)) =
+                        (killer(st, &r.fields).map(|k| k.name), cur.death_of(r.ms))
+                {
                     s.label = format!("Killed by {by}");
                 }
             }
