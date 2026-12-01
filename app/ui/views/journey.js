@@ -15,6 +15,7 @@ const MIN_SPAN = 40;
 const PAD = 1.4;
 const SPEEDS = [1, 2, 4];
 const FRAME_CAP_MS = 100;
+const GHOST_GAP_MS = 800;
 const BACK = "character";
 
 const BG = "#0b0b0d";
@@ -93,7 +94,7 @@ function escapeOnly(e) {
 function flatten(data) {
   let n = 0;
   for (const s of data.segments) n += s.t.length;
-  const D = { n, t: new Float64Array(n), x: new Float32Array(n), y: new Float32Array(n), seg: new Uint16Array(n), lift: new Uint8Array(n), starts: [], ends: [] };
+  const D = { n, t: new Float64Array(n), x: new Float32Array(n), y: new Float32Array(n), seg: new Uint32Array(n), lift: new Uint8Array(n), starts: [], ends: [] };
   let k = 0;
   data.segments.forEach((s, si) => {
     D.starts.push(k);
@@ -163,6 +164,7 @@ function play(root, data) {
   let waiting = false;
   let seq = 0;
   let seg = -1;
+  let switchedAt = 0;
   let view = null;
   let openmap = false;
   let W = 0;
@@ -306,7 +308,9 @@ function play(root, data) {
   }
 
   function changeSeg(si) {
-    if (seg >= 0 && !mq.matches) ghost();
+    const now = performance.now();
+    if (seg >= 0 && !mq.matches && now - switchedAt >= GHOST_GAP_MS) ghost();
+    switchedAt = now;
     seg = si;
     zoneEl.textContent = data.segments[si].zone;
     fitView();

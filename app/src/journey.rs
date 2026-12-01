@@ -11,7 +11,7 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use tauri::AppHandle;
 
-const POINT_BUDGET: usize = 3_000;
+const SOFT_POINT_BUDGET: usize = 3_000;
 const MAP_SPAN: i64 = 10_000;
 const GAP_MS: i64 = 600_000;
 const HERE_MS: i64 = 600_000;
@@ -19,7 +19,8 @@ const SAME_DEATH_MS: i64 = 3_000;
 const SHOT_NEAR_MS: i64 = 15_000;
 const EPIC: u8 = 4;
 const FIRST_STEP: i64 = 10;
-const LAST_STEP: i64 = MAP_SPAN;
+const MAX_STEP: i64 = 150;
+const FLICKER_POINTS: usize = 3;
 
 /// A run of path points on one map. `t`, `x` and `y` run in step; `x` and `y` are map coordinates times 10000.
 #[derive(Serialize)]
@@ -86,10 +87,36 @@ fn points_of(st: &Store, ch: u32) -> Vec<Point> {
         .collect()
 }
 
+fn visits(points: &[Point]) -> Vec<(usize, usize)> {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for (i, p) in points.iter().enumerate() {
+        match runs.last_mut() {
+            Some((s, e)) if points[*s].map == p.map => *e = i + 1,
+            _ => runs.push((i, i + 1)),
+        }
+    }
+    runs
+}
+
+fn without_flicker(points: &[Point]) -> Vec<&Point> {
+    let runs = visits(points);
+    let mut kept: Vec<(usize, usize)> = Vec::new();
+    for (k, &(s, e)) in runs.iter().enumerate() {
+        let sandwiched = kept
+            .last()
+            .zip(runs.get(k + 1))
+            .is_some_and(|(&(before, _), &(after, _))| points[before].map == points[after].map);
+        if e - s > FLICKER_POINTS || !sandwiched {
+            kept.push((s, e));
+        }
+    }
+    kept.into_iter().flat_map(|(s, e)| &points[s..e]).collect()
+}
+
 fn segments_of(st: &Store, points: &[Point]) -> Vec<Segment> {
     let mut out: Vec<Segment> = Vec::new();
     let mut prev_ms = 0;
-    for p in points {
+    for p in without_flicker(points) {
         if out.last().is_none_or(|s| s.map != p.map) {
             out.push(Segment {
                 map: p.map,
@@ -143,16 +170,24 @@ fn thinned(s: &Segment, step: i64) -> Segment {
     }
 }
 
+fn walked(s: &Segment) -> i64 {
+    let opens: HashSet<usize> = s.breaks.iter().map(|&b| b as usize).collect();
+    (1..s.t.len())
+        .filter(|i| !opens.contains(i))
+        .map(|i| {
+            let dx = f64::from(s.x[i]) - f64::from(s.x[i - 1]);
+            let dy = f64::from(s.y[i]) - f64::from(s.y[i - 1]);
+            dx.hypot(dy) as i64
+        })
+        .sum()
+}
+
 fn decimate(segments: Vec<Segment>) -> Vec<Segment> {
-    let mut step = FIRST_STEP;
-    loop {
-        let thin: Vec<Segment> = segments.iter().map(|s| thinned(s, step)).collect();
-        let total: usize = thin.iter().map(|s| s.t.len()).sum();
-        if total <= POINT_BUDGET || step >= LAST_STEP {
-            return thin;
-        }
-        step = step * 3 / 2 + 1;
-    }
+    let forced: usize = segments.iter().map(|s| 2 + 2 * s.breaks.len()).sum();
+    let room = i64::try_from(SOFT_POINT_BUDGET.saturating_sub(forced).max(1)).unwrap_or(1);
+    let length: i64 = segments.iter().map(walked).sum();
+    let step = (length / room).clamp(FIRST_STEP, MAX_STEP);
+    segments.iter().map(|s| thinned(s, step)).collect()
 }
 
 struct Walker<'a> {
