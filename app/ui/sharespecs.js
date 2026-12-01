@@ -146,7 +146,8 @@ export async function overviewSpec(name, ov, identity, played) {
 export async function levelSpec(name, ov, lv, l, playedText) {
   const at = l.at * MS;
   const next = ov.levels?.[lv + 1]?.at;
-  const to = (next ?? l.at + (l.p || 0)) * MS;
+  const last = ov.sessions?.[0];
+  const to = next ? next * MS : last ? (last.t + (last.p || 0)) * MS : Date.now();
   const [route, screenshot] = await Promise.all([at < to ? routeOf(name, at, to) : null, shotAt(name, "lv", at)]);
   return {
     kind: "level",
