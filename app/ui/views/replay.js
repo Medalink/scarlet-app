@@ -230,7 +230,7 @@ export function createReplay(bridge) {
     S.picks = S.picks.filter((n) => names.includes(n));
     if (S.picks.length < 2) S.picks = biggest.slice(0, MAX_COMPARE).map((q) => q.character);
     if (!names.includes(S.ca)) S.ca = S.who;
-    if (!names.includes(S.cb)) S.cb = S.ca;
+    if (!names.includes(S.cb)) S.cb = biggest.find((q) => q.character !== S.ca)?.character ?? S.ca;
   }
 
   async function want() {
