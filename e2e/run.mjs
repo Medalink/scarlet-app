@@ -15,6 +15,7 @@ import { launch } from "./cdp.mjs";
 import { impactChecks } from "./impact-checks.mjs";
 import zlib from "node:zlib";
 import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS } from "./scenario.mjs";
+import { ROUTE, writeRoute } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const debugDir = (crate) => path.join(path.resolve(process.env.CARGO_TARGET_DIR || path.join(REPO, crate, "target")), "debug");
@@ -74,6 +75,7 @@ const VIEWS = [
   { key: "characters", shows: /^(?=.*Last session)(?=.*Testa Fixture)(?=.*Probe Lane)/, never: /No characters recorded yet/ },
   { key: "copilot", shows: /^(?=.*Testa Fixture)(?=.*Run time)(?=.*Run against your usual)(?=.*Closest feats)(?=.*Rested)(?=.*Instance locks Blackfathom Deeps)/, never: /No runs recorded yet|No instance locks|could not be drawn|undefined|NaN/ },
   { key: "feats", shows: FEATS_LOCAL, never: /No feats counted|Could not|refused|Copper|Silver|Legend\b|Poor/ },
+  { key: "plan", shows: /^(?=.*Fastest XP)(?=.*Level 6\.)(?=.*No place has 10 minutes of recorded play)/, never: /Select a character|Could not|undefined|NaN/ },
   { key: "stats", shows: /^(?=.*Experience 1,605)(?=.*Kills 2)(?=.*Travel and time)(?=.*Experience over time)(?=.*Top spells cast Heroic Strike 1)(?=.*Moving and standing)(?=.*Time by zone)/, never: /No recorded time yet/ },
   { key: "activity", shows: /Busiest hour: (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2}:00 (AM|PM)/, never: /No play time recorded yet|events in an hour/ },
   { key: "log", shows: /kill Stonetusk Boar \(113\) by you/, never: /No events|Nothing recorded/ },
@@ -4817,7 +4819,141 @@ const CHECKS = [
       expectEqual("the window saved on the first close", [written.maximized, written.right > written.left, written.bottom > written.top], [false, true, true]);
     },
   },
+  {
+    lane: "app",
+    name: "next hour asks for a character before it ranks anything",
+    async run(ctx) {
+      const app = await planApp(ctx);
+      await open(app, "plan", /^Select a character\.$/);
+      expectEqual("rows with no character", (await planPage(app)).rows.length, 0);
+    },
+  },
+  {
+    lane: "app",
+    name: "next hour ranks the places of the level band by fastest XP and draws the best route of the top three",
+    async run(ctx) {
+      const app = await planApp(ctx);
+      await selectCharacter(app, ROUTE.scout.name);
+      const page = await planPage(app, "xp");
+      expectEqual("the goals", page.chips, [["Fastest XP", true], ["Safest XP", false], ["Best gold an hour", false], ["Closest feats", false]]);
+      expectEqual("the band and the hours of evidence", page.band, "Level 12. Using levels 10 to 14, 3.33 hours of play.");
+      expectEqual("the places by XP an hour", briefRows(page), [
+        ["1", "Elwynn Forest", "Zone", "5,600 XP an hour", "18s an hour · 1 death an hour", "1 hour, 2 characters"],
+        ["2", "Redridge Mountains", "Zone", "3,000 XP an hour", "30s an hour · 0 deaths an hour", "0.33 hours, 1 character"],
+        ["3", "Westfall", "Zone", "2,100 XP an hour", "2g 40s an hour · 0 deaths an hour", "2 hours, 2 characters"],
+      ]);
+      expectEqual("the best stretch under each place", page.rows.map((r) => [r.lines > 0, r.caption]), [
+        [true, "Best stretch: 10m at 6,000 XP an hour, 2 loot windows marked."],
+        [true, "Best stretch: 10m at 3,000 XP an hour, 2 loot windows marked."],
+        [true, "Best stretch: 10m at 2,400 XP an hour, 1 loot window marked."],
+      ]);
+      expectEqual("exceptions, console errors and failed requests", app.problems, []);
+    },
+  },
+  {
+    lane: "app",
+    name: "next hour ranks by fewest deaths and by gold an hour with the same evidence",
+    async run(ctx) {
+      const app = await planApp(ctx);
+      await selectCharacter(app, ROUTE.scout.name);
+      const safe = await planPage(app, "safe");
+      expectEqual("the places by deaths an hour, under 30 minutes left out", briefRows(safe), [
+        ["1", "Westfall", "Zone", "0 deaths an hour", "2,100 XP an hour · 2g 40s an hour", "2 hours, 2 characters"],
+        ["2", "Elwynn Forest", "Zone", "1 death an hour", "5,600 XP an hour · 18s an hour", "1 hour, 2 characters"],
+      ]);
+      expectEqual("the best stretches for the fewest deaths", safe.rows.map((r) => [r.lines > 0, r.caption]), [
+        [true, "Best stretch: 10m at 0 deaths an hour, 1 loot window marked."],
+        [true, "Best stretch: 10m at 0 deaths an hour, 2 loot windows marked."],
+      ]);
+      expectEqual("the band for the safe goal", safe.band, "Level 12. Using levels 10 to 14, 3.33 hours of play.");
+      const gold = await planPage(app, "gold");
+      expectEqual("the places by gold an hour", briefRows(gold), [
+        ["1", "Westfall", "Zone", "2g 40s an hour", "2,100 XP an hour · 0 deaths an hour", "2 hours, 2 characters"],
+        ["2", "Redridge Mountains", "Zone", "30s an hour", "3,000 XP an hour · 0 deaths an hour", "0.33 hours, 1 character"],
+        ["3", "Elwynn Forest", "Zone", "18s an hour", "5,600 XP an hour · 1 death an hour", "1 hour, 2 characters"],
+        ["4", "Westfall", "Gathering", "12s 86c an hour", "", "0.93 hours, 1 character"],
+      ]);
+      expectEqual("the best stretches for gold", gold.rows.map((r) => [r.lines > 0, r.caption]), [
+        [true, "Best stretch: 10m at 3g an hour, 2 loot windows marked."],
+        [true, "Best stretch: 10m at 30s an hour, 2 loot windows marked."],
+        [true, "Best stretch: 10m at 18s an hour, 1 loot window marked."],
+        [false, ""],
+      ]);
+    },
+  },
+  {
+    lane: "app",
+    name: "next hour widens the band when it holds under 2 hours, says what is missing, and lists the closest feats",
+    async run(ctx) {
+      const app = await planApp(ctx);
+      await selectCharacter(app, ROUTE.alt.name);
+      const alt = await planPage(app, "xp");
+      expectEqual("the widened band", alt.band, "Level 30. Using levels 25 to 35, 0.05 hours of play. The nearest levels hold under 2 hours.");
+      expectEqual("the places of a band without 10 minutes", [alt.rows.length, alt.empty], [0, "No place has 10 minutes of recorded play at levels 25 to 35."]);
+      const feats = await planPage(app, "feats");
+      expectEqual("the closest feats of the alt", feats.feats, [
+        ["Veteran", "Not earned · 1.4 hours played · 0.6 to Uncommon", ""],
+        ["Unbroken", "Rare · 30 levels reached without dying · 5 to Epic", ""],
+        ["Summit", "Rare · 30 levels reached · 10 to Epic", ""],
+      ]);
+      await selectCharacter(app, ROUTE.scout.name);
+      expectEqual("the closest feats of the scout", (await planPage(app, "feats")).feats, [
+        ["Windfall", "Uncommon · 3 gold earned in one session · 7 to Rare", ""],
+        ["Summit", "Uncommon · 12 levels reached · 8 to Rare", ""],
+        ["Unbroken", "Uncommon · 12 levels reached without dying · 8 to Rare", ""],
+      ]);
+      await planPage(app, "xp");
+      await app.evaluate(`document.querySelector('#body .plan-chips .chip[data-goal="safe"]').click()`);
+      await app.until(`location.hash === "#plan/safe" && document.querySelector("#body .plan-chips .chip.active")?.dataset.goal === "safe"`, "a goal chip opens its goal");
+    },
+  },
 ];
+
+async function planApp(ctx) {
+  if (ctx.plan) return ctx.plan;
+  ctx.site.plan ??= site(path.join(ctx.dir, "plan"));
+  const s = ctx.site.plan;
+  fs.mkdirSync(s.home, { recursive: true });
+  writeRoute(s.wow);
+  expectEqual("exporting the route fixture", exportSite(ctx, s).code, 0);
+  fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+  ctx.plan = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+  await booted(ctx.plan);
+  await ctx.plan.viewport(1280, 1400);
+  await selectCharacter(ctx.plan, "");
+  return ctx.plan;
+}
+
+const briefRows = (page) => page.rows.map((r) => [r.rank, r.name, r.kind, r.big, r.small, r.evidence]);
+
+const planPage = async (app, goal = null) => {
+  if (goal) {
+    await app.evaluate(`location.hash = ${JSON.stringify(`plan/${goal}`)}`);
+    await app.until(
+      `document.querySelector("#nav .item.active")?.dataset.key === "plan" && document.querySelector("#body")?.dataset.ready === "1" && document.querySelector("#body .plan-chips .chip.active")?.dataset.goal === ${JSON.stringify(goal)} && !document.querySelector("#body .loading")`,
+      `the ${goal} goal of next hour`,
+    );
+  }
+  return app.evaluate(`(() => {
+    const words = (n) => (n?.textContent ?? "").replace(/\\s+/g, " ").trim();
+    return {
+      chips: [...document.querySelectorAll("#body .plan-chips .chip")].map((c) => [words(c), c.classList.contains("active")]),
+      band: words(document.querySelector("#body .plan-band")),
+      empty: words(document.querySelector("#body .empty")),
+      feats: [...document.querySelectorAll("#body .plan-feat")].map((f) => [words(f.querySelector(".plan-name")), words(f.querySelector(".plan-small")), words(f.querySelector(".plan-evidence"))]),
+      rows: [...document.querySelectorAll("#body .plan-row")].map((r) => ({
+        rank: words(r.querySelector(".plan-rank")),
+        name: words(r.querySelector(".plan-name")),
+        kind: words(r.querySelector(".plan-kind")),
+        big: words(r.querySelector(".plan-big")),
+        small: words(r.querySelector(".plan-small")),
+        evidence: words(r.querySelector(".plan-evidence")),
+        lines: r.querySelectorAll(".plan-route .rt-line polyline").length,
+        caption: words(r.querySelector(".plan-route figcaption")),
+      })),
+    };
+  })()`);
+};
 
 async function keepEvidence(ctx, check, number) {
   if (!ctx.app) return;
@@ -4935,6 +5071,7 @@ async function main() {
     if ((await ctx.gatherer?.close().catch(() => null)) === 3) ctx.breach = true;
     if ((await ctx.straddle?.close().catch(() => null)) === 3) ctx.breach = true;
     if ((await ctx.coin?.close().catch(() => null)) === 3) ctx.breach = true;
+    if ((await ctx.plan?.close().catch(() => null)) === 3) ctx.breach = true;
     website.server.close();
     if (ctx.keep || result.failed) console.log(`files kept in ${dir}`);
     else removeFolder(dir);

@@ -111,6 +111,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "professions_view",
             "profession_item",
             "professions_places",
+            "plan_view",
             "copilot",
             "open_copilot_window",
             "copilot_on_top",

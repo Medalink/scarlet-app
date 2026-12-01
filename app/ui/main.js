@@ -3,6 +3,7 @@
 import { invoke, listen, el, elText, $, num, esc, displayName, state, dayRange, refreshStamps } from "./lib.js";
 import * as roster from "./views/roster.js";
 import * as feats from "./views/feats.js";
+import * as planner from "./views/planner.js";
 import { stopToasts } from "./feat-toast.js";
 import * as stats from "./views/stats.js";
 import * as activity from "./views/activity.js";
@@ -47,6 +48,7 @@ const VIEWS = {
   copilot: ["Co-Pilot", copilot],
   sessions: ["Sessions", sessions],
   feats: ["Feats", feats],
+  plan: ["Next hour", planner],
   character: ["Character", character],
   stats: ["Stats", stats],
   map: ["Map", map],
@@ -68,7 +70,7 @@ const VIEWS = {
 };
 
 const NAV_GROUPS = [
-  ["Play", ["copilot", "sessions", "feats"]],
+  ["Play", ["copilot", "sessions", "feats", "plan"]],
   ["Character", ["character", "legacy", "impact", "stats", "map", "loot", "professions", "dungeons"]],
   ["Account", ["characters", "items", "treasury", "race", "activity", "log", "ledger"]],
   ["System", ["data", "settings"]],
@@ -79,6 +81,7 @@ const NAV_ICONS = {
   character: '<circle cx="12" cy="8" r="3.6"/><path d="M4.8 20c.7-4 3.5-6.1 7.2-6.1s6.5 2.1 7.2 6.1"/>',
   characters: '<circle cx="9" cy="8.4" r="3"/><circle cx="17" cy="9.4" r="2.4"/><path d="M3.4 19c.6-3.4 2.9-5.2 5.6-5.2s5 1.8 5.6 5.2M15.4 14.2c2.6-.2 4.5 1.3 5.2 4.2"/>',
   feats: '<path d="m12 3 7.2 3v5.6c0 4.3-3 7.6-7.2 9.4-4.2-1.8-7.2-5.1-7.2-9.4V6z"/>',
+  plan: '<circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h6a3 3 0 0 0 0-6h-4a3 3 0 0 1 0-6h6"/>',
   stats: '<path d="M4 19.5h16M7 16v-5m5 5V6m5 10v-8"/>',
   activity: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M9 9.5v10M15 9.5v10"/>',
   log: '<path d="M5 7h14M5 12h10M5 17h14"/>',

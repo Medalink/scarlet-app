@@ -2030,3 +2030,20 @@ html[data-solo] .cp { max-width: none; }
 .tr-name { fill: var(--text); font: 500 13px var(--body); }
 .tr-table .tr-total td { border-top: 1px solid var(--line2); color: var(--fg); font-weight: 700; }
 .tr-table td .dim { font-size: 12.5px; }
+
+.plan-chips { margin-bottom: 10px; }
+.plan-band { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+.plan-list { list-style: none; margin: 0; padding: 0; }
+.plan-row, .plan-feat { padding: 14px 0; border-top: 1px solid var(--line); }
+.plan-row:first-child, .plan-feat:first-child { border-top: 0; }
+.plan-head { display: grid; grid-template-columns: 28px minmax(140px, 1fr) minmax(190px, auto) minmax(180px, 1.2fr); align-items: baseline; gap: 12px; }
+.plan-rank { color: var(--muted); font: 500 13px/1 var(--mono); }
+.plan-place { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.plan-name { color: var(--fg); font-size: 16px; font-weight: 650; }
+.plan-kind { color: var(--muted); font-size: 12px; }
+.plan-big { color: var(--fg); font: 750 22px/1.1 var(--display); }
+.plan-side { display: flex; flex-direction: column; gap: 4px; }
+.plan-small, .plan-evidence { color: var(--muted); font-size: 13px; }
+.plan-route { margin: 12px 0 0 40px; }
+.plan-route figcaption { margin-top: 6px; color: var(--muted); font-size: 13px; }
+.plan-feat { display: flex; flex-direction: column; gap: 4px; }

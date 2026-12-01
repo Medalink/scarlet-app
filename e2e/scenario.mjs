@@ -1828,6 +1828,76 @@ export function writeEscape(wow) {
   return wow;
 }
 
+export const REDRIDGE = 1433;
+export const ROUTE_ACCOUNT = "E2EROUTE";
+const ROUTE_START = new Date(2026, 10, 20, 12).getTime() / 1000;
+const ROUTE_TICK = 30;
+const ROUTE_HERB = 2447;
+const ROUTE_HERBS = 12;
+const ROUTE_SPELL = 2366;
+
+const routeSession = (day, { level, map, zone, sub, secs, xp, copper, death = null, loot = [], herbs = 0 }) => {
+  const ticks = Array.from({ length: secs / ROUTE_TICK }, (_, k) => {
+    const at = (k + 1) * ROUTE_TICK;
+    return [
+      [at, "P", map, 3000 + 40 * k, 4000 + (k % 2) * 300 + 20 * k, 0],
+      [at, "X", xp, 1295, 2800, "k", 113],
+      [at, "M", copper, 0, 1000 + copper * (k + 1)],
+    ];
+  }).flat();
+  const gathers = Array.from({ length: herbs }, (_, j) => {
+    const at = ((j + 1) * secs) / herbs - ROUTE_TICK + 1;
+    return [
+      [at, "C", ROUTE_SPELL, 1.5],
+      [at + 1, "LO", "g", 1617, 1, `${ROUTE_HERB}x1`, 0],
+      [at + 1, "I", ROUTE_HERB, 1, "l"],
+    ];
+  }).flat();
+  const loots = loot.map((at) => [at, "LO", "c", 113, 3, "2589x1", 0]);
+  const deaths = death ? [[death, "D"], [death, "DL", map, 4990, 4060], [death + 8, "R"]] : [];
+  return session(ROUTE_START + day * 86400, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", level, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [0, "IN", ROUTE_HERB, "Fixture Herb"],
+    [0, "II", ROUTE_HERB, 7, 0, "", 1, 0, 100, 0, 20],
+    [1, "Z", map, 0, "none", 0, zone, sub],
+    ...[...ticks, ...gathers, ...loots, ...deaths].sort((a, b) => a[0] - b[0]),
+    [secs + ROUTE_TICK, "ES"],
+  ]);
+};
+
+/**
+ * Two characters on one account, one session a day with a position every 30 s. Route-Scout ends at level 12.
+ * Elwynn Forest: Route-Scout 40 minutes at level 12 (50 XP and 15 copper every 30 s, one death) and Route-Alt 20 minutes at
+ * level 11. Westfall: 1 hour each at levels 12 (with 12 herbs) and 10, slower and without deaths but with more money.
+ * Redridge Mountains: Route-Scout 20 minutes at level 12. Elwynn Forest at level 9 and Westfall at level 30 (Route-Alt,
+ * 3 minutes) fall outside the band of level 12.
+ */
+export const ROUTE = {
+  scout: { name: "Route-Scout", account: ROUTE_ACCOUNT },
+  alt: { name: "Route-Alt", account: ROUTE_ACCOUNT },
+  sessions: [
+    ["scout", routeSession(0, { level: 9, map: ELWYNN, zone: "Elwynn Forest", sub: "Goldshire", secs: 1200, xp: 30, copper: 10 })],
+    ["scout", routeSession(1, { level: 12, map: ELWYNN, zone: "Elwynn Forest", sub: "Goldshire", secs: 2400, xp: 50, copper: 15, death: 1232, loot: [102, 402, 1802] })],
+    ["alt", routeSession(2, { level: 11, map: ELWYNN, zone: "Elwynn Forest", sub: "Goldshire", secs: 1200, xp: 40, copper: 15, loot: [202] })],
+    ["scout", routeSession(3, { level: 12, map: WESTFALL, zone: "Westfall", sub: "Sentinel Hill", secs: 3600, xp: 15, copper: 250, herbs: ROUTE_HERBS })],
+    ["alt", routeSession(4, { level: 10, map: WESTFALL, zone: "Westfall", sub: "Sentinel Hill", secs: 3600, xp: 20, copper: 150, loot: [302] })],
+    ["scout", routeSession(5, { level: 12, map: REDRIDGE, zone: "Redridge Mountains", sub: "Lakeshire", secs: 1200, xp: 25, copper: 25, loot: [202, 602] })],
+    ["alt", routeSession(6, { level: 30, map: WESTFALL, zone: "Westfall", sub: "Sentinel Hill", secs: 180, xp: 100, copper: 20 })],
+  ],
+};
+
+/** Writes a World of Warcraft folder that holds `ROUTE` alone: both characters in the one store of their account. */
+export function writeRoute(wow) {
+  const chunks = ROUTE.sessions.map(([who, s], i) => chunk(i + 1, ROUTE[who].name, s.start, text(s.lines), i % 2 ? "txt" : "d64"));
+  const chars = Object.fromEntries([ROUTE.scout, ROUTE.alt].map((c) => [c.name, { v: 1 }]));
+  const db = { v: 1, seq: chunks.length, chunks, buf: [], chars };
+  const file = savedVariablesPath(wow, ROUTE.scout);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, ["", `ScarletDB = ${lua(db)}`, ""].join("\n"));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
 /** How many lines the recording holds for one character, or for all of them, as the export counts them. */
 export const lineCount = ({ later = false, character = null } = {}) =>
   CHARACTERS.filter((c) => !character || c.name === character).reduce(

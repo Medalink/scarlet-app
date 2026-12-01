@@ -35,6 +35,7 @@ mod mapart;
 mod openmap;
 mod ops;
 mod placement;
+mod planner;
 mod playtime;
 mod prices;
 mod professions;
@@ -230,6 +231,7 @@ fn main() {
             professions::professions_view,
             professions::profession_item,
             professions::professions_places,
+            planner::plan_view,
             feats::feats_get,
             feats::feats_seen,
             copilot::copilot,

@@ -126,6 +126,7 @@
     "allow-professions-view",
     "allow-profession-item",
     "allow-professions-places",
+    "allow-plan-view",
     "allow-class-icon"
   ]
 }
