@@ -411,10 +411,9 @@ function zonesOf(places) {
   const byMap = new Map();
   for (const p of places) {
     let z = byMap.get(p.map);
-    if (!z) byMap.set(p.map, (z = { map: p.map, zone: p.zone, cells: [], secs: 0, attempts: 0, worth: { chosen: 0, other: 0 }, byProfession: new Map() }));
+    if (!z) byMap.set(p.map, (z = { map: p.map, zone: p.zone, cells: [], secs: 0, worth: { chosen: 0, other: 0 }, byProfession: new Map() }));
     z.cells.push(p);
     z.secs += p.secs;
-    z.attempts += p.attempts;
     z.worth.chosen += p.worth.chosen;
     z.worth.other += p.worth.other;
     z.byProfession.set(p.profession, (z.byProfession.get(p.profession) ?? 0) + p.worth.chosen);
@@ -422,7 +421,7 @@ function zonesOf(places) {
   return [...byMap.values()].map((z) => {
     const rate = (w) => (z.secs >= MIN_RATE_SECS ? Math.round((w * 3600) / z.secs) : null);
     const professions = [...z.byProfession].sort((a, b) => b[1] - a[1]).map(([name]) => name);
-    return { map: z.map, zone: z.zone, cells: z.cells, secs: z.secs, attempts: z.attempts, worth: z.worth, rate: { chosen: rate(z.worth.chosen), other: rate(z.worth.other) }, professions };
+    return { map: z.map, zone: z.zone, cells: z.cells, secs: z.secs, worth: z.worth, rate: { chosen: rate(z.worth.chosen), other: rate(z.worth.other) }, professions };
   });
 }
 
