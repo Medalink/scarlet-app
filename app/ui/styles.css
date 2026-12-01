@@ -2000,3 +2000,14 @@ html[data-solo] .cp { max-width: none; }
 .rp-fig span { font-size: 12.5px; color: var(--muted); }
 .rp-fig b { font: 600 14px/1.3 var(--body); color: var(--fg); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .rp-best span::after { content: " best"; color: var(--up); }
+.ld-wrap .panel:first-child { padding-top: 0.2rem; }
+.ld-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 0.9rem; }
+.ld-head h3 { margin: 0; }
+.ld-goals { display: grid; gap: 18px; }
+.ld-goal { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; }
+.ld-form { display: grid; gap: 8px; margin-bottom: 18px; }
+.ld-row { margin-bottom: 12px; }
+.ld-filters { display: grid; gap: 8px; margin-bottom: 12px; }
+.ld-wrap select, .ld-wrap input { max-width: 100%; }
+.ld-wrap .sc-grid { margin-bottom: 14px; }
+.ld-num { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }

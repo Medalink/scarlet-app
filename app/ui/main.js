@@ -7,6 +7,7 @@ import { stopToasts } from "./feat-toast.js";
 import * as stats from "./views/stats.js";
 import * as activity from "./views/activity.js";
 import * as log from "./views/log.js";
+import * as ledger from "./views/ledger.js";
 import * as sessions from "./views/sessions.js";
 import * as copilot from "./views/copilot.js";
 import * as map from "./views/map.js";
@@ -58,6 +59,7 @@ const VIEWS = {
   race: ["Leveling race", race],
   activity: ["Activity", activity],
   log: ["Log", log],
+  ledger: ["Ledger", ledger],
   data: ["Data", data],
   settings: ["Settings", settings],
   system: ["Components", system],
@@ -66,7 +68,7 @@ const VIEWS = {
 const NAV_GROUPS = [
   ["Play", ["copilot", "sessions", "feats"]],
   ["Character", ["character", "legacy", "impact", "stats", "map", "loot", "professions", "dungeons"]],
-  ["Account", ["characters", "items", "race", "activity", "log"]],
+  ["Account", ["characters", "items", "race", "activity", "log", "ledger"]],
   ["System", ["data", "settings"]],
 ];
 
@@ -78,6 +80,7 @@ const NAV_ICONS = {
   stats: '<path d="M4 19.5h16M7 16v-5m5 5V6m5 10v-8"/>',
   activity: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M9 9.5v10M15 9.5v10"/>',
   log: '<path d="M5 7h14M5 12h10M5 17h14"/>',
+  ledger: '<path d="M5 4.5h14v15H5z"/><path d="M5 9.5h14M10 9.5v10M8 13h.01M8 16h.01"/>',
   legacy: '<path d="M4.5 17.5 3.5 7.5l4.8 3.6L12 4.5l3.7 6.6 4.8-3.6-1 10z"/><path d="M5 20h14"/>',
   impact: '<path d="M4 19.5h16"/><path d="M6 15.5l4-4 3 3 5-6.5"/><path d="M15 8h3.5v3.5"/>',
   sessions: '<circle cx="12" cy="12" r="8.6"/><path d="M12 7v5.2l3.4 2"/>',

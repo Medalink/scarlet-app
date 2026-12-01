@@ -25,7 +25,7 @@ const PROBE = CHARACTERS[1].name;
 const SHOWN = { testa: TESTA.replace("-", " "), probe: PROBE.replace("-", " "), grind: GRIND.name.replace("-", " "), alt: ALT.name.replace("-", " ") };
 const OTHER_GRIND = new RegExp(SHOWN.alt);
 const OTHER_CHARACTER = new RegExp(`${SHOWN.probe}|Kobold Vermin`);
-const OTHER_CHARACTER_ONLY = new Set(["character", "sessions", "log", "map", "loot", "data"]);
+const OTHER_CHARACTER_ONLY = new Set(["character", "sessions", "log", "ledger", "map", "loot", "data"]);
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -66,6 +66,7 @@ const VIEWS = [
   { key: "stats", shows: /^(?=.*Experience 1,605)(?=.*Kills 2)(?=.*Travel and time)(?=.*Experience over time)(?=.*Top spells cast Heroic Strike 1)(?=.*Moving and standing)(?=.*Time by zone)/, never: /No recorded time yet/ },
   { key: "activity", shows: /Busiest hour: (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2}:00 (AM|PM)/, never: /No play time recorded yet|events in an hour/ },
   { key: "log", shows: /kill Stonetusk Boar \(113\) by you/, never: /No events|Nothing recorded/ },
+  { key: "ledger", shows: /^(?=.*Goals New goal No goals yet\.)(?=.*Query Every epic looted)(?=.*Results Pin as goal Rows)(?=.*Linen Cloth)/, never: /Nothing matches|undefined|NaN/ },
   { key: "sessions", shows: /^(?=.*2m in Westfall)(?=.*Level 5 to 6 in Elwynn Forest)(?=.*2m 10s)(?=.*2 kills · 1 quest)/, never: /No sessions yet\./ },
   { key: "map", shows: /Elwynn Forest 2m 9s Westfall 2m 4s Paths Flights and teleports Deaths Creatures met/, never: /No paths recorded yet/ },
   { key: "loot", shows: /^(?=.*Drop rates .* Stonetusk Boar 1 corpse Chunk of Boar Meat 1 of 1 Linen Cloth 1 of 1)(?=.*Items received Common 3 Uncommon 1 Rare 1 Received Rolls won Testa Fixture Solo 3 1 Group members \(1\) 1 player 2)/, never: /No creature loot with an item list|No loot recorded yet/ },
@@ -2074,6 +2075,68 @@ const CHECKS = [
       await app.evaluate(`location.hash = "overview"`);
       await open(app, "data", /Backups/);
       expectEqual("exceptions, console errors and failed requests", app.problems, []);
+    },
+  },
+  {
+    lane: "app",
+    name: "the ledger answers presets, narrows on a filter and keeps a pinned goal",
+    async run(ctx) {
+      const app = running(ctx);
+      await selectCharacter(app, TESTA);
+      await open(app, "ledger", /Results Pin as goal Rows/);
+      const rows = `document.querySelectorAll("#body .ld-wrap tbody tr").length`;
+      const click = (text, within = "button") => app.evaluate(`[...document.querySelectorAll("#body .ld-wrap ${within}")].find((b) => b.textContent.trim() === ${JSON.stringify(text)}).click()`);
+      const set = (label, value, event = "change") =>
+        app.evaluate(`(() => { const c = document.querySelector('#body [aria-label=${JSON.stringify(label)}]'); c.value = ${JSON.stringify(String(value))}; c.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true })); })()`);
+      const ask = (q) => app.evaluate(`(async () => (await import("/bridge.js")).invoke("ledger_query", { q: ${JSON.stringify(q)} }))()`);
+
+      await click("Every fall-damage death");
+      await app.until(`${rows} === 1 && /Killed by Falling/.test(${BODY})`, "the fall-damage preset lists the fall");
+      expectNoMatch("the fall-damage preset", await app.evaluate(BODY), /Harvest Reaper/);
+
+      await click("Remove filter");
+      await app.until(`${rows} === 2 && /Harvest Reaper/.test(${BODY})`, "removing the cause lists both deaths");
+
+      await click("Every epic looted");
+      await app.until(`/Nothing matches this query\\./.test(${BODY}) && ${rows} === 0`, "no epic in the fixture shows the empty state");
+      await set("Quality at least", 1);
+      await app.until(`${rows} > 0 && !/Nothing matches/.test(${BODY})`, "common or better lists the loot");
+      expectEqual("common loot rows", await app.evaluate(rows), 3);
+      await set("Add filter", "item");
+      await set("Item name or ID", "boar", "input");
+      await app.until(`${rows} === 1 && /Chunk of Boar Meat/.test(${BODY}) && !/Linen Cloth/.test(${BODY})`, "an item filter narrows the loot");
+
+      await click("Creatures killed 250+ times");
+      await app.until(`/Nothing matches this query\\./.test(${BODY})`, "no creature has 250 kills");
+      await set("At least this many", "1", "input");
+      await app.until(`${rows} >= 2 && /Stonetusk Boar/.test(${BODY}) && /Defias Thug/.test(${BODY})`, "grouped kills list each creature");
+      const kills = await ask({ ch: TESTA, subject: "kills", filters: [], group: null, sort: { by: "time", desc: true }, limit: null });
+      expectEqual("kills in the ledger table", await app.evaluate(`Number(document.querySelectorAll("#body .sc-tile .sc-num")[1].textContent.replace(/,/g, ""))`), kills.total_count);
+
+      await app.evaluate(`[...document.querySelectorAll("#body .ld-wrap .chip")].find((b) => b.textContent === "Kills").click()`);
+      await click("Pin as goal");
+      await app.until(`document.querySelector('#body [aria-label="Goal title"]') !== null`, "the goal form opens");
+      await set("Goal title", "Slay forty", "input");
+      await set("Goal target, Target", "40", "input");
+      await click("Save goal");
+      await app.until(`document.querySelectorAll("#body .ld-goal").length === 1 && /Slay forty/.test(${BODY})`, "the pinned goal is listed");
+      const goalText = await app.evaluate(BODY);
+      expectMatch("the goal's progress", goalText, new RegExp(`Slay forty ${kills.total_count} / 40`));
+      await app.screenshot(path.join(ctx.dir, "ledger-goals.png"));
+
+      await app.evaluate(`location.hash = "stats"`);
+      await app.until(`document.querySelector("#nav .item.active")?.dataset.key === "stats" && document.querySelector("#body")?.dataset.ready === "1"`, "stats is open");
+      await open(app, "ledger", /Slay forty/);
+      await app.until(`document.querySelectorAll("#body .ld-goal").length === 1`, "the goal is still listed after a view change");
+
+      await app.until(`${rows} >= 2 && /Stonetusk Boar/.test(${BODY})`, "the builder keeps the grouped kills after a view change");
+      await app.evaluate(`document.querySelector("#body .ld-wrap .panel:last-child").scrollIntoView()`);
+      await app.screenshot(path.join(ctx.dir, "ledger-builder.png"));
+
+      await click("Remove", ".ld-goal button");
+      await app.until(`document.querySelectorAll("#body .ld-goal").length === 0 && /Goals New goal No goals yet\\./.test(${BODY})`, "removing the goal clears the list");
+      const left = await app.evaluate(`(async () => (await import("/bridge.js")).invoke("ledger_goals", { ch: null }))()`);
+      expectEqual("goals left after removing", left.length, 0);
     },
   },
   {
