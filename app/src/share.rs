@@ -19,6 +19,14 @@ const OPEN_WAIT_MS: u64 = 25;
 const DIB_HEADER_BYTES: usize = 40;
 const STAMP: &str = "%Y%m%d-%H%M%S";
 const NAME_MAX: usize = 40;
+const PNG_MAX_BYTES: usize = 8 * 1024 * 1024;
+
+fn check_len(png: &[u8]) -> Result<(), String> {
+    if png.len() > PNG_MAX_BYTES {
+        return Err("The share card is too large.".into());
+    }
+    Ok(())
+}
 
 /// The route of character `ch` between `from` and `to` (ms) as a share card draws it: the survey sheet of the map it
 /// spent the most time on, with its level-ups as fractions of the span. None when the character has no such span.
@@ -139,10 +147,11 @@ fn file_slug(name: &str) -> String {
 }
 
 fn save(folder: &Path, name: &str, png: &[u8]) -> Result<PathBuf, String> {
-    if !png.starts_with(&PNG_SIGNATURE) {
-        return Err("The share card is not a PNG.".into());
+    check_len(png)?;
+    decode(png)?;
+    if !folder.is_absolute() || !folder.is_dir() {
+        return Err("Choose an existing folder for the share card.".into());
     }
-    fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let stem = format!("Scarlet-{}-{}", file_slug(name), Local::now().format(STAMP));
     let mut path = folder.join(format!("{stem}.png"));
     let mut n = 1;
@@ -160,7 +169,7 @@ fn save(folder: &Path, name: &str, png: &[u8]) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Writes the PNG `bytes` into `folder` as `Scarlet-<name>-<date>-<time>.png` and returns its path.
+/// Writes the PNG `bytes` into the existing absolute folder `folder` as `Scarlet-<name>-<date>-<time>.png` and returns its path.
 #[tauri::command]
 pub async fn share_card_save(
     folder: String,
@@ -168,8 +177,5 @@ pub async fn share_card_save(
     bytes: Vec<u8>,
 ) -> Result<String, String> {
     let folder = PathBuf::from(folder.trim());
-    if folder.as_os_str().is_empty() {
-        return Err("Choose a folder for the share card.".into());
-    }
     blocking(move || save(&folder, &name, &bytes).map(|p| p.display().to_string())).await
 }
