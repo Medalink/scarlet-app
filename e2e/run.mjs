@@ -3017,6 +3017,7 @@ const CHECKS = [
           await app.until(`(() => { const b = ${button("Copy share card")}; return Boolean(b) && !b.disabled; })()`, `${k.kind}: the preview draws the card`, 20000);
           expectEqual(`${k.kind}: the preview is modal`, await app.evaluate(`${box("")}.matches(":modal")`), true);
           expectEqual(`${k.kind}: the card has no error`, await app.evaluate(`${box(".share-status")}.dataset.how`), "");
+          expectEqual(`${k.kind}: focus is on Copy share card`, await app.evaluate(`document.activeElement?.textContent`), "Copy share card");
           expectEqual(`${k.kind}: the backdrop switch shows only with a screenshot`, await app.evaluate(`!${box(".switch")}.hidden`), k.shot);
           await sleep(300);
           const card = await app.evaluate(sample);

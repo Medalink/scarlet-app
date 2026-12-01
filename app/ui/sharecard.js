@@ -402,7 +402,6 @@ export function shareCard(spec) {
   back.showModal();
   window.addEventListener("hashchange", close);
   open = { close };
-  copyBtn.focus();
 
   return (async () => {
     try {
@@ -414,6 +413,7 @@ export function shareCard(spec) {
       backdrop.hidden = !parts.shot;
       redraw();
       copyBtn.disabled = saveBtn.disabled = false;
+      if (document.activeElement === closeBtn) copyBtn.focus();
       say("");
     } catch (e) {
       say(e?.message ?? String(e), "error");
