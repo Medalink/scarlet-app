@@ -1,9 +1,8 @@
 // Turns RGBA pixels into PNG and WebP files.
 //
-// PNG is written here with node:zlib. WebP goes through the canvas of a headless Edge, the same way
-// tools/render-dark.mjs makes its sheets: the page loads each PNG and asks the canvas for a WebP. No
-// window opens, and the temporary profile and the browser are removed when the encoder closes. Set EDGE
-// to the browser's path if it is not in the usual place.
+// PNG is written here with node:zlib. WebP goes through the canvas of a headless Edge: the page loads each
+// PNG and asks the canvas for a WebP. No window opens, and the temporary profile and the browser are removed
+// when the encoder closes. Set EDGE to the browser's path if it is not in the usual place.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";

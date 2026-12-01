@@ -529,8 +529,6 @@ export function styleMap(px, w, h, o = P) {
     lc.drawImage(lift(f, w, h, o), 0, 0, w * S, h * S);
     lc.restore();
   }
-  // The shipped sheets' detail (tools/survey-detail.js) is drawn here, under the coast line.
-  if (o.detail) { lc.save(); o.detail(lc, f, lw, o); lc.restore(); }
   tick();
   const coast = [new Path2D()];
   isoMany(gauss(f.cst, W, Hh, 0.7), W, Hh, 1, [0.5], [0], coast);
