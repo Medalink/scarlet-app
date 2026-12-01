@@ -154,6 +154,10 @@ fn status(a: &Args) -> Result<()> {
         };
         out!("upload at {}: {what}, {}{again}", e.at, bytes(e.sent));
     }
+    if !cfg.enabled {
+        out!("uploading is off; nothing is sent to the server");
+        return Ok(());
+    }
     if cfg.server_problem().is_some() {
         return Ok(());
     }
