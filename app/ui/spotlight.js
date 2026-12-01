@@ -152,7 +152,7 @@ export function openSpotlight() {
   invoke("spotlight", { query: "" }).catch(() => {});
 }
 
-/** Ctrl+K and the global hotkey open the spotlight. */
+/** Ctrl+K and the global hotkey open the spotlight, including a hotkey pressed before this page was listening. */
 export async function wireSpotlight() {
   window.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
@@ -160,5 +160,9 @@ export async function wireSpotlight() {
       openSpotlight();
     }
   });
-  await listen("spotlight-open", openSpotlight);
+  const openIfPressed = async () => {
+    if (await invoke("take_spotlight_open").catch(() => false)) openSpotlight();
+  };
+  await listen("spotlight-open", openIfPressed);
+  await openIfPressed();
 }

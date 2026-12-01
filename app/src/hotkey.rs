@@ -4,8 +4,8 @@
 
 use crate::commands::state;
 use crate::settings::{self, Settings};
-use std::sync::Mutex;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use windows_sys::Win32::Foundation::GetLastError;
@@ -116,6 +116,7 @@ impl Chord {
 }
 
 struct Request {
+    id: u64,
     chord: Option<Chord>,
     reply: mpsc::Sender<Result<(), String>>,
 }
@@ -123,6 +124,9 @@ struct Request {
 static THREAD: Mutex<Option<u32>> = Mutex::new(None);
 static PENDING: Mutex<Option<Request>> = Mutex::new(None);
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
+static REGISTERED: Mutex<Option<String>> = Mutex::new(None);
+static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
+static OPEN_PENDING: AtomicBool = AtomicBool::new(false);
 
 fn register(chord: &Chord) -> Result<(), String> {
     // SAFETY: a null window registers the hotkey for this thread, which owns the message loop that receives it.
@@ -187,6 +191,7 @@ fn bring_forward(app: &AppHandle) {
         let _ = window.show();
         let _ = window.set_focus();
     }
+    OPEN_PENDING.store(true, Ordering::SeqCst);
     let _ = app.emit_to("main", "spotlight-open", ());
 }
 
@@ -217,7 +222,10 @@ fn message_loop(app: AppHandle, ready: mpsc::Sender<u32>) {
             WM_APP => {
                 let request = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
                 if let Some(request) = request {
-                    let _ = request.reply.send(switch(&mut current, request.chord));
+                    let result = switch(&mut current, request.chord);
+                    *REGISTERED.lock().unwrap_or_else(|e| e.into_inner()) =
+                        current.as_ref().map(|c| c.label.clone());
+                    let _ = request.reply.send(result);
                 }
             }
             _ => {}
@@ -240,17 +248,36 @@ fn apply(app: &AppHandle, chord: Option<Chord>) -> Result<(), String> {
         None => *thread.insert(spawn(app.clone())?),
     };
     let (reply, answer) = mpsc::channel();
-    *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(Request { chord, reply });
+    let request_id = NEXT_REQUEST.fetch_add(1, Ordering::SeqCst);
+    *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(Request {
+        id: request_id,
+        chord,
+        reply,
+    });
     // SAFETY: posts a plain message to the listener thread started by `spawn`, which never exits.
     if unsafe { PostThreadMessageW(id, WM_APP, 0, 0) } == 0 {
+        withdraw(request_id);
         return Err("The hotkey listener is not running.".into());
     }
-    let result = answer
-        .recv_timeout(ANSWER_WITHIN)
-        .map_err(|_| "Windows did not answer the hotkey request.".to_string())
-        .and_then(|r| r);
+    let result = match answer.recv_timeout(ANSWER_WITHIN) {
+        Ok(result) => result,
+        Err(_) if withdraw(request_id) => Err("Windows did not answer the hotkey request.".into()),
+        Err(_) => answer
+            .recv()
+            .map_err(|_| "Windows did not answer the hotkey request.".to_string())
+            .and_then(|r| r),
+    };
     *LAST_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = result.clone().err();
     result
+}
+
+fn withdraw(request_id: u64) -> bool {
+    let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    if pending.as_ref().is_some_and(|r| r.id == request_id) {
+        *pending = None;
+        return true;
+    }
+    false
 }
 
 /// Registers the saved hotkey at launch when the setting is on; a failure is kept for Settings to show.
@@ -266,15 +293,30 @@ pub fn start(app: &AppHandle, saved: &Settings) {
 #[tauri::command(async)]
 pub fn set_spotlight_hotkey(app: AppHandle, key: Option<String>) -> Result<Option<String>, String> {
     let chord = key.as_deref().map(Chord::parse).transpose()?;
-    apply(&app, chord.clone())?;
-    let label = chord.map(|c| c.label);
+    let label = chord.as_ref().map(|c| c.label.clone());
+    save(&app, label.clone())?;
+    if let Err(e) = apply(&app, chord) {
+        let held = REGISTERED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let _ = save(&app, held);
+        return Err(e);
+    }
+    Ok(label)
+}
+
+fn save(app: &AppHandle, label: Option<String>) -> Result<(), String> {
     settings::update(|c| c.spotlight_hotkey = label.clone())?;
-    state(&app)
+    state(app)
         .settings
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .spotlight_hotkey = label.clone();
-    Ok(label)
+        .spotlight_hotkey = label;
+    Ok(())
+}
+
+/// True once when the hotkey was pressed since the page last asked, so a press made before the page was listening still opens the search.
+#[tauri::command]
+pub fn take_spotlight_open() -> bool {
+    OPEN_PENDING.swap(false, Ordering::SeqCst)
 }
 
 /// Why the saved hotkey could not be registered at launch or at the last change, if it could not.

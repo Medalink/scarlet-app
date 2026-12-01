@@ -225,6 +225,7 @@ fn main() {
             spotlight::spotlight,
             hotkey::set_spotlight_hotkey,
             hotkey::hotkey_error,
+            hotkey::take_spotlight_open,
         ])
         .on_window_event(|window, event| {
             placement::on_event(window, event);
