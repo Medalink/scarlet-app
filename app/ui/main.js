@@ -15,6 +15,7 @@ import * as professions from "./views/professions.js";
 import * as dungeons from "./views/dungeons.js";
 import * as character from "./views/character.js";
 import * as legacy from "./views/legacy.js";
+import * as impact from "./views/impact.js";
 import * as items from "./views/items.js";
 import * as data from "./views/data.js";
 import * as race from "./views/race.js";
@@ -51,6 +52,7 @@ const VIEWS = {
   professions: ["Professions", professions],
   dungeons: ["Dungeons", dungeons],
   legacy: ["Legacy", legacy],
+  impact: ["Impact", impact],
   characters: ["Characters", roster],
   items: ["Items", items],
   race: ["Leveling race", race],
@@ -63,7 +65,7 @@ const VIEWS = {
 
 const NAV_GROUPS = [
   ["Play", ["copilot", "sessions", "feats"]],
-  ["Character", ["character", "legacy", "stats", "map", "loot", "professions", "dungeons"]],
+  ["Character", ["character", "legacy", "impact", "stats", "map", "loot", "professions", "dungeons"]],
   ["Account", ["characters", "items", "race", "activity", "log"]],
   ["System", ["data", "settings"]],
 ];
@@ -77,6 +79,7 @@ const NAV_ICONS = {
   activity: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M9 9.5v10M15 9.5v10"/>',
   log: '<path d="M5 7h14M5 12h10M5 17h14"/>',
   legacy: '<path d="M4.5 17.5 3.5 7.5l4.8 3.6L12 4.5l3.7 6.6 4.8-3.6-1 10z"/><path d="M5 20h14"/>',
+  impact: '<path d="M4 19.5h16"/><path d="M6 15.5l4-4 3 3 5-6.5"/><path d="M15 8h3.5v3.5"/>',
   sessions: '<circle cx="12" cy="12" r="8.6"/><path d="M12 7v5.2l3.4 2"/>',
   map: '<circle cx="12" cy="12" r="8.6"/><path d="m15.6 8.4-2.1 5.1-5.1 2.1 2.1-5.1z"/>',
   loot: '<path d="M8 8.6h8l2.2 9.1a2 2 0 0 1-2 2.5H7.8a2 2 0 0 1-2-2.5z"/><path d="M9 8.6 7.9 4.8h8.2L15 8.6"/>',

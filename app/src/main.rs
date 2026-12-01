@@ -20,6 +20,7 @@ mod feats;
 mod feats_catalog;
 mod health;
 mod hotkey;
+mod impact;
 mod intel_sync;
 mod items;
 mod launch;
@@ -163,6 +164,9 @@ fn main() {
             dungeons::dungeon_floor_image,
             talents::talents,
             legacy::legacy,
+            impact::impact,
+            impact::impact_levels,
+            impact::impact_moment,
             items::items,
             lifetime::lifetime,
             ops::compress_export,

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-impact-levels"
+description = "Enables the impact_levels command without any pre-configured scope."
+commands.allow = ["impact_levels"]
+
+[[permission]]
+identifier = "deny-impact-levels"
+description = "Denies the impact_levels command without any pre-configured scope."
+commands.deny = ["impact_levels"]

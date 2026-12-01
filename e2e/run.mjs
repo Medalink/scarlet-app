@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { launch } from "./cdp.mjs";
+import { impactChecks } from "./impact-checks.mjs";
 import zlib from "node:zlib";
 import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, SHEETS, sheetSpan, writeSheets, DELVE, DEADMINES, writeDungeons } from "./scenario.mjs";
 
@@ -72,6 +73,7 @@ const VIEWS = [
   { key: "character", hash: "character/class", shows: /Spells cast most Heroic Strike 1/, never: /Select a character|Loading the class section/ },
   { key: "character", hash: "character/talents", shows: /Points spent 3 \/ 4 .* Unspent 1 0 class · 1 spec Arms 3 Fury 0 Arms · 3 points I 2\/3 D 2\/2 .* Fury · 0 points .* Order points were taken Level 6 3 points already spent in 2 talents when Scarlet first read group 1 .* Improved Heroic Strike Picked · point 4 · Arms .* 1→2\/3/, never: /No talent lines recorded|Select a character/ },
   { key: "legacy", shows: /^(?=.*Earned 2 \/ 65)(?=.*Spent 0 To spend 2 Next rank 1 Can afford)(?!.*Next ranks)(?!.*Ranks bought)(?=.*Professions · 0 points .* Adventure · 0 points .* Progression · 0 points)(?=.*Progression G Gourmand 1 \/ 3 33% Next rank costs 1 · Can afford Increases the duration of beneficial effects from eating food by 33\/67\/100%\.)(?!.*Rank 2 Increases)(?=.*Well Fed duration)(?=.*Rank 0 15\.0 min measured in 1 buffs)(?=.*Rank 1 20\.0 min measured in 1 buffs · \+33% against rank 0 · tooltip 33%)/, never: /No Legacy lines recorded|Select a character/ },
+  { key: "impact", shows: /Upgrades Timeline .* Level 6 .* Gourmand: rank 0 to 1 of 3/, never: /No gear, enchant, talent or Legacy changes|Select a character/ },
   {
     key: "items",
     shows: new RegExp(String.raw`^(?=.*Linen Cloth 3 looted Testa Fixture 3 Warband bank \(E2EONE\) 20 Warband bank \(E2ETWO\) 5 28 42s 1s ?50c each Wool Cloth Guild bank 7 7 –)(?=.*Recipes Makes Needs Known by 1× Bolt of Linen Cloth 2× Linen Cloth Testa Fixture)(?=.*Probe Lane 1 item Bags .* · Not read: bank, mailbox, auctions)(?=.*Warband and guild banks Warband bank \(E2EONE\) 12g ?34s 20 items · 1 kind · Last read ${MOMENT} by Testa Fixture Warband bank \(E2ETWO\) 5g 5 items · 1 kind · Last read .* by Probe Lane Guild bank 98g ?76s 7 items · 1 kind · Last read .* by Probe Lane)(?!.*1s ?25c)`),
@@ -2554,6 +2556,7 @@ const CHECKS = [
       expectEqual("the icon of Gourmand was asked for by its id alone", ctx.website.icons.includes("GET /spell-icons/134020.png"), true);
     },
   },
+  ...impactChecks({ booted, selectCharacter, open, expectEqual, exportSite, site }),
   {
     lane: "app",
     name: "the Talents page draws each tab as the in-game frame: untaken talents, ranks, arrows and a timeline by level",

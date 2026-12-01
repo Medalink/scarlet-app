@@ -883,7 +883,7 @@ export const LATER = { character: "Testa-Fixture", start: 1795270000, lines: [
   [20, "ES"],
 ] };
 
-const savedVariables = (character, extra) => {
+export const savedVariables = (character, extra) => {
   const chunks = character.sessions.map((s, i) => chunk(i + 1, character.name, s.start, text(s.lines), i % 2 ? "txt" : "d64"));
   if (extra) chunks.push(chunk(chunks.length + 1, character.name, extra.start, text(extra.lines), "d64"));
   const tables = [`ScarletDB = ${lua({ v: 1, seq: chunks.length, chunks, buf: [], chars: { [character.name]: { v: 1, ...(character.guid ? { guid: character.guid } : {}), ...(character.was ? { was: character.was } : {}) } } })}`];

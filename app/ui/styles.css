@@ -1915,3 +1915,49 @@ html[data-solo] .cp { max-width: none; }
 .hk-key { width: 190px; text-align: center; cursor: pointer; }
 .hk-key[data-recording] { border-color: var(--soft); color: var(--muted); }
 .hk .status { margin-top: 8px; min-height: 0; }
+
+.im-chips { margin-bottom: 14px; }
+.im-list { display: flex; flex-direction: column; }
+.im-row { padding: 18px 0 22px; border-top: 1px solid var(--line2); }
+.im-row:first-child { border-top: 0; padding-top: 0; }
+.im-head { display: flex; align-items: baseline; gap: 12px; }
+.im-head h3 { margin: 0; font: 750 20px/1.1 var(--display); color: var(--fg); }
+.im-when { color: var(--muted); font-size: 13px; }
+.im-changes { list-style: none; margin: 8px 0 14px; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--fg); }
+.im-changes li::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--s-0); }
+.im-changes li[data-kind="gear"]::before { background: var(--s-1); }
+.im-changes li[data-kind="enchant"]::before { background: var(--s-4); }
+.im-changes li[data-kind="talents"]::before { background: var(--s-2); }
+.im-changes li[data-kind="legacy"]::before { background: var(--s-3); }
+.im-changes li.im-more { color: var(--muted); }
+.im-changes li.im-more::before { display: none; }
+.im-table small { display: block; margin-top: 2px; font-size: 11.5px; font-weight: 400; color: var(--muted); }
+.im-table td.num { vertical-align: top; }
+.im-cell.im-dim { color: var(--muted); }
+.im-cell.im-dim, .im-cell.im-dim small { opacity: 0.55; }
+.im-few { color: var(--muted); font-size: 13px; }
+.im-pct { font-weight: 700; color: var(--text); }
+.im-pct.im-up { color: var(--s-2); }
+.im-pct.im-down { color: var(--accent); }
+.im-scrub { position: relative; margin: 6px 0 26px; }
+.im-scrub input[type="range"] { width: 100%; accent-color: var(--accent); }
+.im-pick { display: block; margin-bottom: 6px; font: 750 20px/1.1 var(--display); color: var(--fg); }
+.im-ticks { position: relative; height: 20px; margin: 0 8px; }
+.im-tick { position: absolute; top: 2px; transform: translateX(-50%); font-size: 12px; color: var(--muted); }
+.im-moment-head { display: flex; align-items: baseline; gap: 14px; }
+.im-sec { margin-top: 24px; min-width: 0; }
+.im-sec h3 { margin: 0 0 10px; font: 750 18px/1.1 var(--display); color: var(--fg); }
+.im-gear td.im-extra { color: var(--muted); white-space: normal; }
+.im-snap { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 0 28px; margin: 0; }
+.im-snap > div { padding: 7px 0; border-bottom: 1px solid var(--line); }
+.im-snap dt { font-size: 13px; color: var(--muted); }
+.im-snap dd { margin: 2px 0 0; font-size: 16px; color: var(--fg); }
+.im-build { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px 44px; }
+.im-spec { flex: 0 0 100%; color: var(--muted); font-size: 14px; }
+.im-tab { min-width: 220px; }
+.im-tab h4 { margin: 0 0 6px; font: 750 15px/1.2 var(--display); color: var(--fg); }
+.im-tab h4 small { margin-left: 8px; font: 400 12.5px/1 var(--body); color: var(--muted); }
+.im-tab ul { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+.im-tab li { display: flex; justify-content: space-between; gap: 18px; padding: 3px 0; border-bottom: 1px solid var(--line); color: var(--text); }
+.im-tab li span { color: var(--muted); }
+.im-tab li.im-none { color: var(--muted); }
