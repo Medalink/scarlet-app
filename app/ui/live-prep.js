@@ -1,5 +1,5 @@
-// What the live Survey renderer (live.js) computes from a decoded detail file (detail.js) before anything is
-// uploaded. Pure arrays in and out, no GL, so it also runs in Node. Positions are in ground cells: column c runs
+// What the live Survey renderer (live.js) needs from a decoded detail file (detail.js) before anything is
+// uploaded; live-job.js runs it in the live Worker. Pure arrays in and out, no GL, so it also runs in Node. Positions are in ground cells: column c runs
 // east and row r runs south from the ground grid's first node, the way detail.js stores the grids.
 
 const DEPTH_STEP = 1 / 64;
@@ -90,7 +90,7 @@ export function signedDepth(ground, water) {
   return out;
 }
 
-/** The land tone range, in yards: the 1st and 99.7th percentile of the heights of the dry cells. */
+/** The land tone range, in yards: the 1st and 99.7th percentile of the heights of the dry cells, a yard apart on flat land. */
 export function toneRange(ground, water) {
   const counts = new Uint32Array(65536);
   let total = 0;
@@ -114,7 +114,9 @@ export function toneRange(ground, water) {
     return v;
   };
   const height = (v) => ground.base + v * ground.scale;
-  return { lo: height(at(1)), hi: height(at(99.7)) };
+  const lo = height(at(1));
+  const hi = height(at(99.7));
+  return { lo, hi: hi > lo ? hi : lo + 1 };
 }
 
 function roofTops(buildings, ground) {

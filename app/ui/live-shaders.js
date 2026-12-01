@@ -22,10 +22,10 @@ uniform vec3 uBlurGrid;
 uniform vec3 uLods;
 uniform int uTop;
 uniform float uFine;
+uniform float uEmph;
 
 const vec3 LAND = vec3(0.95, 0.98, 1.07);
 const vec3 LINE = vec3(0.86, 0.89, 0.96);
-const vec3 WALL = vec3(0.78, 0.82, 0.92);
 const vec3 DEEP = vec3(0.022, 0.044, 0.066);
 const vec3 SHALLOW = vec3(0.05, 0.135, 0.175);
 const vec3 SHORE = vec3(0.34, 0.6, 0.68);
@@ -117,11 +117,22 @@ vec3 landTone(float h, vec2 g, vec3 calm, vec2 around, float cover) {
   lum += cover * (0.055 + 0.075 * clamp((h - around.y) / 22.0, -1.0, 1.0));
   lum = clamp(lum, 0.03, 0.75);
   float cs = length(calm.yz);
-  float minor = contourLine(calm.x, cs, 10.0, 0.9) * (1.0 - 0.85 * cover) * 0.2;
-  float major = contourLine(calm.x, cs, 50.0, 1.5) * (1.0 - 0.6 * cover) * 0.5;
-  float fine = contourLine(calm.x, cs, 2.0, 0.8) * (1.0 - 0.85 * cover) * 0.14 * uFine;
-  float a = max(max(minor, major), fine);
-  return mix(lum * LAND, LINE, a);
+  float em = uEmph;
+  float keep = 1.0 - 0.85 * cover;
+  float keepMajor = 1.0 - 0.6 * cover;
+  float casing = 1.4 + 1.4 * em;
+  float aMinor = (0.2 + 0.16 * em) * keep;
+  float aMajor = (0.5 + 0.35 * em) * keepMajor;
+  float aFine = (0.14 + 0.34 * em) * keep * uFine;
+  float minor = contourLine(calm.x, cs, 10.0, 0.9 + 0.5 * em) * aMinor;
+  float major = contourLine(calm.x, cs, 50.0, 1.5 + 1.0 * em) * aMajor;
+  float fine = contourLine(calm.x, cs, 2.0, 0.8 + 0.5 * em) * aFine;
+  float dark = max(
+    contourLine(calm.x, cs, 50.0, 1.5 + 1.0 * em + casing) * keepMajor * 0.7,
+    contourLine(calm.x, cs, 10.0, 0.9 + 0.5 * em + casing) * keep * 0.4) * em;
+  vec3 c = lum * LAND;
+  c = mix(c, c * 0.22, dark);
+  return mix(c, LINE, max(max(minor, major), fine));
 }
 `;
 
@@ -159,7 +170,8 @@ void main() {
       float slope = max(length(d.yz), 1e-5);
       float dist = depth / (slope * uYards);
       wet = clamp(0.5 + dist, 0.0, 1.0);
-      shore = 0.47 * exp(-0.5 * dist * dist / 2.25);
+      float sharp = 1.0 + 1.0 * uEmph;
+      shore = max((0.47 - 0.17 * uEmph) * exp(-0.5 * dist * dist / 2.25), clamp(sharp * 0.5 + 0.5 - abs(dist), 0.0, 1.0) * (0.5 + 0.4 * uEmph) * uEmph);
       float depthTone = pow(clamp(depth / 26.0, 0.0, 1.0), 0.7);
       vec3 sea = mix(SHALLOW, DEEP, depthTone);
       float bath = contourLine(depth, slope, 5.0, 0.9) * (depth > 1.0 && depth < 29.0 ? 1.0 : 0.0);
@@ -210,6 +222,7 @@ uniform vec4 uView;
 uniform vec2 uCanvas;
 uniform vec2 uRange;
 uniform float uHalf;
+uniform float uEmph;
 layout(location = 0) in vec3 aFrom;
 layout(location = 1) in vec3 aTo;
 out vec3 vPos;
@@ -227,7 +240,7 @@ void main() {
   vec2 dir = along / len;
   vec2 normal = vec2(-dir.y, dir.x);
   vec3 at = mix(a, b, end);
-  vec2 p = mix(pa, pb, end) + normal * side * (uHalf + 1.0) + dir * (end * 2.0 - 1.0) * (uHalf * 0.5);
+  vec2 p = mix(pa, pb, end) + normal * side * (uHalf + 1.0) + dir * (end * 2.0 - 1.0) * uHalf * (0.5 + 0.5 * uEmph);
   float zn = (at.z + 0.08 - uRange.x) / (uRange.y - uRange.x);
   gl_Position = vec4(p.x / uCanvas.x * 2.0 - 1.0, 1.0 - p.y / uCanvas.y * 2.0, 1.0 - 2.0 * zn, 1.0);
   vPos = at;
@@ -237,12 +250,14 @@ void main() {
 in vec3 vPos;
 in float vAcross;
 uniform float uHalf;
+uniform vec4 uTint;
 out vec4 colour;
 
 void main() {
   vec3 ground = terrain(vPos.xy, uLods.y);
-  float drop = clamp((vPos.z - ground.x - 4.0) / 3.0, 0.0, 1.0);
+  float rise = vPos.z - ground.x;
+  float drop = mix(clamp((rise - 4.0) / 3.0, 0.0, 1.0), 0.65 + 0.35 * clamp((rise - 2.0) / 4.0, 0.0, 1.0), uEmph);
   float cover = clamp(uHalf + 0.5 - abs(vAcross), 0.0, 1.0);
-  colour = vec4(WALL, 0.3 * drop * cover);
+  colour = vec4(uTint.rgb, uTint.a * drop * cover);
 }`,
 };

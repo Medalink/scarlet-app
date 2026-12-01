@@ -3482,7 +3482,7 @@ const CHECKS = [
   },
   {
     lane: "app",
-    name: "with live_map on the Map view draws a map's detail file live, sharp at 16x and under the paths, and draws the sheet as before with the setting off, the file absent, the file corrupt or the context lost",
+    name: "with live_map on the Map view opens a map's detail file in a Worker and draws it live, sharp at 16x and under the paths, and draws the sheet as before with the setting off, the file absent, the file corrupt, the context lost or the Worker failing",
     async run(ctx) {
       const s = ctx.site.live;
       fs.mkdirSync(s.home, { recursive: true });
@@ -3750,48 +3750,74 @@ const CHECKS = [
       }
       if (Math.abs(widths["64x"].median - widths["4x"].median) > 1) throw mismatch("a contour line's width from 4x to 64x", "within 1 device pixel", `${widths["4x"].median.toFixed(2)} then ${widths["64x"].median.toFixed(2)}`);
 
+      const hold = `(() => {
+        const Real = window.Worker;
+        window.__workers = 0;
+        window.__posts = [];
+        window.Worker = class extends Real {
+          constructor(...args) {
+            window.__workers++;
+            super(...args);
+          }
+        };
+        const post = Real.prototype.postMessage;
+        const waiting = [];
+        let open = false;
+        Real.prototype.postMessage = function (message, transfer) {
+          window.__posts.push(message.cancel ? "cancel" : "job");
+          if (open) return post.call(this, message, transfer);
+          waiting.push([this, message, transfer]);
+        };
+        window.__hold = () => { open = false; };
+        window.__release = () => {
+          open = true;
+          for (const [worker, message, transfer] of waiting.splice(0)) post.call(worker, message, transfer);
+        };
+        const held = new Set();
+        let made = 0, dropped = 0;
+        const proto = WebGL2RenderingContext.prototype, make = proto.createTexture, drop = proto.deleteTexture;
+        proto.createTexture = function () { const t = make.apply(this, arguments); held.add(t); made++; return t; };
+        proto.deleteTexture = function (t) { if (t) { held.delete(t); dropped++; } return drop.apply(this, arguments); };
+        window.__textures = () => ({ held: held.size, made, dropped });
+        window.__jobs = () => window.__posts.filter((p) => p === "job").length;
+        let pieces = 0, largest = 0, run = 0, longestRun = 0, turnAsked = false;
+        const turn = new MessageChannel();
+        turn.port1.onmessage = () => { run = 0; turnAsked = false; };
+        const slowed = (real, bytesAt) => function () {
+          pieces++;
+          largest = Math.max(largest, arguments[bytesAt].byteLength);
+          longestRun = Math.max(longestRun, ++run);
+          if (!turnAsked) { turnAsked = true; turn.port2.postMessage(null); }
+          const until = performance.now() + 1;
+          while (performance.now() < until);
+          return real.apply(this, arguments);
+        };
+        proto.texSubImage2D = slowed(proto.texSubImage2D, 8);
+        proto.bufferSubData = slowed(proto.bufferSubData, 2);
+        window.__uploads = () => ({ pieces, largest, longestRun });
+      })()`;
       setting(true);
       const gated = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
       try {
         await booted(gated);
         await selectCharacter(gated, TESTA);
-        await gated.evaluate(`(() => {
-          window.__streams = 0;
-          const gate = new Promise((go) => { window.__release = go; });
-          const Real = window.DecompressionStream;
-          window.DecompressionStream = class {
-            constructor(format) {
-              window.__streams++;
-              const inner = new Real(format);
-              const writer = inner.writable.getWriter();
-              this.readable = inner.readable;
-              this.writable = new WritableStream({
-                async write(chunk) { await gate; await writer.write(chunk); },
-                async close() { await gate; await writer.close(); },
-                abort: (reason) => writer.abort(reason),
-              });
-            }
-          };
-          const held = new Set();
-          let dropped = 0;
-          const proto = WebGL2RenderingContext.prototype, make = proto.createTexture, drop = proto.deleteTexture;
-          proto.createTexture = function () { const t = make.apply(this, arguments); held.add(t); return t; };
-          proto.deleteTexture = function (t) { if (t) { held.delete(t); dropped++; } return drop.apply(this, arguments); };
-          window.__textures = () => ({ held: held.size, dropped });
-        })()`);
+        await gated.evaluate(hold);
         await open(gated, "map", /Elwynn Forest 2m 9s Westfall 2m 4s/);
         await gated.until(`${covered} > 0.5`, "the Map view draws art over most of its canvas", 15000);
-        await gated.until(`window.__streams >= 4`, "the detail file's four streams opened and held back", 15000);
-        expectEqual("the detail streams held back while the first open waits (four to a file)", await gated.evaluate(`window.__streams`), 4);
-        expectEqual("the live marker while the detail file is still being read", await gated.evaluate(marker), null);
+        await gated.until(`window.__jobs() >= 1`, "the detail file handed to the worker and held back", 15000);
+        expectEqual("the files handed to the worker while the first open waits", await gated.evaluate(`window.__jobs()`), 1);
+        expectEqual("the workers made for the first open", await gated.evaluate(`window.__workers`), 1);
+        expectEqual("the live marker while the worker has not answered", await gated.evaluate(marker), null);
         await gated.evaluate(`window.dispatchEvent(new Event("hashchange"))`);
         await gated.until(`document.querySelector("#body").dataset.ready === "1"`, "the Map view drawn again", 15000);
         await sleep(1000);
-        expectEqual("the detail streams after the Map view was drawn again meanwhile, one open shared", await gated.evaluate(`window.__streams`), 4);
+        expectEqual("the files handed to the worker after the Map view was drawn again meanwhile, one open shared", await gated.evaluate(`window.__jobs()`), 1);
         await gated.evaluate(`window.__release()`);
         await gated.until(`${marker} === "live"`, "the Map view drawn again during the open draws live when it lands, with no input", 20000);
         const held = await gated.evaluate(`window.__textures()`);
         if (held.held < 3) throw mismatch("the textures the live Map view holds", "3 or more", JSON.stringify(held));
+        const uploads = await gated.evaluate(`window.__uploads()`);
+        if (uploads.pieces < 20 || uploads.largest > 262144 || uploads.longestRun > 6) throw mismatch("the GPU uploads of one map, each slowed to a millisecond", "20 or more pieces, none over 262144 bytes, at most 6 before the page gets a turn", JSON.stringify(uploads));
         await gated.evaluate(`window.dispatchEvent(new Event("hashchange"))`);
         await gated.until(`document.querySelector("#body").dataset.ready === "1"`, "the Map view drawn again", 15000);
         await sleep(1000);
@@ -3803,7 +3829,23 @@ const CHECKS = [
         expectEqual("the live marker on a map with no detail file", await gated.evaluate(marker), null);
         await gated.evaluate(`[...document.querySelectorAll("#body .map-item")].find((b) => b.textContent.includes("Elwynn")).click()`);
         await gated.until(`${marker} === "live"`, "the map drawn live again on moving back to it", 20000);
-        expectEqual("the detail streams after moving away and back, one more open", await gated.evaluate(`window.__streams`), 8);
+        expectEqual("the files handed to the worker after moving away and back, one more open", await gated.evaluate(`window.__jobs()`), 2);
+        expectEqual("the workers made after moving away and back, the first one reused", await gated.evaluate(`window.__workers`), 1);
+
+        await gated.evaluate(`window.__hold()`);
+        await gated.evaluate(`[...document.querySelectorAll("#body .map-item")].find((b) => b.textContent.includes("Westfall")).click()`);
+        await gated.until(`window.__textures().held === 0`, "the live map's textures released on moving to another map", 10000);
+        await gated.evaluate(`[...document.querySelectorAll("#body .map-item")].find((b) => b.textContent.includes("Elwynn")).click()`);
+        await gated.until(`window.__jobs() >= 3`, "the file handed to the worker for a third open", 15000);
+        const madeBefore = (await gated.evaluate(`window.__textures()`)).made;
+        await gated.evaluate(`[...document.querySelectorAll("#body .map-item")].find((b) => b.textContent.includes("Westfall")).click()`);
+        await gated.until(`window.__posts.at(-1) === "cancel"`, "the worker told to stop the open of a map that is no longer shown", 10000);
+        await gated.evaluate(`window.__release()`);
+        await sleep(2500);
+        expectEqual("the textures made for an open cancelled before the worker began", (await gated.evaluate(`window.__textures()`)).made, madeBefore);
+        expectEqual("the live marker after the open of the map shown before was cancelled", await gated.evaluate(marker), null);
+        await gated.evaluate(`[...document.querySelectorAll("#body .map-item")].find((b) => b.textContent.includes("Elwynn")).click()`);
+        await gated.until(`${marker} === "live"`, "the map drawn live after a cancelled open", 20000);
 
         await gated.evaluate(`location.hash = "#sessions"`);
         await gated.until(`window.__textures().held === 0`, "the live map's textures released on leaving the Map view", 10000);
@@ -3812,6 +3854,29 @@ const CHECKS = [
         expectEqual("exceptions, console errors and failed requests of the held-back open", gated.problems, []);
       } finally {
         if ((await gated.close()) === 3) ctx.breach = true;
+      }
+
+      for (const [what, hook, tried] of [
+        ["a Worker that cannot be made", `window.__tried = 0; window.Worker = class { constructor() { window.__tried++; throw new Error("no workers here"); } };`, `window.__tried`],
+        ["a Worker that fails on its first file", `window.__tried = 0; const post = Worker.prototype.postMessage; Worker.prototype.postMessage = function (message, transfer) { if (message.bytes) { window.__tried++; queueMicrotask(() => this.dispatchEvent(new ErrorEvent("error", { message: "boom" }))); return; } return post.call(this, message, transfer); };`, `window.__tried`],
+      ]) {
+        setting(true);
+        const broken = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+        try {
+          await booted(broken);
+          await selectCharacter(broken, TESTA);
+          await broken.evaluate(`(() => { ${hook} })()`);
+          await open(broken, "map", /Elwynn Forest 2m 9s Westfall 2m 4s/);
+          await broken.until(`${covered} > 0.5`, "the Map view draws art over most of its canvas", 15000);
+          await broken.until(`${tried} >= 1`, `the Map view tried ${what}`, 15000);
+          await sleep(1500);
+          expectEqual(`the live marker with ${what}`, await broken.evaluate(marker), null);
+          const sheetOnly = await broken.evaluate(blocks);
+          if (meanDiff(off, sheetOnly) > 1) throw mismatch(`the Map view with ${what} against the sheet`, "the same sheet", `mean difference ${meanDiff(off, sheetOnly).toFixed(2)}`);
+          expectEqual(`exceptions, console errors and failed requests with ${what}`, broken.problems, []);
+        } finally {
+          if ((await broken.close()) === 3) ctx.breach = true;
+        }
       }
 
       fs.rmSync(file);

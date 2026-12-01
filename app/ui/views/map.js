@@ -39,6 +39,9 @@ let replayOn = false, replayMap = null, lastBody = null;
 let onScreen = null;
 
 function releaseLive(found) {
+  found.abort?.abort();
+  found.abort = undefined;
+  found.opening = null;
   if (found.live) {
     closeLive(found.live);
     found.live = undefined;
@@ -53,12 +56,20 @@ function adopt(found) {
 
 function startLive(found, map) {
   if (found.live !== undefined) return Promise.resolve();
-  found.opening ??= openLive(map).then((handle) => {
-    found.opening = null;
-    if (found.evicted || onScreen !== found) {
-      if (handle) closeLive(handle);
-    } else found.live = handle;
-  });
+  if (!found.opening) {
+    const abort = new AbortController();
+    const opening = openLive(map, abort.signal).then((handle) => {
+      if (found.opening === opening) {
+        found.opening = null;
+        found.abort = undefined;
+      }
+      if (found.evicted || onScreen !== found || abort.signal.aborted) {
+        if (handle) closeLive(handle);
+      } else found.live = handle;
+    });
+    found.opening = opening;
+    found.abort = abort;
+  }
   return found.opening;
 }
 
