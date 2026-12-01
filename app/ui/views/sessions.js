@@ -1,7 +1,8 @@
 // Sessions: one card for each session of the chosen kind, newest first. A card opens the recap of its time range.
 
 import { invoke, el, elText, state, sessionBand, wireTips, dayHeading, clockTime, dayTime } from "../lib.js";
-import { renderRecaps, sheetArt } from "./recap.js";
+import { renderRecaps } from "./recap.js";
+import { sheetArt } from "./mapart.js";
 import { linkPrompt } from "../link.js";
 
 const PAGE = 40;

@@ -3,7 +3,7 @@
 
 import { invoke, el, elText, state, num, money, dur } from "../lib.js";
 import { routeCard } from "../components.js";
-import { sheetArt } from "./recap.js";
+import { sheetArt } from "./mapart.js";
 import { closestFor } from "./feats.js";
 
 const KIND = { zone: "Zone", dungeon: "Dungeon", gathering: "Gathering" };

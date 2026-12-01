@@ -6,6 +6,7 @@ import { invoke, el, elText, displayName, makeSwitch, setSwitch, shortDay, clock
 import { CLASS_COLOR } from "./tiers.js";
 import { crest } from "./featcard.js";
 import { aroundRect } from "./around.js";
+import { routeArt } from "./views/mapart.js";
 
 export const CARD_WIDTH = 1200;
 export const CARD_HEIGHT = 675;
@@ -50,8 +51,7 @@ async function bytesImage(raw, type) {
 }
 
 async function mapArt(map) {
-  const { sheetArt } = await import("./views/recap.js");
-  const found = await sheetArt(map).catch(() => null);
+  const found = await routeArt(map);
   if (!found) return null;
   const [sheet, around] = await Promise.all([loadImage(found.href), found.around ? loadImage(found.around) : null]);
   return sheet ? { sheet, around } : null;

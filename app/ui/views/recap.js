@@ -7,7 +7,7 @@ import { BY_KEY } from "../feats-catalog.js";
 import { GLYPHS, TIER_NAMES, svg } from "../glyphs.js";
 import { crest, tierChip, countText, amount } from "../featcard.js";
 import { webState } from "../link.js";
-import { surveyArt, restyle } from "./mapart.js";
+import { routeArt } from "./mapart.js";
 import { counted, play } from "../motion.js";
 import { momentsOf, claimShots, momentCard, thumbnail, momentName, lightbox } from "../shots.js";
 import { shareButton } from "../sharecard.js";
@@ -127,47 +127,6 @@ function head(recap, paces, run, nav, onAll, onWeb, shots) {
   box.append(text, actions);
   return box;
 }
-
-const dataAddress = (blob) =>
-  new Promise((done) => {
-    const reader = new FileReader();
-    reader.onload = () => done(reader.result);
-    reader.onerror = () => done(null);
-    reader.readAsDataURL(blob);
-  });
-
-const SHEETS_KEPT = 4;
-const sheets = new Map();
-
-/**
- * What a route card draws a map from: `{ href, around, dark }`, the address of the map's sheet, the address of the sheet
- * of the land around it (null when the map has none) and whether the sheet is the shipped dark one; or null when no
- * source has the map.
- */
-export async function sheetArt(map) {
-  const status = await invoke("map_art_status").catch(() => ({ art: "dark", installed: false }));
-  const found = await surveyArt(map, status.art === "openmap" && status.installed, { around: true });
-  if (!found) return null;
-  if (found.source === "dark") {
-    const [href, around] = await Promise.all([
-      dataAddress(new Blob([found.raw], { type: "image/webp" })),
-      found.around ? dataAddress(new Blob([found.around], { type: "image/webp" })) : null,
-    ]);
-    return href ? { href, around, dark: true } : null;
-  }
-  const { sheet } = await restyle(found.raw, found.source, map);
-  const blob = await new Promise((done) => sheet.toBlob(done, "image/webp", 0.9));
-  const href = blob ? await dataAddress(blob) : null;
-  return href ? { href, around: null, dark: false } : null;
-}
-
-const routeArt = (map) => {
-  if (!sheets.has(map)) {
-    sheets.set(map, sheetArt(map).catch(() => null));
-    while (sheets.size > SHEETS_KEPT) sheets.delete(sheets.keys().next().value);
-  }
-  return sheets.get(map);
-};
 
 function routePanel(recap) {
   if (!recap.route) return null;
