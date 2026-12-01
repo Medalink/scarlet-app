@@ -1,0 +1,377 @@
+//! The Play Journey view's data: one character's whole trail as a few thousand points per map in order, and the
+//! stops it pauses on (level-ups, deaths, boss kills, epic items, pins), each with the screenshot `shots` matched.
+
+use crate::commands::{blocking, map_name, with_store};
+use crate::digest::field;
+use crate::digest_book::killer;
+use crate::shots::{Moment, moments_in};
+use crate::store::{Row, Store};
+use scarlet::events::name_key;
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use tauri::AppHandle;
+
+const POINT_BUDGET: usize = 3_000;
+const MAP_SPAN: i64 = 10_000;
+const GAP_MS: i64 = 600_000;
+const HERE_MS: i64 = 600_000;
+const SAME_DEATH_MS: i64 = 3_000;
+const SHOT_NEAR_MS: i64 = 15_000;
+const EPIC: u8 = 4;
+const FIRST_STEP: i64 = 10;
+const LAST_STEP: i64 = MAP_SPAN;
+
+/// A run of path points on one map. `t`, `x` and `y` run in step; `x` and `y` are map coordinates times 10000.
+#[derive(Serialize)]
+pub struct Segment {
+    map: u32,
+    zone: String,
+    t: Vec<i64>,
+    x: Vec<u16>,
+    y: Vec<u16>,
+    /// The indexes (past the first) where the pen lifts: the character was away for ten minutes or more.
+    breaks: Vec<u32>,
+}
+
+/// A moment the journey pauses on. `moment` is the screenshot code (`lv`, `de`, `bk`, `ep`, `pn`); `map`, `x` and
+/// `y` are null when the line gave no place and none was recorded just before it; `file` when no picture matched.
+#[derive(Serialize)]
+pub struct Stop {
+    ms: i64,
+    moment: &'static str,
+    label: String,
+    map: Option<u32>,
+    x: Option<u16>,
+    y: Option<u16>,
+    file: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Journey {
+    name: String,
+    class_file: String,
+    segments: Vec<Segment>,
+    stops: Vec<Stop>,
+    /// The level the character had from each time on, from its session starts and level-ups.
+    levels: Vec<(i64, u32)>,
+}
+
+struct Point {
+    ms: i64,
+    map: u32,
+    x: u16,
+    y: u16,
+}
+
+fn int(f: &[String], i: usize) -> Option<i64> {
+    f.get(i)?.trim().parse().ok()
+}
+
+fn coord(v: i64) -> u16 {
+    u16::try_from(v.clamp(0, MAP_SPAN)).unwrap_or(0)
+}
+
+fn points_of(st: &Store, ch: u32) -> Vec<Point> {
+    st.paths
+        .iter()
+        .filter(|r| r.ch == ch)
+        .filter_map(|r| {
+            Some(Point {
+                ms: r.ms,
+                map: u32::try_from(int(&r.fields, 0)?).ok()?,
+                x: coord(int(&r.fields, 1)?),
+                y: coord(int(&r.fields, 2)?),
+            })
+        })
+        .collect()
+}
+
+fn segments_of(st: &Store, points: &[Point]) -> Vec<Segment> {
+    let mut out: Vec<Segment> = Vec::new();
+    let mut prev_ms = 0;
+    for p in points {
+        if out.last().is_none_or(|s| s.map != p.map) {
+            out.push(Segment {
+                map: p.map,
+                zone: map_name(st, p.map),
+                t: Vec::new(),
+                x: Vec::new(),
+                y: Vec::new(),
+                breaks: Vec::new(),
+            });
+        } else if p.ms - prev_ms > GAP_MS
+            && let Some(s) = out.last_mut()
+        {
+            s.breaks.push(u32::try_from(s.t.len()).unwrap_or(u32::MAX));
+        }
+        prev_ms = p.ms;
+        if let Some(s) = out.last_mut() {
+            s.t.push(p.ms);
+            s.x.push(p.x);
+            s.y.push(p.y);
+        }
+    }
+    out
+}
+
+fn thinned(s: &Segment, step: i64) -> Segment {
+    let opens: HashSet<usize> = s.breaks.iter().map(|&b| b as usize).collect();
+    let mut keep: Vec<usize> = Vec::new();
+    let mut breaks = Vec::new();
+    for i in 0..s.t.len() {
+        let starts = i == 0 || opens.contains(&i);
+        let ends = i + 1 == s.t.len() || opens.contains(&(i + 1));
+        let far = keep.last().is_none_or(|&k| {
+            let dx = i64::from(s.x[i]) - i64::from(s.x[k]);
+            let dy = i64::from(s.y[i]) - i64::from(s.y[k]);
+            dx * dx + dy * dy >= step * step
+        });
+        if starts || ends || far {
+            if starts && i > 0 {
+                breaks.push(u32::try_from(keep.len()).unwrap_or(u32::MAX));
+            }
+            keep.push(i);
+        }
+    }
+    Segment {
+        map: s.map,
+        zone: s.zone.clone(),
+        t: keep.iter().map(|&i| s.t[i]).collect(),
+        x: keep.iter().map(|&i| s.x[i]).collect(),
+        y: keep.iter().map(|&i| s.y[i]).collect(),
+        breaks,
+    }
+}
+
+fn decimate(segments: Vec<Segment>) -> Vec<Segment> {
+    let mut step = FIRST_STEP;
+    loop {
+        let thin: Vec<Segment> = segments.iter().map(|s| thinned(s, step)).collect();
+        let total: usize = thin.iter().map(|s| s.t.len()).sum();
+        if total <= POINT_BUDGET || step >= LAST_STEP {
+            return thin;
+        }
+        step = step * 3 / 2 + 1;
+    }
+}
+
+struct Walker<'a> {
+    points: &'a [Point],
+    seen: usize,
+    floor: i64,
+}
+
+impl Walker<'_> {
+    fn at(&mut self, ms: i64) -> Option<&Point> {
+        while self.points.get(self.seen).is_some_and(|p| p.ms <= ms) {
+            self.seen += 1;
+        }
+        self.points
+            .get(self.seen.checked_sub(1)?)
+            .filter(|p| p.ms >= self.floor && ms - p.ms <= HERE_MS)
+    }
+}
+
+fn stop(ms: i64, moment: &'static str, label: String, at: Option<&Point>) -> Stop {
+    Stop {
+        ms,
+        moment,
+        label,
+        map: at.map(|p| p.map),
+        x: at.map(|p| p.x),
+        y: at.map(|p| p.y),
+        file: None,
+    }
+}
+
+fn item_name(st: &Store, id: i64) -> String {
+    st.names
+        .get(&name_key('i', &id.to_string()))
+        .cloned()
+        .unwrap_or_else(|| format!("Item {id}"))
+}
+
+struct Cursor {
+    stops: Vec<Stop>,
+    levels: Vec<(i64, u32)>,
+    quality: HashMap<i64, u8>,
+    unsure: Vec<(i64, Stop)>,
+    last_death: Option<usize>,
+}
+
+impl Cursor {
+    fn level(&mut self, ms: i64, level: Option<i64>) {
+        if let Some(l) = level.and_then(|l| u32::try_from(l).ok())
+            && self.levels.last().is_none_or(|last| last.1 != l)
+        {
+            self.levels.push((ms, l));
+        }
+    }
+
+    fn death_of(&mut self, ms: i64) -> Option<&mut Stop> {
+        let i = self.last_death?;
+        let stop = self.stops.get_mut(i)?;
+        (ms - stop.ms <= SAME_DEATH_MS).then_some(stop)
+    }
+}
+
+fn events(st: &Store, ch: u32, points: &[Point]) -> Cursor {
+    let mut cur = Cursor {
+        stops: Vec::new(),
+        levels: Vec::new(),
+        quality: HashMap::new(),
+        unsure: Vec::new(),
+        last_death: None,
+    };
+    let mut walker = Walker {
+        points,
+        seen: 0,
+        floor: i64::MIN,
+    };
+    let mut last_death_ms: Option<i64> = None;
+    for r in st.events.iter().filter(|r| r.ch == ch) {
+        match r.code.as_str() {
+            "S" => {
+                walker.floor = r.ms;
+                cur.level(r.ms, int(&r.fields, 3));
+            }
+            "L" => {
+                cur.level(r.ms, int(&r.fields, 0));
+                let label = int(&r.fields, 0).map_or("Level up".into(), |l| format!("Level {l}"));
+                cur.stops.push(stop(r.ms, "lv", label, walker.at(r.ms)));
+            }
+            "B" => {
+                let label = field(&r.fields, 1);
+                let label = if label.is_empty() { "Boss" } else { label };
+                cur.stops
+                    .push(stop(r.ms, "bk", label.to_string(), walker.at(r.ms)));
+            }
+            "D" if last_death_ms.is_none_or(|d| r.ms - d > SAME_DEATH_MS) => {
+                last_death_ms = Some(r.ms);
+                cur.last_death = Some(cur.stops.len());
+                cur.stops
+                    .push(stop(r.ms, "de", "Died".into(), walker.at(r.ms)));
+            }
+            "DL" => {
+                if let (Some(map), Some(x), Some(y)) = (
+                    int(&r.fields, 0).and_then(|m| u32::try_from(m).ok()),
+                    int(&r.fields, 1),
+                    int(&r.fields, 2),
+                ) && let Some(s) = cur.death_of(r.ms)
+                {
+                    s.map = Some(map);
+                    s.x = Some(coord(x));
+                    s.y = Some(coord(y));
+                }
+            }
+            "DR" if field(&r.fields, 4) == "1" => {
+                let by = killer(st, &r.fields).map(|k| k.name);
+                if let (Some(by), Some(s)) = (by, cur.death_of(r.ms)) {
+                    s.label = format!("Killed by {by}");
+                }
+            }
+            "IQ" => {
+                if let (Some(id), Some(q)) = (int(&r.fields, 0), int(&r.fields, 1)) {
+                    cur.quality.insert(id, u8::try_from(q).unwrap_or(0));
+                }
+            }
+            "O" => {
+                let Some(id) = int(&r.fields, 0) else {
+                    continue;
+                };
+                match cur.quality.get(&id) {
+                    Some(&q) if q >= EPIC => {
+                        cur.stops
+                            .push(stop(r.ms, "ep", item_name(st, id), walker.at(r.ms)));
+                    }
+                    Some(_) => {}
+                    None => {
+                        let held = stop(r.ms, "ep", String::new(), walker.at(r.ms));
+                        cur.unsure.push((id, held));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    cur
+}
+
+fn claim(stops: &mut [Stop], shots: &[Moment]) {
+    let mut pairs: Vec<(i64, usize, usize)> = Vec::new();
+    for (i, s) in stops.iter().enumerate().filter(|(_, s)| s.moment != "pn") {
+        for (j, m) in shots.iter().enumerate() {
+            let gap = (m.ms - s.ms).abs();
+            if m.kind == "shot" && m.file.is_some() && m.moment == s.moment && gap <= SHOT_NEAR_MS {
+                pairs.push((gap, i, j));
+            }
+        }
+    }
+    pairs.sort_unstable();
+    let mut taken = vec![false; shots.len()];
+    for (_, i, j) in pairs {
+        if let (Some(s), Some(m), Some(t)) = (stops.get_mut(i), shots.get(j), taken.get_mut(j))
+            && s.file.is_none()
+            && !*t
+        {
+            s.file.clone_from(&m.file);
+            *t = true;
+        }
+    }
+}
+
+fn pins(shots: &[Moment]) -> impl Iterator<Item = Stop> + '_ {
+    shots.iter().filter(|m| m.kind == "pin").map(|m| Stop {
+        ms: m.ms,
+        moment: "pn",
+        label: m.note.clone().unwrap_or_else(|| "Pinned moment".into()),
+        map: m.map,
+        x: m.x.map(coord),
+        y: m.y.map(coord),
+        file: m.file.clone(),
+    })
+}
+
+fn class_file(st: &Store, ch: u32) -> String {
+    st.events
+        .iter()
+        .find(|r: &&Row| r.ch == ch && r.code == "S")
+        .map(|r| field(&r.fields, 1).to_string())
+        .unwrap_or_default()
+}
+
+fn build(app: &AppHandle, st: &Store, character: &str) -> Option<Journey> {
+    let ch = st.char_index(character)?;
+    let points = points_of(st, ch);
+    if points.is_empty() {
+        return None;
+    }
+    let mut cur = events(st, ch, &points);
+    for (id, mut held) in std::mem::take(&mut cur.unsure) {
+        if cur.quality.get(&id).is_some_and(|&q| q >= EPIC) {
+            held.label = item_name(st, id);
+            cur.stops.push(held);
+        }
+    }
+    let shots = moments_in(app, st, character);
+    cur.stops.extend(pins(&shots));
+    cur.stops.sort_by_key(|s| s.ms);
+    claim(&mut cur.stops, &shots);
+    if cur.levels.is_empty() {
+        cur.levels.push((points.first().map_or(0, |p| p.ms), 1));
+    }
+    Some(Journey {
+        name: st.chars.get(ch as usize)?.clone(),
+        class_file: class_file(st, ch),
+        segments: decimate(segments_of(st, &points)),
+        stops: cur.stops,
+        levels: cur.levels,
+    })
+}
+
+/// One character's journey: its path points in order as segments per map, decimated to about three thousand, and
+/// the stops with the screenshot each one matched; null when the character recorded no path.
+#[tauri::command]
+pub async fn journey(app: AppHandle, character: String) -> Option<Journey> {
+    blocking(move || with_store(&app, |st| build(&app, st, &character))).await
+}

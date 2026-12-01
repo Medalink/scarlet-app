@@ -5,6 +5,7 @@
 
 use crate::commands::{blocking, state, with_store};
 use crate::settings::Settings;
+use crate::store::Store;
 use chrono::{Duration, Local, NaiveDateTime, TimeZone};
 use scarlet::events::name_key;
 use serde::Serialize;
@@ -31,17 +32,17 @@ const DECODE_SLOTS: usize = 3;
 /// fields are null on a shot, and `file` is null when no screenshot file matched.
 #[derive(Serialize)]
 pub struct Moment {
-    ms: i64,
-    kind: &'static str,
-    moment: String,
-    file: Option<String>,
-    map: Option<u32>,
-    x: Option<i64>,
-    y: Option<i64>,
+    pub(crate) ms: i64,
+    pub(crate) kind: &'static str,
+    pub(crate) moment: String,
+    pub(crate) file: Option<String>,
+    pub(crate) map: Option<u32>,
+    pub(crate) x: Option<i64>,
+    pub(crate) y: Option<i64>,
     health: Option<u32>,
     target: Option<String>,
     target_health: Option<u32>,
-    note: Option<String>,
+    pub(crate) note: Option<String>,
 }
 
 fn digits(s: &str, n: usize) -> bool {
@@ -326,82 +327,80 @@ fn text(f: &[String], i: usize) -> Option<String> {
 }
 
 fn collect(
-    app: &AppHandle,
+    st: &Store,
     character: &str,
     from: Option<i64>,
     to: Option<i64>,
     index: &Index,
 ) -> Vec<Moment> {
-    with_store(app, |st| {
-        let Some(ch) = st.char_index(character) else {
-            return Vec::new();
-        };
-        let lo = from.unwrap_or(i64::MIN);
-        let hi = to.map_or(i64::MAX, |t| t.saturating_add(PIN_SHOT_MS));
-        let start = st.events.partition_point(|r| r.ms < lo);
-        let rows: Vec<_> = st.events[start..]
-            .iter()
-            .take_while(|r| r.ms <= hi)
-            .filter(|r| r.ch == ch && matches!(r.code.as_str(), "SS" | "PN"))
-            .collect();
-        let wants: Vec<Option<Want>> = rows
-            .iter()
-            .filter(|r| r.code == "SS")
-            .map(|r| want(r.fields.first().map_or("", String::as_str), r.ms))
-            .collect();
-        let mut files = match_files(index, &wants).into_iter();
-        let mut out: Vec<Moment> = Vec::new();
-        let mut open_pin: Option<usize> = None;
-        for r in rows {
-            if r.code == "PN" {
-                let f = &r.fields;
-                let target = text(f, 4)
-                    .filter(|id| id != "p")
-                    .and_then(|id| st.names.get(&name_key('n', &id)).cloned());
-                open_pin = Some(out.len());
-                out.push(Moment {
-                    ms: r.ms,
-                    kind: "pin",
-                    moment: "pn".into(),
-                    file: None,
-                    map: num(f, 0),
-                    x: num(f, 1),
-                    y: num(f, 2),
-                    health: num(f, 3),
-                    target,
-                    target_health: num(f, 5),
-                    note: text(f, 6),
-                });
-                continue;
-            }
-            let file = files.next().flatten();
-            let moment = r.fields.get(2).cloned().unwrap_or_default();
-            let pin = open_pin.filter(|&i| {
-                moment == "pn" && out[i].file.is_none() && r.ms - out[i].ms <= PIN_SHOT_MS
+    let Some(ch) = st.char_index(character) else {
+        return Vec::new();
+    };
+    let lo = from.unwrap_or(i64::MIN);
+    let hi = to.map_or(i64::MAX, |t| t.saturating_add(PIN_SHOT_MS));
+    let start = st.events.partition_point(|r| r.ms < lo);
+    let rows: Vec<_> = st.events[start..]
+        .iter()
+        .take_while(|r| r.ms <= hi)
+        .filter(|r| r.ch == ch && matches!(r.code.as_str(), "SS" | "PN"))
+        .collect();
+    let wants: Vec<Option<Want>> = rows
+        .iter()
+        .filter(|r| r.code == "SS")
+        .map(|r| want(r.fields.first().map_or("", String::as_str), r.ms))
+        .collect();
+    let mut files = match_files(index, &wants).into_iter();
+    let mut out: Vec<Moment> = Vec::new();
+    let mut open_pin: Option<usize> = None;
+    for r in rows {
+        if r.code == "PN" {
+            let f = &r.fields;
+            let target = text(f, 4)
+                .filter(|id| id != "p")
+                .and_then(|id| st.names.get(&name_key('n', &id)).cloned());
+            open_pin = Some(out.len());
+            out.push(Moment {
+                ms: r.ms,
+                kind: "pin",
+                moment: "pn".into(),
+                file: None,
+                map: num(f, 0),
+                x: num(f, 1),
+                y: num(f, 2),
+                health: num(f, 3),
+                target,
+                target_health: num(f, 5),
+                note: text(f, 6),
             });
-            match pin {
-                Some(i) => {
-                    out[i].file = file;
-                    open_pin = None;
-                }
-                None => out.push(Moment {
-                    ms: r.ms,
-                    kind: "shot",
-                    moment,
-                    file,
-                    map: None,
-                    x: None,
-                    y: None,
-                    health: None,
-                    target: None,
-                    target_health: None,
-                    note: None,
-                }),
-            }
+            continue;
         }
-        out.retain(|m| from.is_none_or(|f| m.ms >= f) && to.is_none_or(|t| m.ms <= t));
-        out
-    })
+        let file = files.next().flatten();
+        let moment = r.fields.get(2).cloned().unwrap_or_default();
+        let pin = open_pin.filter(|&i| {
+            moment == "pn" && out[i].file.is_none() && r.ms - out[i].ms <= PIN_SHOT_MS
+        });
+        match pin {
+            Some(i) => {
+                out[i].file = file;
+                open_pin = None;
+            }
+            None => out.push(Moment {
+                ms: r.ms,
+                kind: "shot",
+                moment,
+                file,
+                map: None,
+                x: None,
+                y: None,
+                health: None,
+                target: None,
+                target_health: None,
+                note: None,
+            }),
+        }
+    }
+    out.retain(|m| from.is_none_or(|f| m.ms >= f) && to.is_none_or(|t| m.ms <= t));
+    out
 }
 
 /// A character's screenshots and pins in `[from_ms, to_ms]` (either end open when absent), in time
@@ -416,9 +415,16 @@ pub async fn moments(
     let cfg = settings_now(&app);
     blocking(move || {
         let index = Index::read(&folders(&cfg, Some(&character)), &cfg.data.join(THUMB_DIR));
-        collect(&app, &character, from_ms, to_ms, &index)
+        with_store(&app, |st| collect(st, &character, from_ms, to_ms, &index))
     })
     .await
+}
+
+/// Every screenshot and pin of `character`, matched as `moments` matches them, for a caller that holds the store.
+pub(crate) fn moments_in(app: &AppHandle, st: &Store, character: &str) -> Vec<Moment> {
+    let cfg = settings_now(app);
+    let index = Index::read(&folders(&cfg, Some(character)), &cfg.data.join(THUMB_DIR));
+    collect(st, character, None, None, &index)
 }
 
 fn resolve(dirs: &[PathBuf], file: &str) -> Option<PathBuf> {

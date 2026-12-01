@@ -26,6 +26,7 @@ mod hotkey;
 mod impact;
 mod intel_sync;
 mod items;
+mod journey;
 mod launch;
 mod layers;
 mod ledger;
@@ -239,6 +240,7 @@ fn main() {
             planner::plan_view,
             shots::moments,
             shots::screenshot_image,
+            journey::journey,
             digest::digest_week,
             digest::digest_journey,
             share::share_route,
