@@ -273,19 +273,26 @@ function play(root, data) {
 
   function artFor(map) {
     if (!artLoads.has(map)) {
-      artLoads.set(
-        map,
-        loadArt(map, openmap).then((art) => {
-          if (dead) {
-            art?.img.close?.();
-            return null;
-          }
-          arts.set(map, art);
-          return art;
-        }),
-      );
+      const load = loadArt(map, openmap).then((art) => {
+        if (dead || artLoads.get(map) !== load) {
+          art?.img.close?.();
+          return null;
+        }
+        arts.set(map, art);
+        return art;
+      });
+      artLoads.set(map, load);
     }
     return artLoads.get(map);
+  }
+
+  function keepArt(...maps) {
+    for (const [map, art] of [...arts]) {
+      if (maps.includes(map)) continue;
+      arts.delete(map);
+      art?.img.close?.();
+    }
+    for (const map of [...artLoads.keys()]) if (!maps.includes(map)) artLoads.delete(map);
   }
 
   function ghost() {
@@ -304,8 +311,10 @@ function play(root, data) {
     if (seg >= 0 && !mq.matches && now - switchedAt >= GHOST_GAP_MS) ghost();
     switchedAt = now;
     seg = si;
+    const upNext = si + 1 < data.segments.length ? mapOf(si + 1) : mapOf(si);
+    keepArt(mapOf(si), upNext);
     fitView();
-    if (si + 1 < data.segments.length) artFor(mapOf(si + 1));
+    artFor(upNext);
   }
 
   function move(p, si) {
