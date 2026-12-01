@@ -262,6 +262,11 @@ function play(root, data) {
     root.dataset[key] = value;
   }
 
+  function putMarks() {
+    put("seen", seen.join(" "));
+    put("pictured", pictured.join(" "));
+  }
+
   function measure() {
     W = stage.clientWidth;
     H = stage.clientHeight;
@@ -400,6 +405,7 @@ function play(root, data) {
     shown = i;
     next = tail[i] + 1;
     for (let k = i; k < next; k++) seen.push(k);
+    putMarks();
     hold = s.file ? STOP_MS : s.moment === "lv" ? BARE_MS : BEAT_MS;
     const token = ++shotToken;
     const label = next - i > 1 ? `${s.label} and ${next - i - 1} more` : s.label;
@@ -427,6 +433,7 @@ function play(root, data) {
       if (url && img.naturalWidth > 0) {
         stopEl.classList.add("has-shot");
         pictured.push(i);
+        putMarks();
       } else {
         hold = BARE_MS;
       }
@@ -442,6 +449,7 @@ function play(root, data) {
   }
 
   function finish() {
+    next = stops.length;
     stopEl.classList.remove("on");
     pendingShot = false;
     mode = "done";
@@ -452,6 +460,7 @@ function play(root, data) {
     shotToken++;
     seen = [];
     pictured = [];
+    putMarks();
     shown = -1;
     next = 0;
     mode = "play";
@@ -564,7 +573,7 @@ function play(root, data) {
     ctx.lineWidth = 3;
     ctx.stroke();
     stops.forEach((s, i) => {
-      if (s.map !== mapOf(seg) || s.x === null || !seen.includes(i)) return;
+      if (i >= next || s.map !== mapOf(seg) || s.x === null) return;
       const px = X(s.x / 100);
       const py = Y((s.y / 100) * asp);
       ctx.beginPath();
@@ -616,8 +625,6 @@ function play(root, data) {
   function sync() {
     put("state", mode === "load" ? "loading" : mode === "done" ? "done" : !playing ? "pause" : mode === "stop" ? "stop" : "play");
     put("stop", mode === "stop" ? String(shown) : "");
-    put("seen", seen.join(" "));
-    put("pictured", pictured.join(" "));
     put("speed", String(SPEEDS[speed]));
     put("shot", stopEl.classList.contains("has-shot") && stopEl.classList.contains("on") ? "1" : "0");
     put("stops", String(stops.length));
@@ -675,6 +682,7 @@ function play(root, data) {
   ro.observe(stage);
   measure();
   setSpeed(0);
+  putMarks();
 
   (async () => {
     const status = await invoke("map_art_status").catch(() => null);
