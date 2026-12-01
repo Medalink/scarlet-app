@@ -31,7 +31,7 @@ const FEEDS: &str = "https://github.com/Medalink/scarlet-app/releases";
 const RELEASES_API: &str = "https://api.github.com/repos/Medalink/scarlet-app/releases?per_page=40";
 /// Test servers: where the feeds and the release list come from instead of GitHub.
 pub const BASE_ENV: &str = "SCARLET_UPDATE_BASE";
-const RECHECK: Duration = Duration::from_secs(6 * 3600);
+const RECHECK: Duration = Duration::from_secs(15 * 60);
 const NOTES_KEPT: usize = 8;
 const NOTES_CACHE: Duration = Duration::from_secs(600);
 const REBUILT_POLL: Duration = Duration::from_secs(30);
@@ -188,7 +188,7 @@ pub fn kick(app: AppHandle) {
     std::thread::spawn(move || tauri::async_runtime::block_on(refresh(&app)));
 }
 
-/// Checks a little after start and every few hours while the app is open.
+/// Checks a little after start and every 15 minutes while the app is open.
 pub fn spawn(app: AppHandle) {
     let watcher = app.clone();
     std::thread::spawn(move || {
