@@ -13,8 +13,9 @@ import { parseArgs } from "node:util";
 import { AROUND } from "../app/ui/around.js";
 import { launch } from "./cdp.mjs";
 import { impactChecks } from "./impact-checks.mjs";
+import { FEATURES, inventedDetail } from "./map-detail-fixture.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots, DIGEST, writeDigest } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, PILOT, writeIntel, writePilot, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariables, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots, DIGEST, writeDigest } from "./scenario.mjs";
 import { ROUTE, writeRoute } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
@@ -3106,6 +3107,366 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "with live_map on the Map view draws a map's detail file live, sharp at 16x and under the paths, and draws the sheet as before with the setting off, the file absent, the file corrupt or the context lost",
+    async run(ctx) {
+      const s = ctx.site.live;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeWow(s.wow);
+      const NOWHERE = { name: "Nowhere-Fixture", account: "E2ENOWHERE", sessions: [{ start: 1796200000, lines: [
+        [0, "S", "1.15.8", "WARRIOR", "Human", 5, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3500, 60],
+        [1, "Z", 9999, 0, "none", 0, "Nowhere Land", "Nowhere Land"],
+        ...[[4000, 4000], [4200, 4300], [4600, 4400], [5000, 4200]].map(([x, y], i) => [2 + i * 5, "P", 9999, x, y, 3]),
+        [60, "ES"],
+      ] }] };
+      const nowhere = savedVariablesPath(s.wow, NOWHERE);
+      fs.mkdirSync(path.dirname(nowhere), { recursive: true });
+      fs.writeFileSync(nowhere, savedVariables(NOWHERE, null));
+      expectEqual("exporting the live map fixture", exportSite(ctx, s).code, 0);
+      const folder = path.join(path.dirname(s.out), "map-detail");
+      const file = path.join(folder, `${ELWYNN}.detail`);
+      const setting = (on) => fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, live_map: on, upload: { enabled: false, server: ctx.website.url } }));
+      const covered = `(() => {
+        const canvas = document.querySelector("#map-canvas");
+        const px = canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height).data;
+        let seen = 0, total = 0;
+        for (let i = 3; i < px.length; i += 4 * 61) { total++; if (px[i] > 0) seen++; }
+        return seen / total;
+      })()`;
+      const blocks = `(() => {
+        const c = document.querySelector("#map-canvas");
+        const px = c.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data;
+        const across = 48, down = 36, out = [];
+        for (let by = 0; by < down; by++) for (let bx = 0; bx < across; bx++) {
+          let r = 0, g = 0, b = 0, n = 0;
+          for (let y = Math.floor(by * c.height / down); y < Math.floor((by + 1) * c.height / down); y += 2)
+            for (let x = Math.floor(bx * c.width / across); x < Math.floor((bx + 1) * c.width / across); x += 2) {
+              const i = (y * c.width + x) * 4;
+              r += px[i]; g += px[i + 1]; b += px[i + 2]; n++;
+            }
+          out.push(r / n, g / n, b / n);
+        }
+        return out;
+      })()`;
+      const lineWidth = `(() => {
+        const c = document.querySelector("#map-canvas");
+        const W = c.width, H = c.height;
+        const px = c.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+        const widths = [];
+        for (let k = 1; k <= 8; k++) {
+          const x = Math.floor((W * k) / 9);
+          const col = new Float64Array(H);
+          for (let y = 0; y < H; y++) { const i = (y * W + x) * 4; col[y] = 0.3 * px[i] + 0.59 * px[i + 1] + 0.11 * px[i + 2]; }
+          const dev = new Float64Array(H);
+          for (let y = 0; y < H; y++) {
+            const near = [];
+            for (let j = Math.max(0, y - 15); j <= Math.min(H - 1, y + 15); j++) near.push(col[j]);
+            near.sort((a, b) => a - b);
+            dev[y] = col[y] - near[near.length >> 1];
+          }
+          for (let y = 3; y < H - 3; y++) {
+            const d = Math.abs(dev[y]);
+            if (d < 6 || d < Math.abs(dev[y - 1]) || d <= Math.abs(dev[y + 1])) continue;
+            let sum = d;
+            for (const step of [-1, 1]) for (let j = y + step; j > 0 && j < H - 1 && Math.sign(dev[j]) === Math.sign(dev[y]) && Math.abs(dev[j]) >= 0.1 * d; j += step) sum += Math.abs(dev[j]);
+            widths.push(sum / d);
+          }
+        }
+        widths.sort((a, b) => a - b);
+        return { lines: widths.length, median: widths.length ? widths[widths.length >> 1] : null };
+      })()`;
+      const zoomTo = (factor) => `(async () => {
+        const c = document.querySelector("#map-canvas");
+        const r = c.getBoundingClientRect();
+        const wheel = (deltaY) => c.dispatchEvent(new WheelEvent("wheel", { deltaY, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, cancelable: true, bubbles: true }));
+        const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        for (let i = 0; i < 90; i++) {
+          const have = window.__sheet[2] / c.width;
+          if (Math.abs(Math.log(have / ${factor})) < 0.07) break;
+          wheel(have < ${factor} ? -100 : 100);
+          await frame();
+        }
+        await new Promise((done) => setTimeout(done, 400));
+        await frame();
+        return window.__sheet[2] / c.width;
+      })()`;
+      const fit = `(async () => {
+        document.querySelector("#map-canvas").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+        await new Promise((done) => setTimeout(done, 500));
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      })()`;
+      const marker = `document.querySelector("#map-canvas").dataset.live ?? null`;
+      const liveStatus = (app) => app.evaluate(`(async () => (await import("/bridge.js")).invoke("map_art_status"))()`).then((got) => got.live);
+      const meanDiff = (a, b) => a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / a.length;
+      const session = async (on, run) => {
+        setting(on);
+        const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+        try {
+          await booted(app);
+          await selectCharacter(app, TESTA);
+          await open(app, "map", /Elwynn Forest 2m 9s Westfall 2m 4s/);
+          await app.until(`${covered} > 0.5`, "the Map view draws art over most of its canvas", 15000);
+          return await run(app);
+        } finally {
+          if ((await app.close()) === 3) ctx.breach = true;
+        }
+      };
+      const sheet = async (app) => {
+        await sleep(1500);
+        expectEqual("the live marker when nothing should draw live", await app.evaluate(marker), null);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+        return app.evaluate(blocks);
+      };
+
+      const baked = await session(false, async (app) => {
+        expectEqual("map_art_status.live with live_map off", await liveStatus(app), false);
+        return sheet(app);
+      });
+
+      fs.mkdirSync(folder, { recursive: true });
+      fs.writeFileSync(file, inventedDetail(ELWYNN));
+      const off = await session(false, async (app) => {
+        const again = await sheet(app);
+        if (meanDiff(baked, again) > 1) throw mismatch("the Map view with live_map off and a detail file present against without one", "the same sheet", `mean difference ${meanDiff(baked, again).toFixed(2)}`);
+        return again;
+      });
+
+      const widths = await session(true, async (app) => {
+        expectEqual("map_art_status.live with live_map on", await liveStatus(app), true);
+        await app.until(`${marker} === "live"`, "the Map view draws the map live", 20000);
+        const live = await app.evaluate(blocks);
+        const differs = meanDiff(off, live);
+        if (differs < 4) throw mismatch("the live Map view against the baked sheet, mean difference per channel over 48 by 36 blocks", "4 or more", differs.toFixed(2));
+        await app.screenshot(path.join(ctx.dir, "map-live-fit.png"));
+
+        await app.evaluate(`(() => {
+          window.__calls = [];
+          window.__source = null;
+          window.__sheet = null;
+          const real = CanvasRenderingContext2D.prototype.drawImage;
+          CanvasRenderingContext2D.prototype.drawImage = function (img, x, y, w, h) {
+            if (this.canvas.id === "map-canvas" && img.width > 100) {
+              if (img instanceof HTMLCanvasElement) window.__source = img;
+              else window.__sheet = [x, y, w, h];
+              window.__calls.push(img instanceof HTMLCanvasElement ? "live" : "sheet");
+            }
+            return real.apply(this, arguments);
+          };
+          const stroke = CanvasRenderingContext2D.prototype.stroke;
+          CanvasRenderingContext2D.prototype.stroke = function () {
+            if (this.canvas.id === "map-canvas") window.__calls.push("stroke");
+            return stroke.apply(this, arguments);
+          };
+        })()`);
+        await app.evaluate(fit);
+        const calls = await app.evaluate(`window.__calls`);
+        const last = calls.lastIndexOf("live");
+        if (last < 0) throw mismatch("what the Map view drew on a redraw", "the live canvas", JSON.stringify(calls));
+        if (calls.slice(0, last).lastIndexOf("sheet") < 0) throw mismatch("the Map view's draw order", "the sheet, then the live canvas", JSON.stringify(calls));
+        if (!calls.slice(last).includes("stroke")) throw mismatch("the Map view's draw order", "the paths after the live canvas", JSON.stringify(calls));
+        await app.evaluate(fit);
+
+        const pressed = await app.evaluate(`[...document.querySelectorAll("#body .map-layers button")].map((b, i) => [i, b.getAttribute("aria-pressed") === "true"]).filter(([, on]) => on).map(([i]) => i)`);
+        const layers = (indexes) => app.evaluate(`(() => { const all = [...document.querySelectorAll("#body .map-layers button")]; ${JSON.stringify(indexes)}.forEach((i) => all[i].click()); })()`);
+        await layers(pressed);
+        {
+          const { frame, lake, building, wet } = FEATURES;
+          const unit = (x, y) => [(frame.yWest - y) / (frame.yWest - frame.yEast), (frame.xNorth - x) / (frame.xNorth - frame.xSouth)];
+          const colours = (points, half) => app.evaluate(`(() => {
+            const c = document.querySelector("#map-canvas");
+            const [sx, sy, sw, sh] = window.__sheet;
+            const ctx = c.getContext("2d", { willReadFrequently: true });
+            return ${JSON.stringify(points)}.map(([u, v]) => {
+              const x = Math.round(sx + u * sw), y = Math.round(sy + v * sh), w = ${half} * 2 + 1;
+              if (x - ${half} < 0 || y - ${half} < 0 || x + ${half} >= c.width || y + ${half} >= c.height) return null;
+              const px = ctx.getImageData(x - ${half}, y - ${half}, w, w).data;
+              let r = 0, g = 0, b = 0;
+              for (let i = 0; i < px.length; i += 4) { r += px[i]; g += px[i + 1]; b += px[i + 2]; }
+              const n = px.length / 4;
+              return [Math.round(r / n), Math.round(g / n), Math.round(b / n)];
+            });
+          })()`);
+          const centre = (u, v) => app.evaluate(`(async () => {
+            const c = document.querySelector("#map-canvas");
+            const r = c.getBoundingClientRect();
+            const [x, y, w, h] = window.__sheet;
+            const tx = r.left + (x + ${u} * w) / devicePixelRatio, ty = r.top + (y + ${v} * h) / devicePixelRatio;
+            const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+            const at = (type, px, py) => new MouseEvent(type, { clientX: px, clientY: py, bubbles: true, cancelable: true });
+            c.dispatchEvent(at("mousedown", tx, ty));
+            window.dispatchEvent(at("mousemove", (tx + cx) / 2, (ty + cy) / 2));
+            window.dispatchEvent(at("mousemove", cx, cy));
+            window.dispatchEvent(at("mouseup", cx, cy));
+            await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+            await new Promise((done) => setTimeout(done, 300));
+          })()`);
+          const isWater = (rgb) => rgb !== null && rgb[2] - rgb[0] >= 9;
+          const isRoof = (rgb) => rgb !== null && 0.3 * rgb[0] + 0.59 * rgb[1] + 0.11 * rgb[2] > 65;
+          const expectAll = async (what, points, kind, wants) => {
+            const got = await colours(points.map(([x, y]) => unit(x, y)), 2);
+            got.forEach((rgb, i) => {
+              if (kind(rgb) !== wants[i]) throw mismatch(`${what}, point ${i} at game (${points[i].map((v) => v.toFixed(0))})`, wants[i] ? "inside the feature" : "outside it", JSON.stringify(rgb));
+            });
+          };
+
+          await app.evaluate(zoomTo(0.8));
+          const [u, v] = unit(lake.x, lake.y);
+          const [bu, bv] = unit(building.x, building.y);
+          const mirrored = (a, b) => [frame.xNorth + frame.xSouth - a, frame.yWest + frame.yEast - b];
+          await expectAll("the lake over the whole map", [[lake.x, lake.y], [frame.xNorth + frame.xSouth - lake.x, lake.y], [lake.x, frame.yWest + frame.yEast - lake.y], mirrored(lake.x, lake.y)], isWater, [true, false, false, false]);
+          await expectAll("the building over the whole map", [[building.x, building.y], [frame.xNorth + frame.xSouth - building.x, building.y], [building.x, frame.yWest + frame.yEast - building.y], mirrored(building.x, building.y)], isRoof, [true, false, false, false]);
+
+          const aim = [Math.SQRT1_2, -Math.SQRT1_2];
+          let inside = 0, outside = 1.5 * lake.radius;
+          for (let i = 0; i < 40; i++) {
+            const mid = (inside + outside) / 2;
+            if (wet(lake.x + aim[0] * mid, lake.y + aim[1] * mid)) inside = mid;
+            else outside = mid;
+          }
+          const along = (t) => [lake.x + aim[0] * t, lake.y + aim[1] * t];
+          const [eu, ev] = unit(...along(inside));
+          await centre(eu, ev);
+          await app.evaluate(zoomTo(16));
+          await expectAll("the lake's shore at 16x", [along(inside - 3), along(inside - 12), along(outside + 3), along(outside + 12)], isWater, [true, true, false, false]);
+
+          await app.evaluate(zoomTo(0.8));
+          await centre(bu, bv);
+          await app.evaluate(zoomTo(16));
+          const { halfX, halfY } = building;
+          const near = (dx, dy) => [building.x + dx, building.y + dy];
+          await expectAll(
+            "the building's edges at 16x",
+            [near(0, 0), near(halfX - 3, 0), near(-(halfX - 3), 0), near(0, halfY - 3), near(0, -(halfY - 3)), near(halfX + 3, 0), near(-(halfX + 3), 0), near(0, halfY + 3), near(0, -(halfY + 3))],
+            isRoof,
+            [true, true, true, true, true, false, false, false, false],
+          );
+          await app.evaluate(zoomTo(0.8));
+          await app.screenshot(path.join(ctx.dir, "map-live-placed.png"));
+        }
+        const widths = {};
+        for (const factor of [4, 16, 64]) {
+          const got = await app.evaluate(zoomTo(factor));
+          if (Math.abs(Math.log(got / factor)) > 0.1) throw mismatch(`the map's width over the canvas's at the zoom asked for, ${factor}x`, String(factor), got.toFixed(2));
+          expectEqual(`the live marker at ${factor}x`, await app.evaluate(marker), "live");
+          widths[`${factor}x`] = await app.evaluate(lineWidth);
+          await app.screenshot(path.join(ctx.dir, `map-live-${factor}x.png`));
+        }
+        await layers(pressed);
+
+        await app.evaluate(fit);
+        expectEqual("exceptions, console errors and failed requests of the live Map view", app.problems, []);
+        const firstFrame = await app.evaluate(`(() => {
+          window.__first = window.__source;
+          window.__calls = [];
+          window.__source.getContext("webgl2").getExtension("WEBGL_lose_context").loseContext();
+          document.querySelector("#map-canvas").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+          return window.__calls.slice();
+        })()`);
+        if (!firstFrame.includes("sheet") || firstFrame.includes("live")) throw mismatch("the first frame the Map view drew after the context was lost", "the sheet and no live canvas", JSON.stringify(firstFrame));
+        await app.until(`${marker} === "live"`, "the Map view draws live again after the context was lost, with no restart", 20000);
+        if (!(await app.evaluate(`window.__source !== window.__first`))) throw mismatch("the canvas the Map view draws live from after the context was lost", "the canvas of a new renderer", "the lost renderer's canvas");
+        const again = await app.evaluate(blocks);
+        if (meanDiff(off, again) < 4) throw mismatch("the Map view live again after the context was lost, mean difference per channel against the baked sheet", "4 or more", meanDiff(off, again).toFixed(2));
+        expectEqual("exceptions, console errors and failed requests after the context was lost", app.problems, []);
+        return widths;
+      });
+      for (const [what, got] of Object.entries(widths)) {
+        if (got.lines < 3) throw mismatch(`contour lines found in the live Map view at ${what}`, "3 or more", JSON.stringify(got));
+        if (got.median > 2.6 || got.median < 0.8) throw mismatch(`width in device pixels of a contour line in the live Map view at ${what}`, "between 0.8 and 2.6", got.median.toFixed(2));
+      }
+      if (Math.abs(widths["64x"].median - widths["4x"].median) > 1) throw mismatch("a contour line's width from 4x to 64x", "within 1 device pixel", `${widths["4x"].median.toFixed(2)} then ${widths["64x"].median.toFixed(2)}`);
+
+      setting(true);
+      const gated = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(gated);
+        await selectCharacter(gated, TESTA);
+        await gated.evaluate(`(() => {
+          window.__streams = 0;
+          const gate = new Promise((go) => { window.__release = go; });
+          const Real = window.DecompressionStream;
+          window.DecompressionStream = class {
+            constructor(format) {
+              window.__streams++;
+              const inner = new Real(format);
+              const writer = inner.writable.getWriter();
+              this.readable = inner.readable;
+              this.writable = new WritableStream({
+                async write(chunk) { await gate; await writer.write(chunk); },
+                async close() { await gate; await writer.close(); },
+                abort: (reason) => writer.abort(reason),
+              });
+            }
+          };
+          const held = new Set();
+          let dropped = 0;
+          const proto = WebGL2RenderingContext.prototype, make = proto.createTexture, drop = proto.deleteTexture;
+          proto.createTexture = function () { const t = make.apply(this, arguments); held.add(t); return t; };
+          proto.deleteTexture = function (t) { if (t) { held.delete(t); dropped++; } return drop.apply(this, arguments); };
+          window.__textures = () => ({ held: held.size, dropped });
+        })()`);
+        await open(gated, "map", /Elwynn Forest 2m 9s Westfall 2m 4s/);
+        await gated.until(`${covered} > 0.5`, "the Map view draws art over most of its canvas", 15000);
+        await gated.until(`window.__streams >= 4`, "the detail file's four streams opened and held back", 15000);
+        expectEqual("the detail streams held back while the first open waits (four to a file)", await gated.evaluate(`window.__streams`), 4);
+        expectEqual("the live marker while the detail file is still being read", await gated.evaluate(marker), null);
+        await gated.evaluate(`window.dispatchEvent(new Event("hashchange"))`);
+        await gated.until(`document.querySelector("#body").dataset.ready === "1"`, "the Map view drawn again", 15000);
+        await sleep(1000);
+        expectEqual("the detail streams after the Map view was drawn again meanwhile, one open shared", await gated.evaluate(`window.__streams`), 4);
+        await gated.evaluate(`window.__release()`);
+        await gated.until(`${marker} === "live"`, "the Map view drawn again during the open draws live when it lands, with no input", 20000);
+        const held = await gated.evaluate(`window.__textures()`);
+        if (held.held < 3) throw mismatch("the textures the live Map view holds", "3 or more", JSON.stringify(held));
+        await gated.evaluate(`window.dispatchEvent(new Event("hashchange"))`);
+        await gated.until(`document.querySelector("#body").dataset.ready === "1"`, "the Map view drawn again", 15000);
+        await sleep(1000);
+        expectEqual("the textures after a redraw of the same map, nothing dropped", await gated.evaluate(`window.__textures()`), held);
+        expectEqual("the live marker after a redraw of the same map", await gated.evaluate(marker), "live");
+
+        await gated.evaluate(`[...document.querySelectorAll("#body .map-item")].find((b) => b.textContent.includes("Westfall")).click()`);
+        await gated.until(`window.__textures().held === 0`, "the live map's textures released on moving to another map", 10000);
+        expectEqual("the live marker on a map with no detail file", await gated.evaluate(marker), null);
+        await gated.evaluate(`[...document.querySelectorAll("#body .map-item")].find((b) => b.textContent.includes("Elwynn")).click()`);
+        await gated.until(`${marker} === "live"`, "the map drawn live again on moving back to it", 20000);
+        expectEqual("the detail streams after moving away and back, one more open", await gated.evaluate(`window.__streams`), 8);
+
+        await gated.evaluate(`location.hash = "#sessions"`);
+        await gated.until(`window.__textures().held === 0`, "the live map's textures released on leaving the Map view", 10000);
+        await open(gated, "map", /Elwynn Forest 2m 9s Westfall 2m 4s/);
+        await gated.until(`${marker} === "live"`, "the map drawn live again on returning to the Map view", 20000);
+        expectEqual("exceptions, console errors and failed requests of the held-back open", gated.problems, []);
+      } finally {
+        if ((await gated.close()) === 3) ctx.breach = true;
+      }
+
+      fs.rmSync(file);
+      const missing = await session(true, async (app) => {
+        expectEqual("map_art_status.live with live_map on", await liveStatus(app), true);
+        return sheet(app);
+      });
+      if (meanDiff(off, missing) > 1) throw mismatch("the Map view with live_map on and no detail file against the sheet", "the same sheet", `mean difference ${meanDiff(off, missing).toFixed(2)}`);
+
+      fs.writeFileSync(file, Buffer.concat([Buffer.from("SDTL"), Buffer.alloc(64, 7)]));
+      const corrupt = await session(true, sheet);
+      if (meanDiff(off, corrupt) > 1) throw mismatch("the Map view with live_map on and a corrupt detail file against the sheet", "the same sheet", `mean difference ${meanDiff(off, corrupt).toFixed(2)}`);
+      fs.rmSync(file);
+
+      setting(true);
+      const bare = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(bare);
+        await selectCharacter(bare, NOWHERE.name);
+        await open(bare, "map", /Nowhere Land/);
+        await sleep(2000);
+        expectEqual("the live marker on a map no sheet exists for", await bare.evaluate(marker), null);
+        expectEqual("exceptions, console errors and failed requests on a map no sheet exists for", bare.problems, []);
+      } finally {
+        if ((await bare.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "the Map view keeps its layers and draws nothing of the best places until that layer is switched on",
     async run(ctx) {
       const layerButtons = `[...document.querySelectorAll("#body .map-layers button")].map((b) => [b.textContent.trim(), b.getAttribute("aria-pressed")])`;
@@ -5288,7 +5649,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, pilot: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), pilot: site(path.join(dir, "pilot")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

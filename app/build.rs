@@ -36,6 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "set_map_art",
             "map_image_openmap",
             "map_image_dark",
+            "map_detail",
             "open_openmap_page",
             "charts",
             "trends",

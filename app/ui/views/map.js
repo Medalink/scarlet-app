@@ -3,7 +3,8 @@
 // folder, or the player's OpenMap). Settings' Map art choice OpenMap adds the game look, the art as
 // OpenMap draws it, when its addon is installed. The game look colours the paths by session and draws
 // a teleport as a dashed jump. The survey look draws the paths in one colour with place names and the
-// layers the buttons switch.
+// layers the buttons switch. With the live_map setting on, the map's detail file, when it has one, draws
+// the survey look live over the sheet (maplive.js).
 
 import { invoke, el, dur, esc, PALETTE, state, openmapMissing } from "../lib.js";
 import { mergeLabels, drawLabels, drawLayers, drawMark, LAYERS } from "./mapstyle.js";
@@ -12,6 +13,7 @@ import { aroundRect } from "../around.js";
 import { placesScope } from "./professions.js";
 import { createReplay } from "./replay.js";
 import { momentsOf, momentCard, lightbox } from "../shots.js";
+import { openLive, closeLive, paintLive, warmLive, liveGone } from "./maplive.js";
 
 const CREDIT = "Map art © Blizzard Entertainment, read from your OpenMap install";
 
@@ -34,10 +36,41 @@ const SWATCH = { paths: "paths", met: "met", names: "names", travel: "teleport",
 
 let replayOn = false, replayMap = null, lastBody = null;
 
+let onScreen = null;
+
+function releaseLive(found) {
+  if (found.live) {
+    closeLive(found.live);
+    found.live = undefined;
+  }
+  if (onScreen === found) onScreen = null;
+}
+
+function adopt(found) {
+  if (onScreen && onScreen !== found) releaseLive(onScreen);
+  onScreen = found;
+}
+
+function startLive(found, map) {
+  if (found.live !== undefined) return Promise.resolve();
+  found.opening ??= openLive(map).then((handle) => {
+    found.opening = null;
+    if (found.evicted || onScreen !== found) {
+      if (handle) closeLive(handle);
+    } else found.live = handle;
+  });
+  return found.opening;
+}
+
 let dispose = null;
+let leaving = 0;
 export function cleanup() {
   dispose?.();
   dispose = null;
+  clearTimeout(leaving);
+  leaving = setTimeout(() => {
+    if (onScreen) releaseLive(onScreen);
+  }, 0);
 }
 
 async function bestPlaces(map) {
@@ -48,6 +81,7 @@ async function bestPlaces(map) {
 
 export async function render(body, sub) {
   cleanup();
+  clearTimeout(leaving);
   const asked = /^\d+$/.test(sub ?? "") ? Number(sub) : null;
   if (body !== lastBody) replayOn = false;
   lastBody = body;
@@ -258,9 +292,16 @@ export async function render(body, sub) {
       const [old, gone] = styled.entries().next().value;
       gone.img.close();
       gone.around?.close();
+      gone.evicted = true;
+      releaseLive(gone);
       styled.delete(old);
     }
     return found;
+  }
+
+  async function showLive(found) {
+    await startLive(found, current);
+    if (!ac.signal.aborted && found === art) draw();
   }
 
   // The credit while OpenMap's art shows; else, when OpenMap is the chosen art and not installed, that.
@@ -292,7 +333,7 @@ export async function render(body, sub) {
   let token = 0, viewMap = null;
   async function load() {
     const mine = ++token;
-    const [got, found, extra, table, pins, showRoutes] = await Promise.all([
+    const asking = Promise.all([
       invoke("map_data", { map: current, ch: state.ch }),
       loadArt(current, look),
       invoke("map_layers", { map: current, ch: state.ch }).catch(() => null),
@@ -300,12 +341,16 @@ export async function render(body, sub) {
       layersOn.best ? bestPlaces(current) : null,
       replay?.prepare(),
     ]);
-    if (mine !== token) return; // a newer map or look was picked meanwhile
+    if (status.live && look === "survey") warmLive();
+    const [got, found, extra, table, pins, showRoutes] = await asking;
+    if (mine !== token || ac.signal.aborted) return;
     const before = art ? art.asp : 1;
     art = found;
+    adopt(found);
     best = pins;
     setNote();
     setBestNote();
+    if (found && status.live && look === "survey") showLive(found);
     const asp = art ? art.asp : 1;
     polys = got.map((p) => ({ ...p, pts: p.pts.map(([x, y]) => [x, y * asp]) }));
     walks = polys.filter((p) => !p.dash && p.pts.length > 1).map((p) => p.pts.map(([x, y]) => [x * 100, (y / asp) * 100]));
@@ -364,12 +409,15 @@ export async function render(body, sub) {
 
   function draw() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    paint(ctx, canvas.width, canvas.height, !!replay);
+    const drawn = paint(ctx, canvas.width, canvas.height, !!replay);
+    if (drawn) canvas.dataset.live = drawn;
+    else delete canvas.dataset.live;
     replay?.frame();
   }
 
   function paint(c, W, H, bare) {
-    if (!view) return;
+    let drawn = "";
+    if (!view) return drawn;
     const sx = W / view.w, sy = H / view.h;
     const X = (x) => (x - view.x) * sx;
     const Y = (y) => (y - view.y) * sy;
@@ -380,6 +428,22 @@ export async function render(body, sub) {
         c.drawImage(art.around, X(a.x), Y(a.y), X(a.x + a.width) - X(a.x), Y(a.y + a.height) - Y(a.y));
       }
       c.drawImage(art.img, X(0), Y(0), X(100) - X(0), Y(100 * art.asp) - Y(0));
+      if (art.live && look === "survey" && status.live) {
+        try {
+          if (paintLive(c, art.live, X(0), Y(0), X(100), Y(100 * art.asp))) drawn = "live";
+        } catch {
+          if (!liveGone(art.live)) {
+            closeLive(art.live);
+            art.live = null;
+          }
+        }
+        if (!drawn && art.live && liveGone(art.live)) {
+          art.live = undefined;
+          art.lost = (art.lost ?? 0) + 1;
+          if (art.lost > 3) art.live = null;
+          else showLive(art);
+        }
+      }
     }
     if (look === "survey" && art) {
       // Marks and lettering are in CSS pixels, so they keep their size at every zoom; the
@@ -392,9 +456,9 @@ export async function render(body, sub) {
       drawLayers(c, { ...layers, walks: layersOn.paths && !bare ? walks : [], best: pins, pins: layersOn.pins ? pinsHere().map((p) => [p.x, p.y]) : [] }, rx, ry, moving ? { ...layersOn, met: false } : layersOn, names, { glow: !moving });
       if (layersOn.names) drawLabels(c, names, rx, ry, [0, 0, cw, ch]);
       c.restore();
-      return;
+      return drawn;
     }
-    if (bare) return;
+    if (bare) return drawn;
     c.lineWidth = 2 * devicePixelRatio;
     c.lineCap = "round";
     for (const p of polys) {

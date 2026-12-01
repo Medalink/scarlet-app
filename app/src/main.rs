@@ -166,6 +166,7 @@ fn main() {
             mapart::set_map_art,
             mapart::map_image_openmap,
             mapart::map_image_dark,
+            mapart::map_detail,
             mapart::open_openmap_page,
             commands::charts,
             commands::trends,

@@ -45,6 +45,7 @@
     "allow-set-map-art",
     "allow-map-image-openmap",
     "allow-map-image-dark",
+    "allow-map-detail",
     "allow-open-openmap-page",
     "allow-charts",
     "allow-trends",

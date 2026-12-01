@@ -20,6 +20,8 @@ pub struct ArtStatus {
     reason: Option<&'static str>,
     version: Option<String>,
     wow: String,
+    /// The `live_map` setting: draw the Survey look live from a map's detail file.
+    live: bool,
 }
 
 #[tauri::command(async)]
@@ -36,6 +38,7 @@ pub fn map_art_status(app: AppHandle) -> ArtStatus {
         reason: found.as_ref().err().copied(),
         version: found.ok().map(|i| i.version),
         wow: s.wow.display().to_string(),
+        live: s.live_map,
     }
 }
 
@@ -108,6 +111,39 @@ pub fn map_image_dark(app: AppHandle, map: u32, around: Option<bool>) -> tauri::
         .ok()
         .map(|d| d.join("dark").join(name))
         .and_then(|p| std::fs::read(p).ok());
+    tauri::ipc::Response::new(bytes.unwrap_or_default())
+}
+
+const DETAIL_CAP: u64 = 64 * 1024 * 1024;
+
+/// A map's detail file (`<map>.detail`, the format `tools/terrain/detail.mjs` writes) from the
+/// `map-detail` folder beside the data folder, else from the app's `detail` resource folder; empty
+/// when neither has it. Nothing is downloaded.
+#[tauri::command]
+pub async fn map_detail(app: AppHandle, map: u32) -> tauri::ipc::Response {
+    let data = state(&app)
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .data
+        .clone();
+    let resources = app.path().resource_dir().ok();
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        let name = format!("{map}.detail");
+        let beside = data.parent().unwrap_or(&data).join("map-detail");
+        [Some(beside), resources.map(|d| d.join("detail"))]
+            .into_iter()
+            .flatten()
+            .map(|d| d.join(&name))
+            .find_map(|p| {
+                (std::fs::metadata(&p).ok()?.len() <= DETAIL_CAP)
+                    .then(|| std::fs::read(p).ok())
+                    .flatten()
+            })
+    })
+    .await
+    .ok()
+    .flatten();
     tauri::ipc::Response::new(bytes.unwrap_or_default())
 }
 

@@ -73,6 +73,11 @@
 //   Every triangle faces up: (b - a) x (c - a), computed on (qx, qy), is positive, and a viewer needs no culling.
 //   A map with no building in its frame has vertices 0, triangles 0 and an empty stream.
 //
+// Imported, the file exports the encoder and runs nothing: groundPart(grid, heights), waterPart(grid, { heights, depth,
+// water }), ownPart(grid, shares 0 to 1), buildingsPart(triangles as x, y, z corners, nine numbers each) and
+// assemble(map, frame, parts) -> { bytes, sizes }, where `grid` is { columns, rows, cell, originX, originY } and
+// `frame` is { map: continent, zone, xNorth, xSouth, yWest, yEast }. readFile is the Node reader that checks them.
+//
 // What the buildings part keeps: the source's triangles, those facing down turned over (a roof can be wound either
 // way and the sheets take the highest surface), minus edge-on ones, minus those wholly outside the frame, minus those
 // that no 0.1 yd sample sees from above (below the highest surface there, less 0.05 yd), minus those that collapse
@@ -80,6 +85,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 
 import { HALF, TILE, TILE_GRID, readTable, takeAbsentModels } from "./files.mjs";
@@ -448,6 +454,8 @@ function compare(read, source) {
   return { groundMax, waterDiffers, ownMax, vertexMax, vertexOver, flipped, ok };
 }
 
+export { assemble, buildingsPart, groundPart, ownPart, readFile, waterPart };
+
 function parseArguments(args) {
   const flags = new Set(args.filter((a) => a.startsWith("--")));
   const rest = args.filter((a) => !a.startsWith("--"));
@@ -548,10 +556,12 @@ async function main() {
   return failed || lackingMaps || manifest.refused.length ? 1 : 0;
 }
 
-main().then(
-  (code) => process.exit(code),
-  (e) => {
-    console.error(e.message);
-    process.exit(1);
-  },
-);
+if (process.argv[1] && fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(process.argv[1])) {
+  main().then(
+    (code) => process.exit(code),
+    (e) => {
+      console.error(e.message);
+      process.exit(1);
+    },
+  );
+}
