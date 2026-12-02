@@ -8,12 +8,13 @@ use crate::addon_sync::{self as sync, Class};
 use crate::commands::{state, with_store};
 use crate::settings;
 use crate::updater::{self, AddonOffer};
-use serde::Serialize;
+use semver::Version;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 use tauri::AppHandle;
 
 const WEEK_MS: i64 = 7 * 24 * 3600 * 1000;
@@ -38,6 +39,7 @@ struct Check {
     text: String,
     ms: Option<i64>,
     items: Vec<String>,
+    update: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -54,6 +56,7 @@ fn check(name: &'static str, level: Level, text: impl Into<String>, items: Vec<S
         text: text.into(),
         ms: None,
         items,
+        update: None,
     }
 }
 
@@ -383,68 +386,263 @@ fn recording_check(accounts: &[PathBuf]) -> Check {
     }
 }
 
+const FIXES_URL: &str =
+    "https://raw.githubusercontent.com/Medalink/scarlet-web/main/config/addon_errors.json";
+const FIXES_FRESH_MS: i64 = 15 * 60 * 1000;
+
+#[derive(Deserialize)]
+struct RawFix {
+    kind: String,
+    place: String,
+    message: String,
+    version: String,
+}
+
+#[derive(Deserialize)]
+struct RawFixes {
+    fixes: Vec<RawFix>,
+}
+
+#[derive(Clone)]
+struct Fix {
+    kind: String,
+    place: String,
+    message: String,
+    version: Version,
+}
+
+struct FixCache {
+    list: Option<Vec<Fix>>,
+    ok_ms: i64,
+    failed_ms: Option<i64>,
+}
+
+static FIXES: Mutex<FixCache> = Mutex::new(FixCache {
+    list: None,
+    ok_ms: 0,
+    failed_ms: None,
+});
+
+fn fetch_fixes() -> Option<Vec<Fix>> {
+    let url = std::env::var("SCARLET_FIXES_URL").unwrap_or_else(|_| FIXES_URL.to_string());
+    let mut resp = updater::http_agent()
+        .get(&url)
+        .config()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .build()
+        .call()
+        .ok()?;
+    let text = resp.body_mut().read_to_string().ok()?;
+    let raw: RawFixes = serde_json::from_str(&text).ok()?;
+    Some(
+        raw.fixes
+            .into_iter()
+            .filter_map(|f| {
+                Some(Fix {
+                    version: Version::parse(&f.version).ok()?,
+                    kind: f.kind,
+                    place: f.place,
+                    message: f.message,
+                })
+            })
+            .collect(),
+    )
+}
+
+fn load_fixes(refresh: bool) -> Option<Vec<Fix>> {
+    let mut cache = FIXES.lock().unwrap_or_else(|e| e.into_inner());
+    let now = now_ms();
+    let stale = refresh || cache.list.is_none() || now - cache.ok_ms >= FIXES_FRESH_MS;
+    let backing_off = cache.failed_ms.is_some_and(|t| now - t < RETRY_MS);
+    if stale && !backing_off {
+        match fetch_fixes() {
+            Some(list) => {
+                cache.list = Some(list);
+                cache.ok_ms = now;
+                cache.failed_ms = None;
+            }
+            None => cache.failed_ms = Some(now),
+        }
+    }
+    cache.list.clone()
+}
+
+type Versions = BTreeSet<Option<Version>>;
+type Signature = (String, String, String);
+
 #[derive(Default)]
-struct Group {
+struct Run {
     total: u64,
     run: u64,
 }
 
-fn lua_errors_check(app: &AppHandle) -> Check {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    Plain,
+    Again,
+    Open,
+    Newer,
+    Unsure,
+    Cleared,
+}
+
+impl Standing {
+    fn rank(self) -> u8 {
+        match self {
+            Standing::Again => 0,
+            Standing::Open => 1,
+            _ => 2,
+        }
+    }
+}
+
+fn standing(
+    fixes: Option<&[Fix]>,
+    key: &Signature,
+    installed: Option<&Version>,
+    seen: &Versions,
+) -> (Standing, String, Option<Version>) {
+    let Some(fixes) = fixes else {
+        return (Standing::Plain, String::new(), None);
+    };
+    let Some(fix) = fixes
+        .iter()
+        .find(|f| f.kind == key.0 && f.place == key.1 && f.message == key.2)
+    else {
+        return (Standing::Open, " · Not fixed yet".into(), None);
+    };
+    let fv = &fix.version;
+    let fixed = format!(" · Fixed in {fv}");
+    if let Some(back) = seen.iter().flatten().filter(|v| *v >= fv).max() {
+        let text = format!(" · Came back in {back} after the fix in {fv}");
+        return (Standing::Again, text, Some(fv.clone()));
+    }
+    if installed.is_none_or(|i| i < fv) {
+        return (Standing::Newer, fixed, Some(fv.clone()));
+    }
+    if seen.contains(&None) {
+        return (Standing::Unsure, fixed, Some(fv.clone()));
+    }
+    (Standing::Cleared, String::new(), Some(fv.clone()))
+}
+
+fn lua_errors_check(
+    app: &AppHandle,
+    fixes: Option<&[Fix]>,
+    installed: Option<&str>,
+    latest: Option<&str>,
+) -> Check {
     const NAME: &str = "Lua errors";
     let since = now_ms() - WEEK_MS;
-    let mut runs: BTreeMap<(String, String, u32), Group> = BTreeMap::new();
+    let installed = installed.and_then(|v| Version::parse(v).ok());
+    let latest = latest.and_then(|v| Version::parse(v).ok());
+    let mut runs: BTreeMap<(String, String, String, u32), (Run, Versions)> = BTreeMap::new();
     with_store(app, |st| {
         let mut rows: Vec<_> = st
             .events
             .iter()
-            .filter(|r| r.code == "ER" && r.ms >= since)
+            .filter(|r| r.code == "S" || (r.code == "ER" && r.ms >= since))
             .collect();
         rows.sort_by_key(|r| r.ms);
+        let mut running: BTreeMap<u32, Option<Version>> = BTreeMap::new();
         for row in rows {
-            let [_, place, count, message, ..] = row.fields.as_slice() else {
+            if row.code == "S" {
+                let version = row.fields.get(5).and_then(|v| Version::parse(v).ok());
+                running.insert(row.ch, version);
+                continue;
+            }
+            let [kind, place, count, message, ..] = row.fields.as_slice() else {
                 continue;
             };
             let count = count.parse::<u64>().unwrap_or(1);
-            let g = runs
-                .entry((place.clone(), message.clone(), row.ch))
+            let (g, versions) = runs
+                .entry((kind.clone(), place.clone(), message.clone(), row.ch))
                 .or_default();
             if count <= g.run {
                 g.total += g.run;
             }
             g.run = count;
+            versions.insert(running.get(&row.ch).cloned().flatten());
         }
     });
-    let mut groups: BTreeMap<(String, String), u64> = BTreeMap::new();
-    for ((place, message, _), g) in runs {
-        *groups.entry((place, message)).or_default() += g.total + g.run;
+    let mut groups: BTreeMap<Signature, (u64, Versions)> = BTreeMap::new();
+    for ((kind, place, message, _), (g, versions)) in runs {
+        let entry = groups.entry((kind, place, message)).or_default();
+        entry.0 += g.total + g.run;
+        entry.1.extend(versions);
     }
-    let mut ranked: Vec<(u64, String, String)> = groups
-        .into_iter()
-        .map(|((place, message), n)| (n, place, message))
-        .collect();
-    let total: u64 = ranked.iter().map(|g| g.0).sum();
+    let mut shown = Vec::new();
+    let mut total = 0;
+    let mut offer = false;
+    for (key, (n, seen)) in groups {
+        let (state, suffix, fix) = standing(fixes, &key, installed.as_ref(), &seen);
+        if state == Standing::Cleared {
+            continue;
+        }
+        total += n;
+        if state == Standing::Newer
+            && let (Some(fix), Some(latest), Some(installed)) = (&fix, &latest, &installed)
+        {
+            offer |= fix <= latest && installed < latest;
+        }
+        shown.push((state, n, key, suffix));
+    }
     if total == 0 {
         return check(NAME, Level::Ok, "None in the last 7 days", Vec::new());
     }
-    ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    let items = ranked
+    shown.sort_by(|a, b| {
+        a.0.rank()
+            .cmp(&b.0.rank())
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    let level = if shown
+        .iter()
+        .any(|g| matches!(g.0, Standing::Plain | Standing::Again | Standing::Open))
+    {
+        Level::Bad
+    } else {
+        Level::Warn
+    };
+    let items = shown
         .into_iter()
         .take(SHOWN_ERRORS)
-        .map(|(n, place, message)| {
+        .map(|(_, n, (_, place, message), suffix)| {
             let message: String = message.chars().take(MESSAGE_CHARS).collect();
-            format!("×{n} {place} {message}")
+            format!("×{n} {place} {message}{suffix}")
         })
         .collect();
-    check(
-        NAME,
-        Level::Bad,
-        format!("{total} in the last 7 days"),
-        items,
-    )
+    Check {
+        update: latest.filter(|_| offer).map(|v| v.to_string()),
+        ..check(NAME, level, format!("{total} in the last 7 days"), items)
+    }
+}
+
+fn oldest_installed(app: &AppHandle) -> Option<String> {
+    let folders = state(app)
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .folders();
+    let mut oldest: Option<Version> = None;
+    for wow in folders
+        .iter()
+        .filter(|w| settings::folder_problem(w).is_none())
+    {
+        let dir = sync::addons_dir(wow).join(sync::MAIN);
+        let class = sync::classify(&dir);
+        if class == Class::Missing {
+            continue;
+        }
+        let version = Version::parse(&sync::installed_version(&dir, &class)?).ok()?;
+        oldest = Some(oldest.map_or(version.clone(), |o| o.min(version)));
+    }
+    oldest.map(|v| v.to_string())
 }
 
 #[tauri::command(async)]
-pub fn addon_checks(app: AppHandle) -> Vec<Report> {
+pub fn addon_checks(app: AppHandle, refresh: bool) -> Vec<Report> {
+    let fixes = load_fixes(refresh);
     let _no_writes = sync::RUNNING.lock().unwrap_or_else(|e| e.into_inner());
     let wow = state(&app)
         .settings
@@ -475,7 +673,12 @@ pub fn addon_checks(app: AppHandle) -> Vec<Report> {
         ];
         if folder == sync::MAIN {
             checks.push(recording_check(&accounts));
-            checks.push(lua_errors_check(&app));
+            checks.push(lua_errors_check(
+                &app,
+                fixes.as_deref(),
+                oldest_installed(&app).as_deref(),
+                offer.as_ref().map(|o| o.version.as_str()),
+            ));
         }
         reports.push(Report {
             folder,

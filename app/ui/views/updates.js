@@ -130,7 +130,14 @@ function feedNote(info) {
   return note;
 }
 
-function checksBlock(row, report) {
+function updateLink(version, go) {
+  const b = el("button", "linkbtn", `Update to ${version}`);
+  b.type = "button";
+  b.onclick = go;
+  return b;
+}
+
+function checksBlock(row, report, update) {
   const head = el("div", "checks-head");
   head.append(text("b", "", "Checks"), text("span", "when", ""));
   head.lastChild.appendChild(stamp(report.ran_ms, "Ran "));
@@ -139,6 +146,7 @@ function checksBlock(row, report) {
     const one = el("div", "check");
     const value = text("span", "", c.text);
     if (c.ms) value.appendChild(stamp(c.ms));
+    if (c.update && update) value.appendChild(update(c.update));
     one.append(el("span", `dot ${c.level}`), text("span", "when", c.name), value);
     for (const item of c.items) one.appendChild(text("div", "check-item", item));
     row.appendChild(one);
@@ -160,7 +168,6 @@ function folderRow(f, track, onChange, info, report, checking) {
   if (f.modified && !report) line(row, "Files", "Modified since the install");
   if (info.error) row.appendChild(text("div", "status err", info.error));
   const filesBad = report?.checks.some((c) => c.name === "Files" && c.level === "bad");
-  if (report) checksBlock(row, report);
   const err = el("div", "status err");
   err.textContent = failures.get(f.name) || "";
   row.appendChild(err);
@@ -192,6 +199,12 @@ function folderRow(f, track, onChange, info, report, checking) {
     return b;
   };
 
+  const go = () => {
+    if (installing.has(f.name)) return;
+    if (f.takeover) drawActions(true);
+    else run(false);
+  };
+
   const drawActions = (confirming = false) => {
     actions.textContent = "";
     const busy = installing.get(f.name);
@@ -210,9 +223,8 @@ function folderRow(f, track, onChange, info, report, checking) {
       );
       return;
     }
-    const go = f.takeover ? () => drawActions(true) : () => run(false);
     if (f.manager !== "missing") {
-      const check = button(checking ? "Checking…" : "Run checks", false, onChange);
+      const check = button(checking ? "Checking…" : "Run checks", false, () => onChange(true));
       check.disabled = checking;
       actions.appendChild(check);
     }
@@ -221,6 +233,11 @@ function folderRow(f, track, onChange, info, report, checking) {
     if (f.can_reinstall) actions.appendChild(button(filesBad && !f.can_update ? "Restore files" : "Reinstall", !f.can_update, go));
   };
   drawActions();
+  if (report) {
+    const block = document.createDocumentFragment();
+    checksBlock(block, report, f.can_update ? (version) => updateLink(version, go) : null);
+    row.insertBefore(block, err);
+  }
   return row;
 }
 
@@ -365,7 +382,7 @@ export async function renderAddon(body) {
     box.textContent = "";
     addonBlock(box, addon, draw, info, reports, checking);
   };
-  const draw = async () => {
+  const draw = async (refresh = false) => {
     const n = ++seq;
     const [addon, info] = await Promise.all([invoke("addon_status"), invoke("update_info")]);
     if (!box.isConnected) {
@@ -375,7 +392,7 @@ export async function renderAddon(body) {
     if (n !== seq) return;
     refreshProblems();
     paint(addon, info, true);
-    const checked = await invoke("addon_checks");
+    const checked = await invoke("addon_checks", { refresh: refresh === true });
     if (n !== seq || !box.isConnected) return;
     reports = checked;
     paint(addon, info, false);
