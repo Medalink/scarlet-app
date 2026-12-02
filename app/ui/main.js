@@ -1,30 +1,7 @@
 // Shell: sidebar nav, character filter, store-changed refresh, hash routing.
 
 import { invoke, listen, el, elText, $, num, esc, displayName, state, dayRange, refreshStamps } from "./lib.js";
-import * as roster from "./views/roster.js";
-import * as feats from "./views/feats.js";
-import * as planner from "./views/planner.js";
 import { stopToasts } from "./feat-toast.js";
-import * as stats from "./views/stats.js";
-import * as activity from "./views/activity.js";
-import * as log from "./views/log.js";
-import * as ledger from "./views/ledger.js";
-import * as sessions from "./views/sessions.js";
-import * as map from "./views/map.js";
-import * as loot from "./views/loot.js";
-import * as professions from "./views/professions.js";
-import * as dungeons from "./views/dungeons.js";
-import * as digest from "./views/digest.js";
-import * as character from "./views/character.js";
-import * as legacy from "./views/legacy.js";
-import * as journey from "./views/journey.js";
-import * as impact from "./views/impact.js";
-import * as items from "./views/items.js";
-import * as treasury from "./views/treasury.js";
-import * as data from "./views/data.js";
-import * as race from "./views/race.js";
-import * as settings from "./views/settings.js";
-import * as system from "./views/system.js";
 import { openSetup } from "./setup.js";
 import { webState, footLine } from "./link.js";
 import { wireSpotlight } from "./spotlight.js";
@@ -43,30 +20,41 @@ document.addEventListener(
 );
 
 const VIEWS = {
-  sessions: ["Sessions", sessions],
-  feats: ["Feats", feats],
-  plan: ["Next hour", planner],
-  character: ["Character", character],
-  stats: ["Stats", stats],
-  map: ["Map", map],
-  loot: ["Loot", loot],
-  professions: ["Professions", professions],
-  dungeons: ["Dungeons", dungeons],
-  digest: ["Digest", digest],
-  journey: ["Play journey", journey],
-  legacy: ["Legacy", legacy],
-  impact: ["Impact", impact],
-  characters: ["Characters", roster],
-  items: ["Items", items],
-  treasury: ["Treasury", treasury],
-  race: ["Leveling race", race],
-  activity: ["Activity", activity],
-  log: ["Log", log],
-  ledger: ["Ledger", ledger],
-  data: ["Data", data],
-  settings: ["Settings", settings],
-  system: ["Components", system],
+  sessions: ["Sessions", () => import("./views/sessions.js")],
+  feats: ["Feats", () => import("./views/feats.js")],
+  plan: ["Next hour", () => import("./views/planner.js")],
+  character: ["Character", () => import("./views/character.js")],
+  stats: ["Stats", () => import("./views/stats.js")],
+  map: ["Map", () => import("./views/map.js")],
+  loot: ["Loot", () => import("./views/loot.js")],
+  professions: ["Professions", () => import("./views/professions.js")],
+  dungeons: ["Dungeons", () => import("./views/dungeons.js")],
+  digest: ["Digest", () => import("./views/digest.js")],
+  journey: ["Play journey", () => import("./views/journey.js")],
+  legacy: ["Legacy", () => import("./views/legacy.js")],
+  impact: ["Impact", () => import("./views/impact.js")],
+  characters: ["Characters", () => import("./views/roster.js")],
+  items: ["Items", () => import("./views/items.js")],
+  treasury: ["Treasury", () => import("./views/treasury.js")],
+  race: ["Leveling race", () => import("./views/race.js")],
+  activity: ["Activity", () => import("./views/activity.js")],
+  log: ["Log", () => import("./views/log.js")],
+  ledger: ["Ledger", () => import("./views/ledger.js")],
+  data: ["Data", () => import("./views/data.js")],
+  settings: ["Settings", () => import("./views/settings.js")],
+  system: ["Components", () => import("./views/system.js")],
 };
+
+const loaded = new Map();
+function viewModule(key) {
+  let pending = loaded.get(key);
+  if (!pending) {
+    pending = VIEWS[key][1]();
+    pending.catch(() => loaded.delete(key));
+    loaded.set(key, pending);
+  }
+  return pending;
+}
 
 const NAV_GROUPS = [
   [
@@ -315,7 +303,7 @@ function setView() {
     const next = known(key) ? key : "sessions";
     if (activeMod?.cleanup) activeMod.cleanup();
     current = next;
-    activeMod = VIEWS[current][1];
+    activeMod = null;
     if (current !== "feats") stopToasts();
     const match = sectionFor(known(key) ? route : current);
     document.querySelectorAll("#nav .item").forEach((i) => {
@@ -337,7 +325,9 @@ function setView() {
     }
     delete body.dataset.ready;
     try {
-      await activeMod.render(body, known(key) ? sub : undefined);
+      const mod = await viewModule(current);
+      activeMod = mod;
+      await mod.render(body, known(key) ? sub : undefined);
     } catch (error) {
       const label = labelOf(current);
       console.error(`${label} could not be drawn:`, error);
@@ -395,7 +385,15 @@ window.addEventListener("scarlet-track", (e) => {
 async function boot() {
   buildNav();
   wireViewTabKeys();
-  const [info, , s] = await Promise.all([invoke("update_info"), loadState(), invoke("get_settings")]);
+  const [info, , s] = await Promise.all([
+    invoke("update_info"),
+    loadState(),
+    invoke("get_settings").then((settings) => {
+      const wanted = routeKey(resolveRoute(location.hash ? location.hash.slice(1) : (settings?.last_view ?? "")));
+      viewModule(known(wanted) ? wanted : "sessions").catch(() => {});
+      return settings;
+    }),
+  ]);
   showVersion(info);
   const resumed = s?.last_view ? resolveRoute(s.last_view) : "";
   if (!location.hash && known(routeKey(resumed))) history.replaceState(null, "", `#${resumed}`);
@@ -406,6 +404,37 @@ async function boot() {
     state.ch = e.target.value || null;
     await setView();
   };
+  let running = false;
+  let again = false;
+  const refreshOnce = async () => {
+    await loadState();
+    headStats();
+    await refreshCharSelector();
+    if (location.hash.startsWith("#settings") || current === "journey") return;
+    if (current === "ledger" && (await activeMod?.refresh?.())) return;
+    await setView();
+  };
+  const refreshAll = async () => {
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
+    try {
+      do {
+        again = false;
+        try {
+          await refreshOnce();
+        } catch (err) {
+          console.error(err);
+        }
+      } while (again);
+    } finally {
+      running = false;
+    }
+  };
+  await listen("store-changed", refreshAll);
+
   window.addEventListener("hashchange", setView);
   await setView();
   window.addEventListener("keydown", (e) => {
@@ -427,15 +456,6 @@ async function boot() {
 
   $("#upd").onclick = () => (rebuilt ? invoke("restart_rebuilt") : (location.hash = "settings/updates"));
   await listen("update-changed", (e) => showVersion(e.payload));
-  await listen("store-changed", async () => {
-    await loadState();
-    headStats();
-    await refreshCharSelector();
-    if (location.hash.startsWith("#settings") || current === "journey") return;
-    if (current === "ledger" && (await ledger.refresh())) return;
-    await setView();
-  });
-
   await wireSpotlight();
 
   const openRun = async () => {

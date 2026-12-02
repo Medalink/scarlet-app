@@ -763,8 +763,11 @@ fn load_payloads_by_header(
     Ok(by_name
         .into_iter()
         .map(|(name, files)| {
-            let events =
-                crate::archive::merge_by(files, |e, h| std::hash::Hash::hash(&(e.ms, &e.text), h));
+            let events = crate::archive::merge_by(
+                files,
+                |e, h| std::hash::Hash::hash(&(e.ms, &e.text), h),
+                |a, b| a.ms == b.ms && a.text == b.text,
+            );
             (name, events)
         })
         .collect())

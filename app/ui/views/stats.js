@@ -149,16 +149,23 @@ export async function render(body) {
     for (const node of chartsFor(s.title, data, c, tr)) if (node) body.append(node);
   }
   if (!data.sections.length) body.append(el("div", "empty", "No recorded time yet."));
+  const links = [...jump.children];
+  const heads = data.sections.map((s) => body.querySelector(`#${anchor(s.title)}`));
+  let shown = -1;
   const follow = () => {
-    const links = [...jump.children];
+    const top = body.getBoundingClientRect().top;
     let at = 0;
-    data.sections.forEach((s, i) => {
-      const h = body.querySelector(`#${anchor(s.title)}`);
-      if (h && h.getBoundingClientRect().top - body.getBoundingClientRect().top < 80) at = i;
+    heads.forEach((h, i) => {
+      if (h && h.getBoundingClientRect().top - top < 80) at = i;
     });
+    if (at === shown) return;
+    shown = at;
     links.forEach((a, i) => a.setAttribute("aria-current", i === at ? "true" : "false"));
   };
-  body.onscroll = follow;
+  let queued = 0;
+  body.onscroll = () => {
+    if (!queued) queued = requestAnimationFrame(() => { queued = 0; follow(); });
+  };
   follow();
   wireLineCharts(body);
   play(body);

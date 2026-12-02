@@ -17,7 +17,7 @@ pub struct Ev {
 /// epoch seconds; the first line's dt counts from it.
 pub fn parse_chunk_text(text: &str, base: i64) -> Vec<Ev> {
     let mut cum: i64 = 0;
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(text.bytes().filter(|&b| b == b'\n').count() + 1);
     for line in text.split('\n') {
         if line.is_empty() {
             continue;
@@ -26,7 +26,13 @@ pub fn parse_chunk_text(text: &str, base: i64) -> Vec<Ev> {
         let dt = it.next().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
         cum += dt;
         let code = it.next().unwrap_or("").to_string();
-        let fields: Vec<String> = it.map(str::to_string).collect();
+        let mut fields: Vec<String> = Vec::with_capacity(
+            line.bytes()
+                .filter(|&b| b == b'\t')
+                .count()
+                .saturating_sub(1),
+        );
+        fields.extend(it.map(str::to_string));
         out.push(Ev {
             cs: base * 100 + cum,
             code,
@@ -4887,34 +4893,90 @@ fn details(code: &str, f: &[String], names: &HashMap<String, String>) -> String 
 /// in local time. P lines are path noise, PR is a build probe and SN/IN are
 /// name lines; all render to nothing.
 pub fn txt_line(ev: &Ev, names: &HashMap<String, String>) -> Option<String> {
+    let mut line = String::new();
+    push_txt_line(&mut line, ev, names, &mut Stamper::default()).then_some(line)
+}
+
+/// The local date and time of the last whole second asked for, so the many lines of one second format it once.
+#[derive(Default)]
+pub struct Stamper {
+    secs: i64,
+    text: Option<String>,
+    set: bool,
+}
+
+impl Stamper {
+    fn second(&mut self, secs: i64) -> Option<&str> {
+        if !self.set || self.secs != secs {
+            self.text = Local
+                .timestamp_opt(secs, 0)
+                .single()
+                .map(|ts| ts.format("%Y-%m-%d %H:%M:%S").to_string());
+            self.secs = secs;
+            self.set = true;
+        }
+        self.text.as_deref()
+    }
+}
+
+/// `txt_line` appended to `out` without its newline. Leaves `out` as it was and returns false for a line with no text.
+pub fn push_txt_line(
+    out: &mut String,
+    ev: &Ev,
+    names: &HashMap<String, String>,
+    stamps: &mut Stamper,
+) -> bool {
+    use std::fmt::Write;
     if matches!(ev.code.as_str(), "P" | "SN" | "IN" | "PR") {
-        return None;
+        return false;
     }
-    let ts = Local
-        .timestamp_opt(ev.cs / 100, (ev.cs % 100) as u32 * 10_000_000)
-        .single()?;
-    let stamp = format!(
-        "{}.{:02}",
-        ts.format("%Y-%m-%d %H:%M:%S"),
-        ev.cs.rem_euclid(100)
-    );
+    let start = out.len();
+    if ev.cs >= 0 {
+        let Some(second) = stamps.second(ev.cs / 100) else {
+            return false;
+        };
+        out.push_str(second);
+        let _ = write!(out, ".{:02}", ev.cs % 100);
+    } else {
+        let Some(ts) = Local
+            .timestamp_opt(ev.cs / 100, (ev.cs % 100) as u32 * 10_000_000)
+            .single()
+        else {
+            return false;
+        };
+        let _ = write!(
+            out,
+            "{}.{:02}",
+            ts.format("%Y-%m-%d %H:%M:%S"),
+            ev.cs.rem_euclid(100)
+        );
+    }
     let d = details(&ev.code, &ev.fields, names);
-    let mut line = format!("{stamp}  {:<9}", word(&ev.code));
+    let _ = write!(out, "  {:<9}", word(&ev.code));
     if !d.is_empty() {
-        line.push_str("  ");
-        line.push_str(&d);
+        out.push_str("  ");
+        out.push_str(&d);
     }
-    Some(line.trim_end().to_string())
+    let kept = start + out[start..].trim_end().len();
+    out.truncate(kept);
+    true
 }
 
 /// Raw payload line: `<epoch ms>\t<code>\t<fields...>`.
 pub fn scl_line(ev: &Ev) -> String {
-    let mut s = format!("{}\t{}", ev.cs * 10, ev.code);
-    if !ev.fields.is_empty() {
-        s.push('\t');
-        s.push_str(&ev.fields.join("\t"));
-    }
+    let mut s = String::new();
+    push_scl_line(&mut s, ev);
     s
+}
+
+/// `scl_line` appended to `out` without its newline.
+pub fn push_scl_line(out: &mut String, ev: &Ev) {
+    use std::fmt::Write;
+    let _ = write!(out, "{}\t{}", ev.cs * 10, ev.code);
+    for f in &ev.fields {
+        out.push('\t');
+        out.push_str(f);
+    }
 }
 
 /// A character's name as the app shows it: first name and surname, `Name-Surname` as `Name Surname`.
@@ -4966,17 +5028,26 @@ fn player_fields(code: &str, f: &[String]) -> &'static [usize] {
 /// line without the timestamp, with player names as `display_name` shows them.
 /// Unknown codes render as the code plus the fields joined, never an error.
 pub fn event_parts(ev: &Ev, names: &HashMap<String, String>) -> (String, String) {
-    let at = player_fields(&ev.code, &ev.fields);
+    event_parts_of(&ev.code, &ev.fields, names)
+}
+
+/// `event_parts` for a line held as its code and fields.
+pub fn event_parts_of(
+    code: &str,
+    fields: &[String],
+    names: &HashMap<String, String>,
+) -> (String, String) {
+    let at = player_fields(code, fields);
     let text = if at.is_empty() {
-        details(&ev.code, &ev.fields, names)
+        details(code, fields, names)
     } else {
-        let mut fields = ev.fields.clone();
+        let mut fields = fields.to_vec();
         for &i in at {
             if let Some(v) = fields.get_mut(i) {
                 *v = display_name(v);
             }
         }
-        details(&ev.code, &fields, names)
+        details(code, &fields, names)
     };
-    (word(&ev.code).to_string(), text)
+    (word(code).to_string(), text)
 }

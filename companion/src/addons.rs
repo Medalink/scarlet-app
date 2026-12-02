@@ -293,9 +293,11 @@ pub fn read_payloads(char_dir: &Path) -> Vec<AddonEv> {
         }
         per_file.push(out);
     }
-    let mut out = crate::archive::merge_by(per_file, |e, h| {
-        std::hash::Hash::hash(&(e.cs, &e.key, &e.code, &e.fields), h)
-    });
+    let mut out = crate::archive::merge_by(
+        per_file,
+        |e, h| std::hash::Hash::hash(&(e.cs, &e.key, &e.code, &e.fields), h),
+        |a, b| a.cs == b.cs && a.key == b.key && a.code == b.code && a.fields == b.fields,
+    );
     out.sort_by_key(|e| e.cs);
     out
 }

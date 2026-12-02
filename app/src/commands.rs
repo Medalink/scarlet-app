@@ -25,6 +25,7 @@ pub fn preload() -> &'static State {
     CELL.get_or_init(|| {
         let settings = settings::load();
         let store = Store::load(&settings.data);
+        store.maps(|| build_maps(&store, None));
         State {
             store: RwLock::new(Arc::new(store)),
             settings: Mutex::new(settings),
@@ -63,6 +64,7 @@ pub fn reload(app: &AppHandle) {
         .data
         .clone();
     let store = Store::load(&dir);
+    store.maps(|| build_maps(&store, None));
     *s.store.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(store);
     let _ = app.emit("store-changed", ());
     crate::backup::maybe_auto(app);
@@ -186,6 +188,13 @@ pub fn map_name(st: &Store, id: u32) -> String {
 }
 
 fn maps_of(st: &Store, ch: Option<u32>) -> Vec<MapInfo> {
+    match ch {
+        None => st.maps(|| build_maps(st, None)).to_vec(),
+        Some(_) => build_maps(st, ch),
+    }
+}
+
+fn build_maps(st: &Store, ch: Option<u32>) -> Vec<MapInfo> {
     let mut counts: BTreeMap<u32, u64> = BTreeMap::new();
     for pl in st.polylines.iter().filter(|pl| !pl.dash) {
         let owned = pl.session == u32::MAX
@@ -199,9 +208,15 @@ fn maps_of(st: &Store, ch: Option<u32>) -> Vec<MapInfo> {
         }
         *counts.entry(pl.map).or_default() += pl.pts.len() as u64;
     }
-    let seconds = zone_seconds(st, ch, |r| {
-        r.fields.first().and_then(|m| m.parse::<u32>().ok())
-    });
+    let mut seconds: HashMap<u32, i64> = HashMap::new();
+    for (i, per_char) in st.map_seconds.iter().enumerate() {
+        if ch.is_some_and(|cc| cc as usize != i) {
+            continue;
+        }
+        for (map, secs) in per_char {
+            *seconds.entry(*map).or_default() += secs;
+        }
+    }
     let mut maps: Vec<MapInfo> = counts
         .into_iter()
         .map(|(id, points)| MapInfo {
@@ -710,32 +725,30 @@ pub async fn timeline(
         with_store(&app, |st| {
             let c = ch.and_then(|n| st.char_index(&n));
             let ql = q.to_lowercase();
-            let mut rows = Vec::new();
-            let mut total = 0u64;
-            for l in st.lines() {
-                if c.is_some_and(|cc| l.ch != cc) {
-                    continue;
-                }
-                if !codes.is_empty() && !codes.iter().any(|k| k == &l.code) {
-                    continue;
-                }
-                if l.ms < from_ms || l.ms > to_ms {
-                    continue;
-                }
-                if !ql.is_empty() && !contains_ci(&l.text, &ql) {
-                    continue;
-                }
-                total += 1;
-                if total > offset && rows.len() < limit as usize {
-                    rows.push(TRow {
-                        ms: l.ms,
-                        code: l.code.clone(),
-                        word: l.word.clone(),
-                        who: st.chars.get(l.ch as usize).cloned().unwrap_or_default(),
-                        text: l.text.clone(),
-                    });
-                }
-            }
+            let query = crate::store::TimelineQuery {
+                ch: c,
+                codes: &codes,
+                from_ms,
+                to_ms,
+                needle: &ql,
+            };
+            let (total, page) =
+                st.timeline_page(&query, |text| contains_ci(text, &ql), offset, limit);
+            let rows = page
+                .into_iter()
+                .map(|i| {
+                    let r = &st.events[i];
+                    let (word, text) =
+                        scarlet::events::event_parts_of(&r.code, &r.fields, &st.names);
+                    TRow {
+                        ms: r.ms,
+                        code: r.code.to_string(),
+                        word,
+                        who: st.chars.get(r.ch as usize).cloned().unwrap_or_default(),
+                        text,
+                    }
+                })
+                .collect();
             TimelinePage { total, rows }
         })
     })

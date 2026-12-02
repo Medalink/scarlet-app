@@ -7,18 +7,16 @@ macro_rules! out {
     () => {
         $crate::out!("")
     };
-    ($($arg:tt)*) => {{
-        use ::std::io::Write as _;
-        let _ = ::std::writeln!(::std::io::stdout().lock(), $($arg)*);
-    }};
+    ($($arg:tt)*) => {
+        $crate::console::emit($crate::console::Stream::Out, ::std::format_args!($($arg)*))
+    };
 }
 
 #[macro_export]
 macro_rules! err {
-    ($($arg:tt)*) => {{
-        use ::std::io::Write as _;
-        let _ = ::std::writeln!(::std::io::stderr().lock(), $($arg)*);
-    }};
+    ($($arg:tt)*) => {
+        $crate::console::emit($crate::console::Stream::Err, ::std::format_args!($($arg)*))
+    };
 }
 
 pub mod addons;
@@ -27,6 +25,7 @@ pub mod archive;
 pub mod art;
 pub mod clientcache;
 pub mod combatlog;
+pub mod console;
 pub mod counts;
 pub mod dungeonjournal;
 pub mod dungeons;

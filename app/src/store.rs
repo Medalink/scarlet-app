@@ -5,7 +5,7 @@
 use crate::layers::{self, Layers};
 use scarlet::addons;
 use scarlet::archive::{self, Event};
-use scarlet::events::{self, Ev};
+use scarlet::events;
 use scarlet::goals::Goals;
 use scarlet::lifetime::{self, Lifetime};
 use scarlet::part::sales::Sales;
@@ -13,25 +13,77 @@ use scarlet::professions::Decoded;
 use scarlet::recap::Tally;
 use scarlet::renames::Book;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+
+/// A line code, kept once for the whole store however many rows carry it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Code(&'static str);
+
+static CODES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+impl Code {
+    pub fn new(code: &str) -> Code {
+        let mut known = CODES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(found) = known.iter().find(|k| **k == code) {
+            return Code(found);
+        }
+        let kept: &'static str = Box::leak(code.to_string().into_boxed_str());
+        known.push(kept);
+        Code(kept)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        self.0
+    }
+}
+
+impl Deref for Code {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.0
+    }
+}
+
+impl PartialEq<&str> for Code {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
+impl PartialEq<str> for Code {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+impl PartialEq<Code> for &str {
+    fn eq(&self, other: &Code) -> bool {
+        *self == other.0
+    }
+}
+
+impl std::fmt::Display for Code {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::fmt::Debug for Code {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.0, f)
+    }
+}
 
 /// One event with its character index.
 pub struct Row {
     pub ms: i64,
     pub ch: u32,
-    pub code: String,
+    pub code: Code,
     pub fields: Vec<String>,
-}
-
-/// A timeline line: everything except P, SN and IN, rendered like
-/// scarlet.txt (`word` + `text`, timestamp added by the UI).
-pub struct TLine {
-    pub ms: i64,
-    pub ch: u32,
-    pub code: String,
-    pub word: String,
-    pub text: String,
 }
 
 #[derive(Clone)]
@@ -52,6 +104,15 @@ pub struct MapLine {
     pub pts: Vec<(f32, f32)>,
     /// A teleport on one map: two points drawn as a dashed jump, never merged into a path.
     pub dash: bool,
+}
+
+/// The filters of one timeline request. `needle` is lower case and may be empty.
+pub struct TimelineQuery<'a> {
+    pub ch: Option<u32>,
+    pub codes: &'a [String],
+    pub from_ms: i64,
+    pub to_ms: i64,
+    pub needle: &'a str,
 }
 
 pub struct Store {
@@ -79,8 +140,11 @@ pub struct Store {
     local_prices: OnceLock<crate::prices::Local>,
     spotlight: OnceLock<crate::spotlight::Index>,
     pub lifetimes: Vec<Lifetime>,
-    /// Formatted timeline rows, built lazily on first Timeline access.
-    lines: OnceLock<Vec<TLine>>,
+    /// The matches of the last timeline search, so paging through them does not search again.
+    hits: Mutex<Option<(HitKey, Arc<[usize]>)>>,
+    /// Seconds spent on each map by each character, from the zone lines.
+    pub map_seconds: Vec<HashMap<u32, i64>>,
+    maps: OnceLock<Vec<crate::commands::MapInfo>>,
     pub line_count: usize,
     pub sessions: Vec<Session>,
     /// uiMapID -> name, from Z lines.
@@ -97,6 +161,22 @@ pub struct Store {
     pub code_counts: BTreeMap<String, u64>,
     pub first_ms: i64,
     pub last_ms: i64,
+}
+
+type HitKey = (Option<u32>, Vec<String>, i64, i64, String);
+
+struct CharLoad {
+    rows: Vec<Row>,
+    paths: Vec<(Row, i8)>,
+    names: HashMap<String, String>,
+    zones: BTreeMap<u32, String>,
+    code_counts: BTreeMap<String, u64>,
+    sessions: Vec<Session>,
+    polylines: Vec<MapLine>,
+    layers: Layers,
+    lifetime: Lifetime,
+    seconds: HashMap<u32, i64>,
+    lines: usize,
 }
 
 fn load_map_index(data_dir: &Path) -> HashMap<u32, (String, String)> {
@@ -124,18 +204,265 @@ fn load_map_index(data_dir: &Path) -> HashMap<u32, (String, String)> {
         .collect()
 }
 
+fn map_seconds(rows: &[Row]) -> HashMap<u32, i64> {
+    let mut secs: HashMap<u32, i64> = HashMap::new();
+    let Some(first) = rows.first() else {
+        return secs;
+    };
+    let mut prev = first.ms;
+    let mut zone: Option<u32> = None;
+    for r in rows {
+        if r.code == "S" {
+            zone = None;
+        }
+        if let Some(z) = zone {
+            let dt = (r.ms - prev) / 1000;
+            if (0..=3600).contains(&dt) {
+                *secs.entry(z).or_default() += dt;
+            }
+        }
+        prev = r.ms;
+        if r.code == "Z" {
+            zone = r.fields.first().and_then(|m| m.parse::<u32>().ok());
+        }
+    }
+    secs
+}
+
+fn load_char(ch: u32, own_dirs: &[PathBuf]) -> CharLoad {
+    let mut names: HashMap<String, String> = HashMap::new();
+    let mut zones: BTreeMap<u32, String> = BTreeMap::new();
+    let mut code_counts: BTreeMap<String, u64> = BTreeMap::new();
+    let mut sessions: Vec<Session> = Vec::new();
+    let mut polylines: Vec<MapLine> = Vec::new();
+    let mut layer_data = Layers::new();
+    let mut paths: Vec<(Row, i8)> = Vec::new();
+    let mut parsed: Vec<Event> = Vec::new();
+    let mut fishing: HashSet<String> = HashSet::new();
+    let read = own_dirs
+        .iter()
+        .filter_map(|cd| archive::char_payloads(cd).ok())
+        .flatten()
+        .filter_map(|p| archive::read_payload(&p).ok())
+        .map(|pl| pl.events);
+    for e in archive::merge(read) {
+        if e.code == "SN"
+            && let [id, name, ..] = e.fields.as_slice()
+            && name == "Fishing"
+        {
+            fishing.insert(id.clone());
+        }
+        if let Some((kind, id, n)) = archive::name_of(&e) {
+            names.insert(events::name_key(kind, &id), n);
+        } else if e.code == "Z"
+            && let (Some(map), Some(zone)) =
+                (e.fields.first(), e.fields.get(4).filter(|z| !z.is_empty()))
+            && let Ok(m) = map.parse::<u32>()
+        {
+            zones.entry(m).or_insert_with(|| zone.clone());
+        }
+        parsed.push(e);
+    }
+
+    parsed.sort_by_key(|e| e.ms);
+
+    let mut rows: Vec<Row> = Vec::with_capacity(parsed.len());
+    let mut codes: HashMap<String, Code> = HashMap::new();
+    let mut cur_session: u32 = u32::MAX;
+    let mut open: Option<usize> = None;
+    let mut feed = layers::Feed::new(ch, fishing);
+    for mut e in parsed {
+        feed.line(&mut layer_data, e.ms, &e.code, &e.fields);
+        if !matches!(e.code.as_str(), "P" | "SN" | "IN") {
+            match code_counts.get_mut(e.code.as_str()) {
+                Some(n) => *n += 1,
+                None => {
+                    code_counts.insert(e.code.clone(), 1);
+                }
+            }
+        }
+        let code = match codes.get(e.code.as_str()) {
+            Some(code) => *code,
+            None => {
+                let code = Code::new(&e.code);
+                codes.insert(std::mem::take(&mut e.code), code);
+                code
+            }
+        };
+        match code.as_str() {
+            "P" => {
+                if let [map, x, y, ..] = e.fields.as_slice()
+                    && let (Ok(m), Ok(x), Ok(y)) =
+                        (map.parse::<u32>(), x.parse::<i64>(), y.parse::<i64>())
+                {
+                    let pt = (x as f32 / 100.0, y as f32 / 100.0);
+                    match polylines.last_mut() {
+                        Some(last)
+                            if !last.dash && last.map == m && last.session == cur_session =>
+                        {
+                            last.pts.push(pt);
+                        }
+                        _ => polylines.push(MapLine {
+                            map: m,
+                            session: cur_session,
+                            pts: vec![pt],
+                            dash: false,
+                        }),
+                    }
+                }
+                let facing = e
+                    .fields
+                    .get(3)
+                    .and_then(|f| f.parse::<i8>().ok())
+                    .filter(|f| (0..16).contains(f))
+                    .unwrap_or(-1);
+                e.fields.truncate(3);
+                paths.push((
+                    Row {
+                        ms: e.ms,
+                        ch,
+                        code,
+                        fields: std::mem::take(&mut e.fields),
+                    },
+                    facing,
+                ));
+                continue;
+            }
+            // TE fromMap fromX fromY toMap toX toY: a teleport inside one map is a dashed jump.
+            "TE" => {
+                if let [_, _, _, fm, fx, fy, tm, tx, ty, ..] = e.fields.as_slice()
+                    && fm == tm
+                    && let (Ok(m), Ok(fx), Ok(fy), Ok(tx), Ok(ty)) = (
+                        fm.parse::<u32>(),
+                        fx.parse::<f32>(),
+                        fy.parse::<f32>(),
+                        tx.parse::<f32>(),
+                        ty.parse::<f32>(),
+                    )
+                {
+                    polylines.push(MapLine {
+                        map: m,
+                        session: cur_session,
+                        pts: vec![(fx / 100.0, fy / 100.0), (tx / 100.0, ty / 100.0)],
+                        dash: true,
+                    });
+                }
+            }
+            "S" => {
+                cur_session = sessions.len() as u32;
+                open = Some(sessions.len());
+                sessions.push(Session {
+                    ch,
+                    start: e.ms,
+                    end: e.ms,
+                    zones: vec![],
+                    kills: 0,
+                    xp: 0,
+                    money: 0,
+                    casts: 0,
+                });
+            }
+            "ES" => {
+                if let Some(i) = open.take() {
+                    sessions[i].end = e.ms;
+                }
+                cur_session = u32::MAX;
+            }
+            _ => {}
+        }
+        if let Some(i) = open {
+            let s = &mut sessions[i];
+            // A session cut off without ES ends at its last event.
+            s.end = s.end.max(e.ms);
+            match code.as_str() {
+                "K" => s.kills += 1,
+                "C" => s.casts += 1,
+                "X" => s.xp += e.fields.first().and_then(|f| f.parse().ok()).unwrap_or(0),
+                "M" => s.money += e.fields.first().and_then(|f| f.parse().ok()).unwrap_or(0),
+                "Z" => {
+                    if let Some(z) = e.fields.get(4).filter(|z| !z.is_empty()) {
+                        let last = s.zones.last();
+                        if last != Some(z) {
+                            s.zones.push(z.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        rows.push(Row {
+            ms: e.ms,
+            ch,
+            code,
+            fields: std::mem::take(&mut e.fields),
+        });
+    }
+    for cd in own_dirs {
+        for ev in addons::read_payloads(cd) {
+            feed.addon(&mut layer_data, &ev.key, &ev.code, &ev.fields);
+        }
+    }
+    let lifetime = lifetime::build(
+        rows.iter()
+            .map(|r| (r.ms, r.code.as_str(), r.fields.as_slice())),
+    );
+    let lines = rows
+        .iter()
+        .filter(|r| !matches!(r.code.as_str(), "P" | "SN" | "IN" | "PR"))
+        .count();
+    let seconds = map_seconds(&rows);
+    CharLoad {
+        rows,
+        paths,
+        names,
+        zones,
+        code_counts,
+        sessions,
+        polylines,
+        layers: layer_data,
+        lifetime,
+        seconds,
+        lines,
+    }
+}
+
+fn load_chars(plan: &[(u32, Vec<PathBuf>)]) -> Vec<CharLoad> {
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(2)
+        .min(plan.len());
+    if workers <= 1 {
+        return plan.iter().map(|(ch, dirs)| load_char(*ch, dirs)).collect();
+    }
+    let slots: Vec<Mutex<Option<CharLoad>>> = plan.iter().map(|_| Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((ch, dirs)) = plan.get(at) else {
+                        break;
+                    };
+                    let done = load_char(*ch, dirs);
+                    *slots[at].lock().unwrap_or_else(|e| e.into_inner()) = Some(done);
+                }
+            });
+        }
+    });
+    slots
+        .into_iter()
+        .filter_map(|slot| slot.into_inner().unwrap_or_else(|e| e.into_inner()))
+        .collect()
+}
+
 impl Store {
     /// Read every payload for every character under `dir`.
     pub fn load(dir: &Path) -> Store {
         let mut chars: Vec<String> = Vec::new();
-        let mut rows: Vec<Row> = Vec::new();
-        let mut paths: Vec<(Row, i8)> = Vec::new();
         let mut names: HashMap<String, String> = HashMap::new();
         let mut zones: BTreeMap<u32, String> = BTreeMap::new();
         let mut code_counts: BTreeMap<String, u64> = BTreeMap::new();
-        let mut sessions: Vec<Session> = Vec::new();
-        let mut polylines: Vec<MapLine> = Vec::new();
-        let mut layer_data = Layers::new();
 
         let Ok(entries) = std::fs::read_dir(dir) else {
             return Store::empty(dir);
@@ -165,6 +492,7 @@ impl Store {
         }
         let mut dirs: Vec<Vec<PathBuf>> = Vec::new();
         let mut former: Vec<Vec<String>> = Vec::new();
+        let mut plan: Vec<(u32, Vec<PathBuf>)> = Vec::new();
 
         for (name, mut folded) in groups {
             folded.retain(|f| *f != name);
@@ -173,164 +501,40 @@ impl Store {
             let ch = chars.len() as u32;
             chars.push(name);
             former.push(folded);
-
-            // Pass 1: names and zones, so pass 2 renders with them.
-            let mut parsed: Vec<Event> = Vec::new();
-            let mut fishing: HashSet<String> = HashSet::new();
-            let read = own_dirs
-                .iter()
-                .filter_map(|cd| archive::char_payloads(cd).ok())
-                .flatten()
-                .filter_map(|p| archive::read_payload(&p).ok())
-                .map(|pl| pl.events);
-            for e in archive::merge(read) {
-                if e.code == "SN"
-                    && let [id, name, ..] = e.fields.as_slice()
-                    && name == "Fishing"
-                {
-                    fishing.insert(id.clone());
-                }
-                if let Some((kind, id, n)) = archive::name_of(&e) {
-                    names.insert(events::name_key(kind, &id), n);
-                } else if e.code == "Z"
-                    && let (Some(map), Some(zone)) =
-                        (e.fields.first(), e.fields.get(4).filter(|z| !z.is_empty()))
-                    && let Ok(m) = map.parse::<u32>()
-                {
-                    zones.entry(m).or_insert_with(|| zone.clone());
-                }
-                parsed.push(e);
-            }
-
-            parsed.sort_by_key(|e| e.ms);
-
-            // Pass 2: rows, sessions and polylines.
-            let mut cur_session: u32 = u32::MAX;
-            let mut open: Option<usize> = None;
-            let mut feed = layers::Feed::new(ch, fishing);
-            for mut e in parsed {
-                feed.line(&mut layer_data, e.ms, &e.code, &e.fields);
-                if !matches!(e.code.as_str(), "P" | "SN" | "IN") {
-                    *code_counts.entry(e.code.clone()).or_default() += 1;
-                }
-                match e.code.as_str() {
-                    "P" => {
-                        if let [map, x, y, ..] = e.fields.as_slice()
-                            && let (Ok(m), Ok(x), Ok(y)) =
-                                (map.parse::<u32>(), x.parse::<i64>(), y.parse::<i64>())
-                        {
-                            let pt = (x as f32 / 100.0, y as f32 / 100.0);
-                            match polylines.last_mut() {
-                                Some(last)
-                                    if !last.dash
-                                        && last.map == m
-                                        && last.session == cur_session =>
-                                {
-                                    last.pts.push(pt);
-                                }
-                                _ => polylines.push(MapLine {
-                                    map: m,
-                                    session: cur_session,
-                                    pts: vec![pt],
-                                    dash: false,
-                                }),
-                            }
-                        }
-                        let facing = e
-                            .fields
-                            .get(3)
-                            .and_then(|f| f.parse::<i8>().ok())
-                            .filter(|f| (0..16).contains(f))
-                            .unwrap_or(-1);
-                        e.fields.truncate(3);
-                        paths.push((
-                            Row {
-                                ms: e.ms,
-                                ch,
-                                code: std::mem::take(&mut e.code),
-                                fields: std::mem::take(&mut e.fields),
-                            },
-                            facing,
-                        ));
-                        continue;
-                    }
-                    // TE fromMap fromX fromY toMap toX toY: a teleport inside one map is a dashed jump.
-                    "TE" => {
-                        if let [_, _, _, fm, fx, fy, tm, tx, ty, ..] = e.fields.as_slice()
-                            && fm == tm
-                            && let (Ok(m), Ok(fx), Ok(fy), Ok(tx), Ok(ty)) = (
-                                fm.parse::<u32>(),
-                                fx.parse::<f32>(),
-                                fy.parse::<f32>(),
-                                tx.parse::<f32>(),
-                                ty.parse::<f32>(),
-                            )
-                        {
-                            polylines.push(MapLine {
-                                map: m,
-                                session: cur_session,
-                                pts: vec![(fx / 100.0, fy / 100.0), (tx / 100.0, ty / 100.0)],
-                                dash: true,
-                            });
-                        }
-                    }
-                    "S" => {
-                        cur_session = sessions.len() as u32;
-                        open = Some(sessions.len());
-                        sessions.push(Session {
-                            ch,
-                            start: e.ms,
-                            end: e.ms,
-                            zones: vec![],
-                            kills: 0,
-                            xp: 0,
-                            money: 0,
-                            casts: 0,
-                        });
-                    }
-                    "ES" => {
-                        if let Some(i) = open.take() {
-                            sessions[i].end = e.ms;
-                        }
-                        cur_session = u32::MAX;
-                    }
-                    _ => {}
-                }
-                if let Some(i) = open {
-                    let s = &mut sessions[i];
-                    // A session cut off without ES ends at its last event.
-                    s.end = s.end.max(e.ms);
-                    match e.code.as_str() {
-                        "K" => s.kills += 1,
-                        "C" => s.casts += 1,
-                        "X" => s.xp += e.fields.first().and_then(|f| f.parse().ok()).unwrap_or(0),
-                        "M" => {
-                            s.money += e.fields.first().and_then(|f| f.parse().ok()).unwrap_or(0)
-                        }
-                        "Z" => {
-                            if let Some(z) = e.fields.get(4).filter(|z| !z.is_empty()) {
-                                let last = s.zones.last();
-                                if last != Some(z) {
-                                    s.zones.push(z.clone());
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                rows.push(Row {
-                    ms: e.ms,
-                    ch,
-                    code: std::mem::take(&mut e.code),
-                    fields: std::mem::take(&mut e.fields),
-                });
-            }
-            for cd in &own_dirs {
-                for ev in addons::read_payloads(cd) {
-                    feed.addon(&mut layer_data, &ev.key, &ev.code, &ev.fields);
-                }
-            }
+            plan.push((ch, own_dirs.clone()));
             dirs.push(own_dirs);
+        }
+
+        let mut rows: Vec<Row> = Vec::new();
+        let mut paths: Vec<(Row, i8)> = Vec::new();
+        let mut sessions: Vec<Session> = Vec::new();
+        let mut polylines: Vec<MapLine> = Vec::new();
+        let mut layer_data = Layers::new();
+        let mut lifetimes: Vec<Lifetime> = Vec::new();
+        let mut map_seconds: Vec<HashMap<u32, i64>> = Vec::new();
+        let mut line_count = 0;
+        for done in load_chars(&plan) {
+            names.extend(done.names);
+            for (map, zone) in done.zones {
+                zones.entry(map).or_insert(zone);
+            }
+            for (code, n) in done.code_counts {
+                *code_counts.entry(code).or_default() += n;
+            }
+            let offset = sessions.len() as u32;
+            sessions.extend(done.sessions);
+            polylines.extend(done.polylines.into_iter().map(|mut pl| {
+                if pl.session != u32::MAX {
+                    pl.session += offset;
+                }
+                pl
+            }));
+            layer_data.extend(done.layers);
+            rows.extend(done.rows);
+            paths.extend(done.paths);
+            lifetimes.push(done.lifetime);
+            map_seconds.push(done.seconds);
+            line_count += done.lines;
         }
 
         rows.sort_by_key(|r| r.ms);
@@ -358,20 +562,6 @@ impl Store {
 
         let first_ms = rows.first().map(|r| r.ms).unwrap_or(0);
         let last_ms = rows.last().map(|r| r.ms).unwrap_or(0);
-        let line_count = rows
-            .iter()
-            .filter(|r| !matches!(r.code.as_str(), "P" | "SN" | "IN" | "PR"))
-            .count();
-
-        let lifetimes = (0..chars.len() as u32)
-            .map(|ch| {
-                lifetime::build(
-                    rows.iter()
-                        .filter(|r| r.ch == ch)
-                        .map(|r| (r.ms, r.code.as_str(), r.fields.as_slice())),
-                )
-            })
-            .collect();
 
         Store {
             map_index: load_map_index(dir),
@@ -394,7 +584,9 @@ impl Store {
             local_prices: OnceLock::new(),
             spotlight: OnceLock::new(),
             lifetimes,
-            lines: OnceLock::new(),
+            hits: Mutex::new(None),
+            map_seconds,
+            maps: OnceLock::new(),
             line_count,
             sessions,
             zones,
@@ -407,30 +599,81 @@ impl Store {
         }
     }
 
-    /// Timeline lines: formatted once on first Timeline access.
-    pub fn lines(&self) -> &[TLine] {
-        self.lines.get_or_init(|| {
-            let mut out = Vec::with_capacity(self.line_count);
-            for r in &self.events {
-                if matches!(r.code.as_str(), "P" | "SN" | "IN" | "PR") {
+    /// The maps every character visited, built once per load.
+    pub fn maps(
+        &self,
+        build: impl FnOnce() -> Vec<crate::commands::MapInfo>,
+    ) -> &[crate::commands::MapInfo] {
+        self.maps.get_or_init(build)
+    }
+
+    /// How many timeline lines match, and the places in `events` of the `limit` after the first `offset` of them.
+    /// A search of the text reads every line once and keeps what it found for the next page.
+    pub fn timeline_page(
+        &self,
+        query: &TimelineQuery<'_>,
+        text_matches: impl Fn(&str) -> bool,
+        offset: u64,
+        limit: u64,
+    ) -> (u64, Vec<usize>) {
+        let wanted = |r: &Row| {
+            !matches!(r.code.as_str(), "P" | "SN" | "IN" | "PR")
+                && query.ch.is_none_or(|c| r.ch == c)
+                && (query.codes.is_empty() || query.codes.iter().any(|k| k == r.code.as_str()))
+        };
+        let start = self.events.partition_point(|r| r.ms < query.from_ms);
+        let window = self.events[start..]
+            .iter()
+            .enumerate()
+            .take_while(|(_, r)| r.ms <= query.to_ms)
+            .map(|(i, r)| (start + i, r));
+        if query.needle.is_empty() {
+            let mut total = 0u64;
+            let mut page = Vec::new();
+            for (i, r) in window {
+                if !wanted(r) {
                     continue;
                 }
-                let ev = Ev {
-                    cs: r.ms / 10,
-                    code: r.code.clone(),
-                    fields: r.fields.clone(),
-                };
-                let (word, text) = events::event_parts(&ev, &self.names);
-                out.push(TLine {
-                    ms: r.ms,
-                    ch: r.ch,
-                    code: ev.code,
-                    word,
-                    text,
-                });
+                total += 1;
+                if total > offset && (page.len() as u64) < limit {
+                    page.push(i);
+                }
             }
-            out
-        })
+            return (total, page);
+        }
+        let key: HitKey = (
+            query.ch,
+            query.codes.to_vec(),
+            query.from_ms,
+            query.to_ms,
+            query.needle.to_string(),
+        );
+        let cached = self
+            .hits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|(k, _)| *k == key)
+            .map(|(_, hits)| hits.clone());
+        let hits = cached.unwrap_or_else(|| {
+            let hits: Arc<[usize]> = window
+                .filter(|(_, r)| wanted(r))
+                .filter(|(_, r)| {
+                    let (_, text) = events::event_parts_of(&r.code, &r.fields, &self.names);
+                    text_matches(&text)
+                })
+                .map(|(i, _)| i)
+                .collect();
+            *self.hits.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, hits.clone()));
+            hits
+        });
+        let page = hits
+            .iter()
+            .skip(offset as usize)
+            .take(limit as usize)
+            .copied()
+            .collect();
+        (hits.len() as u64, page)
     }
 
     fn empty(dir: &Path) -> Store {
@@ -455,7 +698,9 @@ impl Store {
             local_prices: OnceLock::new(),
             spotlight: OnceLock::new(),
             lifetimes: vec![],
-            lines: OnceLock::new(),
+            hits: Mutex::new(None),
+            map_seconds: vec![],
+            maps: OnceLock::new(),
             line_count: 0,
             sessions: vec![],
             zones: BTreeMap::new(),

@@ -4,11 +4,105 @@
 
 use crate::events;
 use std::collections::HashMap;
-use std::collections::hash_map::DefaultHasher;
 use std::fs;
-use std::hash::{Hash, Hasher};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::io::Read;
 use std::path::Path;
+
+/// A fast 64-bit hasher for line identity, mixing eight bytes at a time.
+pub struct LineHasher(u64);
+
+const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
+
+impl Default for LineHasher {
+    fn default() -> Self {
+        Self(0xA076_1D64_78BD_642F)
+    }
+}
+
+impl LineHasher {
+    fn add(&mut self, word: u64) {
+        let p = u128::from(self.0 ^ word) * u128::from(MIX);
+        self.0 = (p as u64) ^ ((p >> 64) as u64);
+    }
+}
+
+impl Hasher for LineHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        let (words, tail) = bytes.as_chunks::<8>();
+        for w in words {
+            self.add(u64::from_le_bytes(*w));
+        }
+        if !tail.is_empty() {
+            let mut last = [0u8; 8];
+            last[..tail.len()].copy_from_slice(tail);
+            self.add(u64::from_le_bytes(last) ^ ((tail.len() as u64) << 56));
+        }
+    }
+
+    fn write_u8(&mut self, i: u8) {
+        self.add(u64::from(i));
+    }
+
+    fn write_u64(&mut self, i: u64) {
+        self.add(i);
+    }
+
+    fn write_i64(&mut self, i: i64) {
+        self.add(i as u64);
+    }
+
+    fn write_usize(&mut self, i: usize) {
+        self.add(i as u64);
+    }
+
+    fn finish(&self) -> u64 {
+        let mut z = self.0;
+        z ^= z >> 32;
+        z = z.wrapping_mul(0xD6E8_FEB8_6659_FD93);
+        z ^= z >> 32;
+        z = z.wrapping_mul(0xD6E8_FEB8_6659_FD93);
+        z ^ (z >> 32)
+    }
+}
+
+/// Passes through keys that are already well mixed hashes.
+#[derive(Default)]
+pub struct KeyHasher(u64);
+
+impl Hasher for KeyHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.0 = (self.0 << 8) | u64::from(*b);
+        }
+    }
+
+    fn write_u64(&mut self, i: u64) {
+        self.0 = i;
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+pub type HashedKeys<V> = HashMap<u64, V, BuildHasherDefault<KeyHasher>>;
+
+/// The identity of one line: the same for two lines whose fields join to the same tab separated text.
+pub fn line_hash(ms: i64, code: &str, fields: &[String]) -> u64 {
+    let mut h = LineHasher::default();
+    h.write_i64(ms);
+    h.write(code.as_bytes());
+    h.write_u8(0xff);
+    for (i, f) in fields.iter().enumerate() {
+        if i > 0 {
+            h.write_u8(b'\t');
+        }
+        h.write(f.as_bytes());
+    }
+    h.write_u8(0xff);
+    h.finish()
+}
 
 /// One event as stored in a payload. `ms` is epoch milliseconds.
 pub struct Event {
@@ -43,7 +137,7 @@ pub fn parse_payload_text(text: &str) -> Payload {
         .trim_end_matches('\r')
         .to_string();
 
-    let mut events = Vec::new();
+    let mut events = Vec::with_capacity(text.len() / 48);
     for line in it {
         let line = line.trim_end_matches('\r');
         if line.is_empty() {
@@ -55,11 +149,17 @@ pub fn parse_payload_text(text: &str) -> Payload {
         };
         let code = f.next().unwrap_or("").to_string();
         let fields = match f.next() {
-            Some(rest) if !rest.is_empty() => rest.split('\t').map(str::to_string).collect(),
+            Some(rest) if !rest.is_empty() => {
+                let mut fields =
+                    Vec::with_capacity(rest.bytes().filter(|&b| b == b'\t').count() + 1);
+                fields.extend(rest.split('\t').map(str::to_string));
+                fields
+            }
             _ => Vec::new(),
         };
         events.push(Event { ms, code, fields });
     }
+    events.shrink_to_fit();
     Payload { character, events }
 }
 
@@ -67,35 +167,105 @@ pub fn parse_payload_text(text: &str) -> Payload {
 /// export that lost its state reads the whole recording a second time and writes it as one more payload. An event that
 /// repeats inside one payload stays; it is only a repeat when an earlier payload held it as often.
 pub fn merge(payloads: impl IntoIterator<Item = Vec<Event>>) -> Vec<Event> {
-    merge_by(payloads, |e, h| (e.ms, &e.code, &e.fields).hash(h))
+    merge_with(
+        payloads,
+        |e| line_hash(e.ms, &e.code, &e.fields),
+        |a, b| {
+            a.ms == b.ms
+                && a.code == b.code
+                && (a.fields == b.fields || a.fields.join("\t") == b.fields.join("\t"))
+        },
+    )
 }
 
-/// `merge` for any line type, with `identity` hashing what makes two lines the same line.
+/// `merge` for any line type, with `identity` hashing what makes two lines the same line and `same` confirming it
+/// when two hashes match.
 pub fn merge_by<T>(
     payloads: impl IntoIterator<Item = Vec<T>>,
-    identity: impl Fn(&T, &mut DefaultHasher),
+    identity: impl Fn(&T, &mut LineHasher),
+    same: impl Fn(&T, &T) -> bool,
 ) -> Vec<T> {
-    let hashed = |e: &T| {
-        let mut h = DefaultHasher::new();
-        identity(e, &mut h);
-        h.finish()
-    };
-    let mut held: HashMap<u64, usize> = HashMap::new();
-    let mut out = Vec::new();
+    merge_with(
+        payloads,
+        |e| {
+            let mut h = LineHasher::default();
+            identity(e, &mut h);
+            h.finish()
+        },
+        same,
+    )
+}
+
+struct Class {
+    first: usize,
+    held: usize,
+    here: usize,
+}
+
+enum Slot {
+    One(usize),
+    Many(Vec<usize>),
+}
+
+fn merge_with<T>(
+    payloads: impl IntoIterator<Item = Vec<T>>,
+    hashed: impl Fn(&T) -> u64,
+    same: impl Fn(&T, &T) -> bool,
+) -> Vec<T> {
+    let mut slots: HashedKeys<Slot> = HashedKeys::default();
+    let mut classes: Vec<Class> = Vec::new();
+    let mut touched: Vec<usize> = Vec::new();
+    let mut out: Vec<T> = Vec::new();
     for events in payloads {
-        let mut here: HashMap<u64, usize> = HashMap::new();
         for e in events {
             let key = hashed(&e);
-            let n = here.entry(key).or_insert(0);
-            *n += 1;
-            if *n > held.get(&key).copied().unwrap_or(0) {
+            let found = match slots.get(&key) {
+                Some(Slot::One(c)) => same(&out[classes[*c].first], &e).then_some(*c),
+                Some(Slot::Many(cs)) => cs
+                    .iter()
+                    .copied()
+                    .find(|&c| same(&out[classes[c].first], &e)),
+                None => None,
+            };
+            let c = match found {
+                Some(c) => c,
+                None => {
+                    let c = classes.len();
+                    classes.push(Class {
+                        first: out.len(),
+                        held: 0,
+                        here: 0,
+                    });
+                    match slots.entry(key) {
+                        std::collections::hash_map::Entry::Vacant(v) => {
+                            v.insert(Slot::One(c));
+                        }
+                        std::collections::hash_map::Entry::Occupied(mut o) => {
+                            let slot = o.get_mut();
+                            match slot {
+                                Slot::One(first) => *slot = Slot::Many(vec![*first, c]),
+                                Slot::Many(cs) => cs.push(c),
+                            }
+                        }
+                    }
+                    c
+                }
+            };
+            let class = &mut classes[c];
+            class.here += 1;
+            if class.here == 1 {
+                touched.push(c);
+            }
+            if class.here > class.held {
                 out.push(e);
             }
         }
-        for (key, n) in here {
-            let most = held.entry(key).or_insert(0);
-            *most = (*most).max(n);
+        for &c in &touched {
+            let class = &mut classes[c];
+            class.held = class.held.max(class.here);
+            class.here = 0;
         }
+        touched.clear();
     }
     out
 }
@@ -135,7 +305,7 @@ pub fn write_payload(
     for name in names {
         let dest = dir.join(name);
         match fs::read(&dest) {
-            Ok(held) if held == bytes => return Ok(dest),
+            Ok(held) if held == bytes || same_text(&held, bytes) => return Ok(dest),
             Ok(_) => continue,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let tmp = dest.with_extension("scl.tmp");
@@ -147,6 +317,11 @@ pub fn write_payload(
         }
     }
     unreachable!("the name list never ends")
+}
+
+fn same_text(a: &[u8], b: &[u8]) -> bool {
+    let decode = |raw: &[u8]| zstd::stream::decode_all(raw).ok();
+    matches!((decode(a), decode(b)), (Some(x), Some(y)) if x == y)
 }
 
 /// `Name-Surname` from the payload header, without decoding the body. Used to

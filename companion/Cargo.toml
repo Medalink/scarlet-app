@@ -21,6 +21,11 @@ sha2 = "=0.11.1"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
 
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 non_ascii_idents = "deny"

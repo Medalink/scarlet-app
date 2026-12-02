@@ -33,20 +33,27 @@ use crate::wdb;
 use crate::world_lua;
 use flate2::read::{DeflateDecoder, ZlibDecoder};
 use serde::{Deserialize, Serialize};
-use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::hash::{Hash, Hasher};
+use std::hash::BuildHasherDefault;
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 /// Every `<game>\WTF\Account\*\SavedVariables\Scarlet.lua` of every WoW folder (one per game
 /// account, so a player who dual boxes has two or more), with `<game>` from
 /// `gamedir::game_dir(wow)`. A folder listed twice counts once.
 pub fn find_sv_all(wows: &[PathBuf]) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    find_sv_cached(wows, &mut HashMap::new())
+}
+
+fn find_sv_cached(
+    wows: &[PathBuf],
+    keys: &mut HashMap<PathBuf, String>,
+) -> Result<Vec<PathBuf>, Box<dyn Error>> {
     let mut found = Vec::new();
     for wow in wows {
         let accounts = crate::gamedir::game_dir(wow).join("WTF").join("Account");
@@ -59,9 +66,20 @@ pub fn find_sv_all(wows: &[PathBuf]) -> Result<Vec<PathBuf>, Box<dyn Error>> {
             }
         }
     }
-    found.sort_by_cached_key(|p| state_key(p));
-    found.dedup_by_key(|p| state_key(p));
-    Ok(found)
+    let mut keyed: Vec<(String, PathBuf)> = found
+        .into_iter()
+        .map(|p| {
+            (
+                keys.entry(p.clone())
+                    .or_insert_with(|| state_key(&p))
+                    .clone(),
+                p,
+            )
+        })
+        .collect();
+    keyed.sort_by(|a, b| a.0.cmp(&b.0));
+    keyed.dedup_by(|a, b| a.0 == b.0);
+    Ok(keyed.into_iter().map(|(_, p)| p).collect())
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -149,29 +167,80 @@ pub(crate) fn folder_name(name: &str) -> bool {
 }
 
 struct CharRun {
-    txt: String,
-    scl: String,
-    names: HashMap<String, String>,
+    texts: Vec<(String, i64)>,
     chunks: u64,
-    events: u64,
     first_q: u64,
     last_q: u64,
     first_t: i64,
 }
 
 impl CharRun {
-    fn new(q: u64, t: i64, names: &HashMap<String, String>) -> Self {
+    fn new(q: u64, t: i64) -> Self {
         Self {
-            txt: String::new(),
-            scl: String::new(),
-            names: names.clone(),
+            texts: Vec::new(),
             chunks: 0,
-            events: 0,
             first_q: q,
             last_q: q,
             first_t: t,
         }
     }
+}
+
+const PAYLOAD_LEVEL: i32 = 8;
+
+fn export_char(
+    out: &Path,
+    name: &str,
+    run: &CharRun,
+    own: &[String],
+    rows: Option<&Vec<AddonRow>>,
+    creatures: &HashMap<String, String>,
+    deaths: &[combatlog::Death],
+) -> Result<(), String> {
+    let dir = out.join(name);
+    let payloads = dir.join("payloads");
+    fs::create_dir_all(&payloads).map_err(|e| format!("{}: {e}", payloads.display()))?;
+    let mut txt = String::new();
+    let mut scl = format!("scarlet\t1\t{name}\n");
+    let mut names: HashMap<String, String> = creatures.clone();
+    let mut stamps = events::Stamper::default();
+    let mut events_seen: u64 = 0;
+    for (text, t) in &run.texts {
+        for ev in events::parse_chunk_text(text, *t) {
+            if let Some(kind) = events::name_kind(&ev.code)
+                && ev.fields.len() >= 2
+            {
+                names.insert(events::name_key(kind, &ev.fields[0]), ev.fields[1].clone());
+            }
+            if events::push_txt_line(&mut txt, &ev, &names, &mut stamps) {
+                txt.push('\n');
+            }
+            events::push_scl_line(&mut scl, &ev);
+            scl.push('\n');
+            events_seen += 1;
+        }
+    }
+    if !txt.is_empty() {
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("scarlet.txt"))
+            .map_err(|e| e.to_string())?;
+        f.write_all(txt.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    let payload =
+        zstd::stream::encode_all(scl.as_bytes(), PAYLOAD_LEVEL).map_err(|e| e.to_string())?;
+    drop(scl);
+    archive::write_payload(&payloads, run.first_q, run.last_q, run.first_t, &payload)
+        .map_err(|e| e.to_string())?;
+    place_kills(&dir, name, deaths);
+    rebuild_derived(&dir, name, own, rows).map_err(|e| e.to_string())?;
+    out!(
+        "{name}: {} chunks, {events_seen} events, {} bytes (.scl)",
+        run.chunks,
+        payload.len()
+    );
+    Ok(())
 }
 
 /// What the exports so far saw of the game's saved store: when it started over, and the chunks
@@ -201,17 +270,13 @@ fn report_store(sv: &Path, addons: bool, cursor: &Cursor) {
     }
 }
 
-fn line_id(ms: i64, code: &str, fields: &[String]) -> u64 {
-    let mut h = DefaultHasher::new();
-    (ms, code, fields.join("\t")).hash(&mut h);
-    h.finish()
-}
+type LineIds = HashSet<u64, BuildHasherDefault<archive::KeyHasher>>;
 
 struct Archived<'a> {
     out: &'a Path,
     book: Book,
-    main: HashMap<String, HashSet<u64>>,
-    addon: HashMap<String, HashSet<u64>>,
+    main: HashMap<String, LineIds>,
+    addon: HashMap<String, LineIds>,
 }
 
 impl<'a> Archived<'a> {
@@ -259,12 +324,12 @@ impl<'a> Archived<'a> {
             load_events(&self.out.join(&name), &name)
                 .unwrap_or_default()
                 .iter()
-                .map(|e| line_id(e.ms, &e.code, &e.fields))
+                .map(|e| archive::line_hash(e.ms, &e.code, &e.fields))
                 .collect()
         });
         events::parse_chunk_text(&text, ch.t)
             .iter()
-            .all(|e| held.contains(&line_id(e.cs * 10, &e.code, &e.fields)))
+            .all(|e| held.contains(&archive::line_hash(e.cs * 10, &e.code, &e.fields)))
     }
 
     fn holds_addon_chunk(&mut self, ch: &Chunk) -> bool {
@@ -272,7 +337,7 @@ impl<'a> Archived<'a> {
             return true;
         };
         let id = |cs: i64, key: &str, code: &str, fields: &[String]| {
-            line_id(cs * 10, &format!("{key}\t{code}"), fields)
+            archive::line_hash(cs * 10, &format!("{key}\t{code}"), fields)
         };
         let name = self.book.resolve(&ch.c);
         let held = self.addon.entry(name.clone()).or_insert_with(|| {
@@ -423,28 +488,13 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
                 cursor.unreadable();
                 continue;
             };
-            let evs = events::parse_chunk_text(&text, ch.t);
             let run = runs
                 .entry(book.resolve(&ch.c))
-                .or_insert_with(|| CharRun::new(ch.q, ch.t, &creatures));
+                .or_insert_with(|| CharRun::new(ch.q, ch.t));
             run.chunks += 1;
             run.last_q = run.last_q.max(ch.q);
             run.first_t = run.first_t.min(ch.t);
-            for ev in evs {
-                if let Some(kind) = events::name_kind(&ev.code)
-                    && ev.fields.len() >= 2
-                {
-                    run.names
-                        .insert(events::name_key(kind, &ev.fields[0]), ev.fields[1].clone());
-                }
-                if let Some(line) = events::txt_line(&ev, &run.names) {
-                    run.txt.push_str(&line);
-                    run.txt.push('\n');
-                }
-                run.scl.push_str(&events::scl_line(&ev));
-                run.scl.push('\n');
-                run.events += 1;
-            }
+            run.texts.push((text, ch.t));
             cursor.took(&ch, seen);
         }
         report_store(sv, false, &cursor);
@@ -459,35 +509,26 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
     }
     let deaths_changed = combatlog::refresh(wows, out);
     let deaths = combatlog::load(out);
-    for (name, run) in &runs {
-        let dir = out.join(name);
-        let payloads = dir.join("payloads");
-        fs::create_dir_all(&payloads).map_err(|e| format!("{}: {e}", payloads.display()))?;
-        if !run.txt.is_empty() {
-            let mut f = fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(dir.join("scarlet.txt"))?;
-            f.write_all(run.txt.as_bytes())?;
-        }
-        let payload =
-            zstd::stream::encode_all(format!("scarlet\t1\t{name}\n{}", run.scl).as_bytes(), 19)?;
-        archive::write_payload(
-            &dir.join("payloads"),
-            run.first_q,
-            run.last_q,
-            run.first_t,
-            &payload,
-        )?;
-        place_kills(&dir, name, &deaths);
-
-        rebuild_derived(&dir, name, &own, addon.get(name))?;
-        out!(
-            "{name}: {} chunks, {} events, {} bytes (.scl)",
-            run.chunks,
-            run.events,
-            payload.len()
-        );
+    let stop = AtomicBool::new(false);
+    let jobs: Vec<Box<dyn FnOnce() -> Result<(), String> + Send + '_>> = runs
+        .iter()
+        .map(|(name, run)| {
+            let (own, rows, stop, creatures, deaths) =
+                (&own, addon.get(name), &stop, &creatures, deaths.as_slice());
+            Box::new(move || {
+                if stop.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+                let done = export_char(out, name, run, own, rows, creatures, deaths);
+                if done.is_err() {
+                    stop.store(true, Ordering::Relaxed);
+                }
+                done
+            }) as Box<dyn FnOnce() -> Result<(), String> + Send + '_>
+        })
+        .collect();
+    for done in crate::console::ordered(crate::console::workers(), jobs) {
+        done?;
     }
 
     for (name, run) in &addon_runs {
@@ -649,22 +690,43 @@ fn rebuild_derived(
     own: &[String],
     rows: Option<&Vec<AddonRow>>,
 ) -> Result<(), Box<dyn Error>> {
+    type Job<'a> = Box<dyn FnOnce() -> Option<Overview> + Send + 'a>;
     let evs = load_events(dir, name)?;
     let creatures = dir.parent().map(wdb::fallback).unwrap_or_default();
-    if let Err(e) = tables::write_char_tables(&evs, name, &dir.join("tables"), &creatures) {
-        err!("scarlet: {name}: tables: {e}");
-    }
-    let ov = build_overview(name, &evs, own);
-    if let Err(e) = write_overview(dir, &ov) {
-        err!("scarlet: {name}: overview: {e}");
-    }
-    write_inventory(dir, name, &evs);
-    write_intel(dir, name, &evs);
-    if let Some(rows) = rows {
-        record_joins(dir, rows);
-    }
-    write_recaps(dir, name, &evs, &creatures);
-    if let Some(rows) = rows {
+    let creatures = &creatures;
+    let evs = evs.as_slice();
+    let jobs: Vec<Job<'_>> = vec![
+        Box::new(move || {
+            if let Err(e) = tables::write_char_tables(evs, name, &dir.join("tables"), creatures) {
+                err!("scarlet: {name}: tables: {e}");
+            }
+            None
+        }),
+        Box::new(move || {
+            let ov = build_overview(name, evs, own);
+            if let Err(e) = write_overview(dir, &ov) {
+                err!("scarlet: {name}: overview: {e}");
+            }
+            Some(ov)
+        }),
+        Box::new(move || {
+            write_inventory(dir, name, evs);
+            write_intel(dir, name, evs);
+            None
+        }),
+        Box::new(move || {
+            if let Some(rows) = rows {
+                record_joins(dir, rows);
+            }
+            write_recaps(dir, name, evs, creatures);
+            None
+        }),
+    ];
+    let ov = crate::console::ordered(crate::console::workers(), jobs)
+        .into_iter()
+        .flatten()
+        .next();
+    if let (Some(rows), Some(ov)) = (rows, ov) {
         crosscheck(name, &ov, rows);
     }
     Ok(())
@@ -1301,67 +1363,86 @@ fn refresh_imports(
         err!("scarlet: import: {note}");
     }
     let today = chrono::Local::now().date_naive();
-    for name in own {
-        let dir = out.join(name);
-        if !dir.join("payloads").is_dir() {
-            continue;
-        }
-        let mut archive = match Archive::load(&dir) {
-            Ok(a) => a,
-            Err(e) => {
-                err!("scarlet: {name}: import: {e}");
-                continue;
-            }
-        };
-        let added = archive.merge(by.remove(name).unwrap_or_default());
-        let redo = sources_changed
-            || touched.contains(name)
-            || added > 0
-            || (!archive.is_empty() && !imports_file(&dir, "view.json").is_file());
-        if !redo {
-            continue;
-        }
-        if added > 0 {
-            if let Err(e) = archive.save(&dir) {
-                err!("scarlet: {name}: import: {e}");
-                continue;
-            }
-            out!("{name}: {added} imported records archived");
-        }
-        let evs = match load_events(&dir, name) {
-            Ok(e) => e,
-            Err(e) => {
-                err!("scarlet: {name}: import: {e}");
-                continue;
-            }
-        };
-        let built = import::build(&archive, &evs, today);
-        let held = fs::read(imports_file(&dir, "payloads").join("import.scl")).ok();
-        if let Err(e) = import::write(&dir, name, &built) {
+    let jobs: Vec<Box<dyn FnOnce() + Send + '_>> = own
+        .iter()
+        .map(|name| {
+            let read = by.remove(name).unwrap_or_default();
+            Box::new(move || {
+                import_char(out, name, own, read, sources_changed, touched, today);
+            }) as Box<dyn FnOnce() + Send + '_>
+        })
+        .collect();
+    crate::console::ordered(crate::console::workers(), jobs);
+}
+
+fn import_char(
+    out: &Path,
+    name: &str,
+    own: &[String],
+    read: Vec<crate::importarchive::Entry>,
+    sources_changed: bool,
+    touched: &[String],
+    today: chrono::NaiveDate,
+) {
+    let dir = out.join(name);
+    if !dir.join("payloads").is_dir() {
+        return;
+    }
+    let mut archive = match Archive::load(&dir) {
+        Ok(a) => a,
+        Err(e) => {
             err!("scarlet: {name}: import: {e}");
-            continue;
+            return;
         }
-        let changed = fs::read(imports_file(&dir, "payloads").join("import.scl")).ok() != held;
-        if changed && !evs.is_empty() {
-            write_recaps(&dir, name, &evs, &wdb::fallback(out));
+    };
+    let added = archive.merge(read);
+    let redo = sources_changed
+        || touched.iter().any(|t| t == name)
+        || added > 0
+        || (!archive.is_empty() && !imports_file(&dir, "view.json").is_file());
+    if !redo {
+        return;
+    }
+    if added > 0 {
+        if let Err(e) = archive.save(&dir) {
+            err!("scarlet: {name}: import: {e}");
+            return;
         }
-        if !built.kept.is_empty() || built.view.dropped != import::Dropped::default() {
-            out!(
-                "{name}: imported {} sales, {} purchases, {} gold points ({} already recorded)",
-                built.view.sales,
-                built.view.buys,
-                built.view.gold.len(),
-                built.view.dropped.sales
-                    + built.view.dropped.buys
-                    + built.view.dropped.other
-                    + built.view.dropped.gold
-            );
+        out!("{name}: {added} imported records archived");
+    }
+    let evs = match load_events(&dir, name) {
+        Ok(e) => e,
+        Err(e) => {
+            err!("scarlet: {name}: import: {e}");
+            return;
         }
-        if !evs.is_empty()
-            && let Err(e) = write_overview(&dir, &build_overview(name, &evs, own))
-        {
-            err!("scarlet: {name}: overview: {e}");
-        }
+    };
+    let built = import::build(&archive, &evs, today);
+    let held = fs::read(imports_file(&dir, "payloads").join("import.scl")).ok();
+    if let Err(e) = import::write(&dir, name, &built) {
+        err!("scarlet: {name}: import: {e}");
+        return;
+    }
+    let changed = fs::read(imports_file(&dir, "payloads").join("import.scl")).ok() != held;
+    if changed && !evs.is_empty() {
+        write_recaps(&dir, name, &evs, &wdb::fallback(out));
+    }
+    if !built.kept.is_empty() || built.view.dropped != import::Dropped::default() {
+        out!(
+            "{name}: imported {} sales, {} purchases, {} gold points ({} already recorded)",
+            built.view.sales,
+            built.view.buys,
+            built.view.gold.len(),
+            built.view.dropped.sales
+                + built.view.dropped.buys
+                + built.view.dropped.other
+                + built.view.dropped.gold
+        );
+    }
+    if !evs.is_empty()
+        && let Err(e) = write_overview(&dir, &build_overview(name, &evs, own))
+    {
+        err!("scarlet: {name}: overview: {e}");
     }
 }
 
@@ -1524,6 +1605,59 @@ const DATA_FILES: [&str; 7] = [
 const OLD_DATA_FILES: [&str; 4] = ["Digest.lua", "Items.lua", "Recaps.lua", "Feats.lua"];
 const FALLBACK_INTERFACE: &str = "16001";
 
+struct DigestChar {
+    name: String,
+    overview: Overview,
+    recaps: Vec<serde_json::Value>,
+    feats: Option<featscore::Saved>,
+}
+
+fn digest_char(
+    d: &Path,
+    rebuild: bool,
+    own: &[String],
+    creatures: &HashMap<String, String>,
+) -> Option<DigestChar> {
+    let name = d.file_name().map(|n| n.to_string_lossy().to_string())?;
+    let file = d.join("overview.json");
+    if rebuild
+        || !file.is_file()
+        || !d.join("inventory.json").is_file()
+        || !d.join("intel.json").is_file()
+        || !d.join("recaps.json").is_file()
+        || !d.join("feats.json").is_file()
+        || overview_is_stale(d, &file)
+    {
+        match load_events(d, &name) {
+            Ok(evs) if !evs.is_empty() => {
+                if let Err(e) = write_overview(d, &build_overview(&name, &evs, own)) {
+                    err!("scarlet: {name}: overview: {e}");
+                }
+                write_inventory(d, &name, &evs);
+                write_intel(d, &name, &evs);
+                write_recaps(d, &name, &evs, creatures);
+            }
+            _ => return None,
+        }
+    }
+    let ov = fs::read_to_string(&file)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Overview>(&t).ok());
+    match ov {
+        Some(ov) if !ov.sessions.is_empty() => Some(DigestChar {
+            recaps: read_recaps(d),
+            feats: read_feats(d),
+            name,
+            overview: ov,
+        }),
+        Some(_) => None,
+        None => {
+            err!("scarlet: {name}: overview.json unreadable");
+            None
+        }
+    }
+}
+
 fn write_digest(wow: &Path, out: &Path, accounts: &BTreeMap<String, Vec<String>>) {
     let addons = crate::gamedir::game_dir(wow)
         .join("Interface")
@@ -1545,45 +1679,25 @@ fn write_digest(wow: &Path, out: &Path, accounts: &BTreeMap<String, Vec<String>>
     let mut chars: Vec<(String, Overview)> = Vec::new();
     let mut recaps: Vec<(String, Vec<serde_json::Value>)> = Vec::new();
     let mut saved: BTreeMap<String, featscore::Saved> = BTreeMap::new();
-    for d in dirs {
-        let Some(name) = d.file_name().map(|n| n.to_string_lossy().to_string()) else {
-            continue;
-        };
-        let file = d.join("overview.json");
-        if rebuild
-            || !file.is_file()
-            || !d.join("inventory.json").is_file()
-            || !d.join("intel.json").is_file()
-            || !d.join("recaps.json").is_file()
-            || !d.join("feats.json").is_file()
-            || overview_is_stale(&d, &file)
-        {
-            match load_events(&d, &name) {
-                Ok(evs) if !evs.is_empty() => {
-                    if let Err(e) = write_overview(&d, &build_overview(&name, &evs, &own)) {
-                        err!("scarlet: {name}: overview: {e}");
-                    }
-                    write_inventory(&d, &name, &evs);
-                    write_intel(&d, &name, &evs);
-                    write_recaps(&d, &name, &evs, &wdb::fallback(out));
-                }
-                _ => continue,
-            }
+    let own_ref = &own;
+    let creatures = wdb::fallback(out);
+    let creatures_ref = &creatures;
+    let jobs: Vec<Box<dyn FnOnce() -> Option<DigestChar> + Send + '_>> = dirs
+        .into_iter()
+        .map(|d| {
+            Box::new(move || digest_char(&d, rebuild, own_ref, creatures_ref))
+                as Box<dyn FnOnce() -> Option<DigestChar> + Send + '_>
+        })
+        .collect();
+    for kept in crate::console::ordered(crate::console::workers(), jobs)
+        .into_iter()
+        .flatten()
+    {
+        recaps.push((kept.name.clone(), kept.recaps));
+        if let Some(s) = kept.feats {
+            saved.insert(kept.name.clone(), s);
         }
-        let ov = fs::read_to_string(&file)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Overview>(&t).ok());
-        match ov {
-            Some(ov) if !ov.sessions.is_empty() => {
-                recaps.push((name.clone(), read_recaps(&d)));
-                if let Some(s) = read_feats(&d) {
-                    saved.insert(name.clone(), s);
-                }
-                chars.push((name, ov));
-            }
-            Some(_) => {}
-            None => err!("scarlet: {name}: overview.json unreadable"),
-        }
+        chars.push((kept.name, kept.overview));
     }
     let book = Book::load(out);
     let shown: BTreeSet<String> = chars.iter().map(|(n, _)| n.clone()).collect();
@@ -1858,11 +1972,12 @@ fn write_market_and_world(data: &Path, chars: &[(String, Overview)], out: &Path,
 /// Ctrl+C exits.
 pub fn watch_all(wows: &[PathBuf], out: &Path) -> Result<(), Box<dyn Error>> {
     let mut seen: HashMap<PathBuf, SystemTime> = HashMap::new();
+    let mut keys: HashMap<PathBuf, String> = HashMap::new();
     let mut first = true;
     out!("watching {} folder(s) (Ctrl+C to exit)", wows.len());
     loop {
         let mut changed = false;
-        for sv in find_sv_all(wows)? {
+        for sv in find_sv_cached(wows, &mut keys)? {
             let m = fs::metadata(&sv)?.modified()?;
             if seen.get(&sv) != Some(&m) {
                 changed = true;
