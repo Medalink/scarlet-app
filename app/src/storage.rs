@@ -115,6 +115,14 @@ fn find_text(ctx: &Ctx) -> Vec<PathBuf> {
         .collect()
 }
 
+fn text_files(ctx: &Ctx) -> Vec<PathBuf> {
+    ctx.characters()
+        .into_iter()
+        .flat_map(|c| [c.join("tables").join("events.csv"), c.join("scarlet.txt")])
+        .filter(|p| p.is_file())
+        .collect()
+}
+
 fn find_copies(ctx: &Ctx) -> Vec<PathBuf> {
     children(ctx.out.join("combatlogs"))
         .into_iter()
@@ -422,6 +430,12 @@ struct GroupView {
 }
 
 #[derive(Serialize)]
+struct TextExports {
+    on: bool,
+    bytes: u64,
+}
+
+#[derive(Serialize)]
 struct Folder {
     path: String,
     bytes: u64,
@@ -437,6 +451,7 @@ pub struct StorageView {
     game_folder: Folder,
     freed: u64,
     watch: bool,
+    text_exports: TextExports,
     notes: scarlet::marks::StoreNotes,
 }
 
@@ -529,6 +544,10 @@ fn build(ctx: &Ctx, freed: u64) -> StorageView {
         rows,
         freed,
         watch: crate::watch::WATCH_ON.load(std::sync::atomic::Ordering::Relaxed),
+        text_exports: TextExports {
+            on: scarlet::export::text_exports(&ctx.out),
+            bytes: measure_all(&text_files(ctx)).bytes,
+        },
         notes: scarlet::export::store_notes(&ctx.out),
     }
 }
@@ -596,4 +615,46 @@ fn clear_kind(app: &AppHandle, key: &str) -> Result<StorageView, String> {
 #[tauri::command]
 pub async fn storage_clear(app: AppHandle, key: String) -> Result<StorageView, String> {
     blocking(move || clear_kind(&app, &key)).await
+}
+
+fn apply_text_exports(app: &AppHandle, on: bool, delete: bool) -> Result<StorageView, String> {
+    let (freed, failed) = {
+        let _one = scarlet::export::hold_exports();
+        let ctx = context(app);
+        scarlet::export::set_text_exports(&ctx.out, on)
+            .map_err(|e| format!("{}: {e}", ctx.out.display()))?;
+        let mut freed = 0;
+        let mut failed: Vec<String> = Vec::new();
+        if !on && delete {
+            for path in text_files(&ctx) {
+                let size = measure(&path, &HashSet::new());
+                match remove(&path) {
+                    Ok(()) => freed += size.bytes,
+                    Err(e) => failed.push(e),
+                }
+            }
+            let _ = fs::remove_file(ctx.out.join("tables.rev"));
+        }
+        (freed, failed)
+    };
+    if !on && delete {
+        reload(app);
+    }
+    if let Some(first) = failed.first() {
+        return Err(format!(
+            "Could not delete {} {}: {first}",
+            failed.len(),
+            if failed.len() == 1 { "file" } else { "files" }
+        ));
+    }
+    Ok(build(&context(app), freed))
+}
+
+#[tauri::command]
+pub async fn set_text_exports(
+    app: AppHandle,
+    on: bool,
+    delete: bool,
+) -> Result<StorageView, String> {
+    blocking(move || apply_text_exports(&app, on, delete)).await
 }

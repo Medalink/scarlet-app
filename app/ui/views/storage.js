@@ -60,15 +60,14 @@ function legend(groups) {
   return key;
 }
 
-function confirmBar(clear, done, cancel) {
+function confirmBar(text, goLabel, noLabel, done, cancel) {
   const bar = el("div", "web-confirm st-confirm");
-  const go = elText("button", "btn danger", clear.label);
+  const go = elText("button", "btn danger", goLabel);
   go.type = "button";
   go.onclick = done;
-  const no = elText("button", "linkbtn", "Cancel");
+  const no = elText("button", "linkbtn", noLabel);
   no.type = "button";
   no.onclick = cancel;
-  const text = `${clear.label}? Frees ${bytes(clear.frees_bytes)}. ${clear.note}`;
   bar.append(elText("span", "", text.trim()), go, no);
   return bar;
 }
@@ -93,7 +92,9 @@ function storageRow(row, total, clearIt, redraw, fresh) {
       if (!now?.clear) return;
       box.append(
         confirmBar(
-          now.clear,
+          `${now.clear.label}? Frees ${bytes(now.clear.frees_bytes)}. ${now.clear.note}`,
+          now.clear.label,
+          "Cancel",
           () => clearIt(row),
           () => redraw(),
         ),
@@ -116,8 +117,12 @@ async function renderStored(body) {
   const exp = el("button", "btn primary", "Export now");
   exp.type = "button";
   const sw = makeSwitch("Export when WoW saves", false);
-  actions.append(exp, sw);
+  const csv = makeSwitch("Write events.csv and scarlet.txt", false);
+  actions.append(exp, sw, csv);
   body.appendChild(actions);
+
+  const ask = el("div");
+  body.appendChild(ask);
 
   const status = el("div", lastStatusClass, lastStatus);
   body.appendChild(status);
@@ -144,6 +149,8 @@ async function renderStored(body) {
 
   function draw(view) {
     setSwitch(sw, view.watch);
+    setSwitch(csv, view.text_exports.on);
+    ask.innerHTML = "";
     drawStoreNotes(notes, view.notes);
     section.innerHTML = "";
     const dataRows = view.rows.filter((r) => DATA_GROUPS.includes(r.group));
@@ -193,6 +200,19 @@ async function renderStored(body) {
     draw(await invoke("storage"));
   }
 
+  async function setText(on, remove) {
+    ask.innerHTML = "";
+    if (remove) say("Deleting…", "status");
+    try {
+      const next = await invoke("set_text_exports", { on, delete: remove });
+      if (section.isConnected) draw(next);
+      if (remove) say(next.freed > 0 ? `Freed ${bytes(next.freed)}.` : "Nothing to free.", "status ok");
+    } catch (e) {
+      say(String(e), "status err");
+      refresh();
+    }
+  }
+
   exp.onclick = async () => {
     say("Exporting…", "status");
     try {
@@ -201,6 +221,27 @@ async function renderStored(body) {
       say(String(e), "status err");
     }
     refresh();
+  };
+  csv.onclick = async () => {
+    if (!csv.classList.contains("on")) return setText(true, false);
+    ask.innerHTML = "";
+    let held = 0;
+    try {
+      held = (await invoke("storage")).text_exports.bytes;
+    } catch (e) {
+      say(String(e), "status err");
+      return;
+    }
+    if (held === 0) return setText(false, false);
+    ask.append(
+      confirmBar(
+        `Delete events.csv and scarlet.txt? Frees ${bytes(held)}.`,
+        "Delete",
+        "Keep",
+        () => setText(false, true),
+        () => setText(false, false),
+      ),
+    );
   };
   sw.onclick = async () => {
     try {

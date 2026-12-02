@@ -203,13 +203,15 @@ impl Drop for PendingFile {
     }
 }
 
-/// Write the seven tables for one character's events (every payload, in time
-/// order) into `dir`. `me` is the character's own Name-Surname.
+/// Write the tables for one character's events (every payload, in time order)
+/// into `dir`. `me` is the character's own Name-Surname. `events_csv` writes
+/// `events.csv` too.
 pub fn write_char_tables(
     events: &[Event],
     me: &str,
     dir: &Path,
     creatures: &HashMap<String, String>,
+    events_csv: bool,
 ) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
 
@@ -301,11 +303,17 @@ pub fn write_char_tables(
 
     let mut book = LootBook::new(me);
 
-    let mut pending = PendingFile::new(dir.join("events.csv.tmp"));
-    let mut ev_rows = BufWriter::with_capacity(1 << 20, fs::File::create(&pending.tmp)?);
-    ev_rows.write_all(
-        b"ms,session,code,f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,map,instance,zone,subzone,x,y,tags,loot_rule,loot_threshold,group_size\n",
-    )?;
+    let mut pending = None;
+    let mut ev_rows = None;
+    if events_csv {
+        let file = PendingFile::new(dir.join("events.csv.tmp"));
+        let mut w = BufWriter::with_capacity(1 << 20, fs::File::create(&file.tmp)?);
+        w.write_all(
+            b"ms,session,code,f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,map,instance,zone,subzone,x,y,tags,loot_rule,loot_threshold,group_size\n",
+        )?;
+        pending = Some(file);
+        ev_rows = Some(w);
+    }
     let mut stat_rows = String::from("ms,session,key,value,reason\n");
     let mut statistic_rows = String::from("ms,session,id,value,number\n");
     let mut row = String::with_capacity(512);
@@ -397,70 +405,72 @@ pub fn write_char_tables(
             wi += 1;
         }
 
-        row.clear();
-        push_int(&mut row, e.ms);
-        row.push(',');
-        if let Some(i) = cur {
-            push_int(&mut row, i as i64);
-        }
-        row.push(',');
-        push_field(&mut row, &e.code);
-        for i in 0..11 {
+        if let Some(w) = ev_rows.as_mut() {
+            row.clear();
+            push_int(&mut row, e.ms);
             row.push(',');
-            push_field(&mut row, field_ref(e, i));
-        }
-        row.push(',');
-        push_joined(&mut row, &e.fields, 11);
-        for f in z.unwrap_or([""; 4]).into_iter().chain(p.unwrap_or([""; 2])) {
-            row.push(',');
-            push_field(&mut row, f);
-        }
-        row.push(',');
-        let mut first = true;
-        let mut tag = |row: &mut String, on: bool, name: &str| {
-            if on {
-                if !first {
-                    row.push('|');
-                }
-                first = false;
-                row.push_str(name);
+            if let Some(i) = cur {
+                push_int(&mut row, i as i64);
             }
-        };
-        tag(&mut row, combat, "combat");
-        tag(&mut row, group, "group");
-        tag(&mut row, resting, "resting");
-        tag(&mut row, afk, "afk");
-        tag(&mut row, dnd, "dnd");
-        tag(&mut row, night, "night");
-        tag(&mut row, follow, "follow");
-        tag(&mut row, dead, "dead");
-        tag(&mut row, ghost, "ghost");
-        tag(&mut row, camp, "camp");
-        tag(&mut row, profession, "profession");
-        tag(&mut row, craft_until.is_some_and(|u| e.ms <= u), "crafting");
-        tag(&mut row, taxi, "taxi");
-        tag(&mut row, instance, "instance");
-        tag(&mut row, bg, "bg");
-        tag(&mut row, arena, "arena");
-        tag(&mut row, boss, "boss");
-        tag(&mut row, saved, "saved");
-        tag(&mut row, !windows.is_empty(), "window");
-        tag(&mut row, trading, "trade");
-        tag(&mut row, cinematic, "cinematic");
-        for w in &active {
-            tag(&mut row, true, w.2);
+            row.push(',');
+            push_field(&mut row, &e.code);
+            for i in 0..11 {
+                row.push(',');
+                push_field(&mut row, field_ref(e, i));
+            }
+            row.push(',');
+            push_joined(&mut row, &e.fields, 11);
+            for f in z.unwrap_or([""; 4]).into_iter().chain(p.unwrap_or([""; 2])) {
+                row.push(',');
+                push_field(&mut row, f);
+            }
+            row.push(',');
+            let mut first = true;
+            let mut tag = |row: &mut String, on: bool, name: &str| {
+                if on {
+                    if !first {
+                        row.push('|');
+                    }
+                    first = false;
+                    row.push_str(name);
+                }
+            };
+            tag(&mut row, combat, "combat");
+            tag(&mut row, group, "group");
+            tag(&mut row, resting, "resting");
+            tag(&mut row, afk, "afk");
+            tag(&mut row, dnd, "dnd");
+            tag(&mut row, night, "night");
+            tag(&mut row, follow, "follow");
+            tag(&mut row, dead, "dead");
+            tag(&mut row, ghost, "ghost");
+            tag(&mut row, camp, "camp");
+            tag(&mut row, profession, "profession");
+            tag(&mut row, craft_until.is_some_and(|u| e.ms <= u), "crafting");
+            tag(&mut row, taxi, "taxi");
+            tag(&mut row, instance, "instance");
+            tag(&mut row, bg, "bg");
+            tag(&mut row, arena, "arena");
+            tag(&mut row, boss, "boss");
+            tag(&mut row, saved, "saved");
+            tag(&mut row, !windows.is_empty(), "window");
+            tag(&mut row, trading, "trade");
+            tag(&mut row, cinematic, "cinematic");
+            for w in &active {
+                tag(&mut row, true, w.2);
+            }
+            let rule = book.rule();
+            row.push(',');
+            push_field(&mut row, &rule.method);
+            row.push(',');
+            push_field(&mut row, &rule.threshold);
+            row.push(',');
+            if rule.size > 0 {
+                push_int(&mut row, i64::from(rule.size));
+            }
+            row.push('\n');
+            w.write_all(row.as_bytes())?;
         }
-        let rule = book.rule();
-        row.push(',');
-        push_field(&mut row, &rule.method);
-        row.push(',');
-        push_field(&mut row, &rule.threshold);
-        row.push(',');
-        if rule.size > 0 {
-            push_int(&mut row, i64::from(rule.size));
-        }
-        row.push('\n');
-        ev_rows.write_all(row.as_bytes())?;
 
         match e.code.as_str() {
             "SC" | "SX" => {
@@ -498,9 +508,11 @@ pub fn write_char_tables(
             _ => {}
         }
     }
-    ev_rows.flush()?;
-    drop(ev_rows);
-    pending.replace(&dir.join("events.csv"))?;
+    if let (Some(mut w), Some(mut file)) = (ev_rows, pending) {
+        w.flush()?;
+        drop(w);
+        file.replace(&dir.join("events.csv"))?;
+    }
 
     let mut session_rows = String::from(
         "session,start_ms,end_ms,ended,build,class,race,level_start,level_end,events\n",

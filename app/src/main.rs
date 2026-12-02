@@ -194,6 +194,7 @@ fn main() {
             ops::set_setup_done,
             storage::storage,
             storage::storage_clear,
+            storage::set_text_exports,
             ops::wow_clients,
             ops::live_status,
             ops::wow_folders,

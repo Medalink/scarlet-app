@@ -204,7 +204,14 @@ const ageFile = (file, days) => {
   fs.utimesSync(file, when, when);
 };
 
-const site = (root) => ({ wow: path.join(root, "wow"), out: path.join(root, "out"), home: path.join(root, "home") });
+const site = (root, textExports = true) => {
+  const made = { wow: path.join(root, "wow"), out: path.join(root, "out"), home: path.join(root, "home") };
+  if (textExports) {
+    fs.mkdirSync(made.out, { recursive: true });
+    fs.writeFileSync(path.join(made.out, "text-exports"), "on");
+  }
+  return made;
+};
 
 const listenWebsite = () =>
   new Promise((resolve) => {
@@ -1376,6 +1383,43 @@ const CHECKS = [
       expectMatch("the output", run.out, /no new chunks/);
       expectNoMatch("the output", run.out, /from The Fishing Log/);
       expectEqual("payload files after the second export", CHARACTERS.map((c) => hashOf(path.join(s.out, c.name, "payloads"))), before);
+    },
+  },
+  {
+    lane: "cli",
+    name: "events.csv and scarlet.txt are written only while the text-exports switch is on, and the other tables always",
+    run(ctx) {
+      const off = ctx.site.textOff;
+      const on = ctx.site.textOn;
+      const textFiles = (site, name) => ["scarlet.txt", "tables/events.csv"].map((file) => fs.existsSync(path.join(site.out, name, file)));
+      writeWow(off.wow);
+      expectEqual("exit code with the switch off", exportSite(ctx, off).code, 0);
+      for (const c of CHARACTERS) {
+        expectEqual(`${c.name}: scarlet.txt and events.csv with the switch off`, textFiles(off, c.name), [false, false]);
+        for (const file of ["tables/sessions.csv", "tables/drops.csv"]) {
+          if (!fs.existsSync(path.join(off.out, c.name, file))) throw mismatch(`${c.name}: a table written with the switch off`, file, "missing");
+        }
+      }
+      expectEqual("the switch file before it is turned on", fs.existsSync(path.join(off.out, "text-exports")), false);
+
+      writeWow(on.wow, { later: true });
+      expectEqual("exit code with the switch on from the start", exportSite(ctx, on).code, 0);
+      fs.writeFileSync(path.join(off.out, "text-exports"), "on");
+      writeWow(off.wow, { later: true });
+      const run = exportSite(ctx, off);
+      expectEqual("exit code after the switch is turned on", run.code, 0);
+      expectMatch("the output", run.out, new RegExp(`${LATER.character}: 1 chunks, ${LATER.lines.length} events`));
+      for (const c of CHARACTERS) {
+        const rows = (site) => csvRows(path.join(site.out, c.name, "tables/events.csv"));
+        expectEqual(`${c.name}: rows in events.csv after the switch is turned on`, rows(off), rows(on));
+        const lines = (site) => (fs.existsSync(path.join(site.out, c.name, "scarlet.txt")) ? read(path.join(site.out, c.name, "scarlet.txt")).trim().split("\n").length : 0);
+        if (c.name === LATER.character) {
+          const added = lines(off);
+          if (added === 0 || added >= lines(on)) throw mismatch(`${c.name}: lines in scarlet.txt`, `the new events only, fewer than ${lines(on)}`, added);
+        } else {
+          expectEqual(`${c.name}: lines in scarlet.txt, with no backfill`, lines(off), 0);
+        }
+      }
     },
   },
   {
@@ -6580,6 +6624,79 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the Storage page writes events.csv and scarlet.txt only when the switch is on, and a delete removes the files and the switch file",
+    async run(ctx) {
+      const s = ctx.site.textApp;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeWow(s.wow);
+      expectEqual("exporting with the switch off", exportSite(ctx, s).code, 0);
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const marker = path.join(s.out, "text-exports");
+      const names = CHARACTERS.map((c) => c.name);
+      const present = () => names.flatMap((n) => ["scarlet.txt", "tables/events.csv"].filter((f) => fs.existsSync(path.join(s.out, n, f))).map((f) => `${n}/${f}`));
+      const held = () => present().reduce((n, f) => n + fs.statSync(path.join(s.out, f)).size, 0);
+      const size = (n) => {
+        const units = ["bytes", "KB", "MB", "GB"];
+        let v = n;
+        let i = 0;
+        while (v >= 1024 && i < units.length - 1) {
+          v /= 1024;
+          i++;
+        }
+        return i === 0 ? `${v} ${v === 1 ? "byte" : "bytes"}` : `${v.toFixed(1)} ${units[i]}`;
+      };
+      const switchOn = `(() => { const b = [...document.querySelectorAll("#body .switch")].find((x) => x.textContent === "Write events.csv and scarlet.txt"); return b ? b.getAttribute("aria-checked") === "true" : null; })()`;
+      const flip = `[...document.querySelectorAll("#body .switch")].find((x) => x.textContent === "Write events.csv and scarlet.txt").click()`;
+      const exportNow = async () => {
+        await app.evaluate(`document.querySelector("#body .status").textContent = ""`);
+        await app.evaluate(`[...document.querySelectorAll("#body button")].find((b) => b.textContent === "Export now").click()`);
+        await app.until(`/^Exported in|no new/i.test(document.querySelector("#body .status")?.textContent ?? "")`, "the export reports success", 30000);
+      };
+      const choose = async (button, outcome) => {
+        await app.evaluate(flip);
+        const asked = await app.until(`document.querySelector("#body .st-confirm")?.textContent ?? null`, "the confirm for the text files");
+        expectMatch("the confirm names both files and what they free", asked, /^Delete events\.csv and scarlet\.txt\? Frees \d/);
+        expectEqual("the confirm's buttons", await app.evaluate(`[...document.querySelectorAll("#body .st-confirm button")].map((b) => b.textContent)`), ["Delete", "Keep"]);
+        await app.evaluate(`[...document.querySelectorAll("#body .st-confirm button")].find((b) => b.textContent === ${JSON.stringify(button)}).click()`);
+        await app.until(`document.querySelector("#body .st-confirm") === null && ${switchOn} === false`, `the switch turns off after ${button}`);
+        expectEqual(`the switch file after ${button}`, fs.existsSync(marker), false);
+        outcome();
+      };
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        await open(app, "storage", /Write events\.csv and scarlet\.txt/);
+        expectEqual("the switch by default", await app.evaluate(switchOn), false);
+        expectEqual("the files before the switch", present(), []);
+
+        await app.evaluate(flip);
+        await app.until(`${switchOn} === true`, "the switch turns on");
+        expectEqual("the switch file once on", fs.existsSync(marker), true);
+        writeWow(s.wow, { later: true });
+        await exportNow();
+        expectEqual("the files once on", present().sort(), [...names.map((n) => `${n}/tables/events.csv`), `${LATER.character}/scarlet.txt`].sort());
+
+        const freed = held();
+        await choose("Delete", () => {});
+        const status = await app.until(`(() => { const t = document.querySelector("#body .status")?.textContent ?? ""; return /^Freed /.test(t) ? t : null; })()`, "the status after the delete");
+        expectEqual("the status after the delete", status, `Freed ${size(freed)}.`);
+        expectEqual("the files after Delete", present(), []);
+
+        await app.evaluate(flip);
+        await app.until(`${switchOn} === true`, "the switch turns on again");
+        await exportNow();
+        expectEqual("events.csv once on again", present().sort(), names.map((n) => `${n}/tables/events.csv`).sort());
+        const kept = present().sort();
+        await choose("Keep", () => {});
+        expectEqual("the files after Keep", present().sort(), kept);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "the Storage page says the game's store started over and how many recordings could not be read",
     async run(ctx) {
       const s = ctx.site.restart;
@@ -8003,7 +8120,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), addon: site(path.join(dir, "addon")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), webtab: site(path.join(dir, "webtab")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), strangers: site(path.join(dir, "strangers")), cached: site(path.join(dir, "cached")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), plans: site(path.join(dir, "plans")), combat: site(path.join(dir, "combat")), combatCopy: site(path.join(dir, "combatcopy")), combatUp: site(path.join(dir, "combatup")), fights: site(path.join(dir, "fights")), rulesCold: site(path.join(dir, "rulescold")), rulesHeld: site(path.join(dir, "rulesheld")), rulesWatch: site(path.join(dir, "ruleswatch")), combatApp: site(path.join(dir, "combatapp")), masks: site(path.join(dir, "masks")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), storage: site(path.join(dir, "storage")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")), mapSettings: site(path.join(dir, "mapsettings")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), addon: site(path.join(dir, "addon")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), webtab: site(path.join(dir, "webtab")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), strangers: site(path.join(dir, "strangers")), cached: site(path.join(dir, "cached")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), plans: site(path.join(dir, "plans")), combat: site(path.join(dir, "combat")), combatCopy: site(path.join(dir, "combatcopy")), combatUp: site(path.join(dir, "combatup")), fights: site(path.join(dir, "fights")), rulesCold: site(path.join(dir, "rulescold")), rulesHeld: site(path.join(dir, "rulesheld")), rulesWatch: site(path.join(dir, "ruleswatch")), combatApp: site(path.join(dir, "combatapp")), masks: site(path.join(dir, "masks")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), storage: site(path.join(dir, "storage")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")), mapSettings: site(path.join(dir, "mapsettings")), textOn: site(path.join(dir, "texton")), textOff: site(path.join(dir, "textoff"), false), textApp: site(path.join(dir, "textapp"), false) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

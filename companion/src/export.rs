@@ -211,6 +211,7 @@ fn export_char(
     let mut names: HashMap<String, String> = creatures.clone();
     let mut stamps = events::Stamper::default();
     let mut events_seen: u64 = 0;
+    let text_on = text_exports(out);
     for (text, t) in &run.texts {
         for ev in events::parse_chunk_text(text, *t) {
             if let Some(kind) = events::name_kind(&ev.code)
@@ -218,7 +219,7 @@ fn export_char(
             {
                 names.insert(events::name_key(kind, &ev.fields[0]), ev.fields[1].clone());
             }
-            if events::push_txt_line(&mut txt, &ev, &names, &mut stamps) {
+            if text_on && events::push_txt_line(&mut txt, &ev, &names, &mut stamps) {
                 txt.push('\n');
             }
             events::push_scl_line(&mut scl, &ev);
@@ -616,8 +617,14 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
             let written = load_events(&dir, name)
                 .map_err(|e| e.to_string())
                 .and_then(|evs| {
-                    tables::write_char_tables(&evs, name, &dir.join("tables"), &creatures)
-                        .map_err(|e| e.to_string())?;
+                    tables::write_char_tables(
+                        &evs,
+                        name,
+                        &dir.join("tables"),
+                        &creatures,
+                        text_exports(out),
+                    )
+                    .map_err(|e| e.to_string())?;
                     write_recaps(&dir, name, &evs, &creatures);
                     Ok(())
                 });
@@ -722,10 +729,13 @@ fn rebuild_derived(
     let evs = load_events(dir, name)?;
     let creatures = dir.parent().map(wdb::fallback).unwrap_or_default();
     let creatures = &creatures;
+    let text = dir.parent().is_some_and(text_exports);
     let evs = evs.as_slice();
     let jobs: Vec<Job<'_>> = vec![
         Box::new(move || {
-            if let Err(e) = tables::write_char_tables(evs, name, &dir.join("tables"), creatures) {
+            if let Err(e) =
+                tables::write_char_tables(evs, name, &dir.join("tables"), creatures, text)
+            {
                 err!("scarlet: {name}: tables: {e}");
             }
             None
@@ -835,10 +845,32 @@ fn overview_rev_differs(out: &Path) -> bool {
     fs::read_to_string(out.join("overview.rev")).map_or(true, |t| t.trim() != OVERVIEW_REV)
 }
 
+const TEXT_EXPORTS_FILE: &str = "text-exports";
+
+/// Whether the data folder is set to write `scarlet.txt` and `tables/events.csv`.
+pub fn text_exports(out: &Path) -> bool {
+    out.join(TEXT_EXPORTS_FILE).is_file()
+}
+
+/// Turns the plain-text exports on or off for the data folder. Turning them off deletes nothing.
+pub fn set_text_exports(out: &Path, on: bool) -> std::io::Result<()> {
+    let file = out.join(TEXT_EXPORTS_FILE);
+    if on {
+        fs::create_dir_all(out)?;
+        fs::write(file, "on")
+    } else {
+        match fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+}
+
 fn tables_rev(out: &Path) -> String {
+    let text = if text_exports(out) { "+text" } else { "" };
     match wdb::cache_hash(out) {
-        None => TABLES_REV.to_string(),
-        Some(hash) => format!("{TABLES_REV}+{hash}"),
+        None => format!("{TABLES_REV}{text}"),
+        Some(hash) => format!("{TABLES_REV}+{hash}{text}"),
     }
 }
 

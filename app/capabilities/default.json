@@ -79,6 +79,7 @@
     "allow-set-setup-done",
     "allow-storage",
     "allow-storage-clear",
+    "allow-set-text-exports",
     "allow-wow-clients",
     "allow-live-status",
     "allow-wow-folders",

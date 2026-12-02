@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-text-exports"
+description = "Enables the set_text_exports command without any pre-configured scope."
+commands.allow = ["set_text_exports"]
+
+[[permission]]
+identifier = "deny-set-text-exports"
+description = "Denies the set_text_exports command without any pre-configured scope."
+commands.deny = ["set_text_exports"]
