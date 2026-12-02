@@ -2,6 +2,7 @@
 // with its notes and the recent releases; and the state of the Scarlet addon in the WoW folder.
 
 import { invoke, el, listen, bytes, makeSwitch, stamp, shortDay } from "../lib.js";
+import { webState } from "../link.js";
 
 const day = (iso) => (iso ? shortDay(Date.parse(iso)) : "");
 
@@ -137,7 +138,20 @@ function updateLink(version, go) {
   return b;
 }
 
-function checksBlock(row, report, update) {
+async function errorReporting() {
+  if ((await webState()).state !== "linked") return "Link to Scarletweb.io to report errors";
+  const view = await invoke("upload_get").catch(() => null);
+  return view?.groups.some((g) => g.key === "errors" && !g.on) ? "Turn on error reports" : null;
+}
+
+function websiteLink(label) {
+  const b = el("button", "linkbtn", label);
+  b.type = "button";
+  b.onclick = () => (location.hash = "settings/website");
+  return b;
+}
+
+function checksBlock(row, report, update, reporting) {
   const head = el("div", "checks-head");
   head.append(text("b", "", "Checks"), text("span", "when", ""));
   head.lastChild.appendChild(stamp(report.ran_ms, "Ran "));
@@ -147,13 +161,14 @@ function checksBlock(row, report, update) {
     const value = text("span", "", c.text);
     if (c.ms) value.appendChild(stamp(c.ms));
     if (c.update && update) value.appendChild(update(c.update));
+    if (c.name === "Lua errors" && reporting) value.appendChild(websiteLink(reporting));
     one.append(el("span", `dot ${c.level}`), text("span", "when", c.name), value);
     for (const item of c.items) one.appendChild(text("div", "check-item", item));
     row.appendChild(one);
   }
 }
 
-function folderRow(f, track, onChange, info, report, checking) {
+function folderRow(f, track, onChange, info, report, checking, reporting) {
   const trackName = track === "beta" ? "Beta" : "Release";
   const row = el("div", "addon-row");
   const head = el("div", "addon-head");
@@ -235,13 +250,13 @@ function folderRow(f, track, onChange, info, report, checking) {
   drawActions();
   if (report) {
     const block = document.createDocumentFragment();
-    checksBlock(block, report, f.can_update ? (version) => updateLink(version, go) : null);
+    checksBlock(block, report, f.can_update ? (version) => updateLink(version, go) : null, reporting);
     row.insertBefore(block, err);
   }
   return row;
 }
 
-function addonBlock(parent, a, onChange, info, reports, checking) {
+function addonBlock(parent, a, onChange, info, reports, checking, reporting) {
   const sw = makeSwitch("Keep the addon up to date", a.keep);
   sw.onclick = async () => {
     await invoke("set_keep_addon", { on: !sw.classList.contains("on") });
@@ -254,7 +269,7 @@ function addonBlock(parent, a, onChange, info, reports, checking) {
   } else {
     for (const f of a.folders) {
       const report = reports.find((r) => r.folder === f.name);
-      list.appendChild(folderRow(f, a.track, onChange, info, report, checking));
+      list.appendChild(folderRow(f, a.track, onChange, info, report, checking, reporting));
     }
   }
   parent.appendChild(list);
@@ -378,9 +393,10 @@ export async function renderAddon(body) {
 
   let seq = 0;
   let reports = [];
+  let reporting = null;
   const paint = (addon, info, checking) => {
     box.textContent = "";
-    addonBlock(box, addon, draw, info, reports, checking);
+    addonBlock(box, addon, draw, info, reports, checking, reporting);
   };
   const draw = async (refresh = false) => {
     const n = ++seq;
@@ -392,9 +408,10 @@ export async function renderAddon(body) {
     if (n !== seq) return;
     refreshProblems();
     paint(addon, info, true);
-    const checked = await invoke("addon_checks", { refresh: refresh === true });
+    const [checked, reportingNow] = await Promise.all([invoke("addon_checks", { refresh: refresh === true }), errorReporting().catch(() => null)]);
     if (n !== seq || !box.isConnected) return;
     reports = checked;
+    reporting = reportingNow;
     paint(addon, info, false);
   };
   redraw = draw;

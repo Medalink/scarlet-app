@@ -3047,14 +3047,14 @@ const CHECKS = [
           await open(app, "settings", /Checks Ran/, null, "settings/addon");
           await app.until(`document.querySelectorAll("#body .check").length === 6`, "the six checks are listed");
           const page = await app.evaluate(BODY);
-          expectMatch("the checks of the Scarlet folder", page, /Checks Ran .*Files Not compared.*Load list 1 file the TOC loads is missing Gone\.lua.*Enabled Off for 1 of 2 characters Name-Surname.*Interface TOC 16001 against client 11508: client is older.*Recording Saved.*Lua errors 3 in the last 7 days, all fixed ×2 Gather\.lua:621 UNKNOWN\(\) · Fixed in 2\.0\.0, not installed ×1 Gather\.lua:621 attempt to index field 'hud' \(a nil value\) · Fixed in 0\.9\.5(?!,)/);
+          expectMatch("the checks of the Scarlet folder", page, /Checks Ran .*Files Not compared.*Load list 1 file the TOC loads is missing Gone\.lua.*Enabled Off for 1 of 2 characters Name-Surname.*Interface TOC 16001 against client 11508: client is older.*Recording Saved.*Lua errors 3 in the last 7 days, all fixed ?Link to Scarletweb\.io to report errors ×2 Gather\.lua:621 UNKNOWN\(\) · Fixed in 2\.0\.0, not installed ×1 Gather\.lua:621 attempt to index field 'hud' \(a nil value\) · Fixed in 0\.9\.5(?!,)/);
           expectMatch("the button that runs them again", page, /Run checks/);
           expectNoMatch("the checks", page, /undefined|NaN/);
 
           answer = { status: 200, body: { fixes: [fix(hud, "0.8.0")] } };
           await app.evaluate(`[...document.querySelectorAll("#body button")].find((b) => b.textContent.trim() === "Run checks").click()`);
           await app.until(`/Came back in 0\\.9\\.0 after the fix in 0\\.8\\.0/.test(${BODY})`, "Run checks reads the fixes again");
-          expectMatch("an error that came back and one with no fix", await app.evaluate(BODY), /Lua errors 3 in the last 7 days ×1 Gather\.lua:621 attempt to index field 'hud' \(a nil value\) · Came back in 0\.9\.0 after the fix in 0\.8\.0 ×2 Gather\.lua:621 UNKNOWN\(\) · Not fixed yet/);
+          expectMatch("an error that came back and one with no fix", await app.evaluate(BODY), /Lua errors 3 in the last 7 days ?Link to Scarletweb\.io to report errors ×1 Gather\.lua:621 attempt to index field 'hud' \(a nil value\) · Came back in 0\.9\.0 after the fix in 0\.8\.0 ×2 Gather\.lua:621 UNKNOWN\(\) · Not fixed yet/);
           expectEqual("exceptions, console errors and failed requests", app.problems, []);
         } finally {
           if ((await app.close()) === 3) ctx.breach = true;
@@ -3067,8 +3067,10 @@ const CHECKS = [
           await open(app, "settings", /Checks Ran/, null, "settings/addon");
           await app.until(`document.querySelectorAll("#body .check").length === 6`, "the six checks are listed without the fixes");
           const page = await app.evaluate(BODY);
-          expectMatch("the errors with no fixes to compare", page, /Lua errors 3 in the last 7 days ×2 Gather\.lua:621 UNKNOWN\(\) ×1 Gather\.lua:621 attempt to index field 'hud' \(a nil value\)(?! ·)/);
+          expectMatch("the errors with no fixes to compare", page, /Lua errors 3 in the last 7 days ?Link to Scarletweb\.io to report errors ×2 Gather\.lua:621 UNKNOWN\(\) ×1 Gather\.lua:621 attempt to index field 'hud' \(a nil value\)(?! ·)/);
           expectNoMatch("a claim about fixes", page, /Lua errors.*(?:Fixed in|Not fixed|Came back)/);
+          await app.evaluate(`[...document.querySelectorAll("#body .check .linkbtn")].find((b) => b.textContent === "Link to Scarletweb.io to report errors").click()`);
+          await app.until(`location.hash === "#settings/website"`, "the link opens Settings > Scarletweb.io");
           expectEqual("exceptions, console errors and failed requests", app.problems, []);
         } finally {
           if ((await app.close()) === 3) ctx.breach = true;
