@@ -3,7 +3,8 @@
 // Light comes from the north-west with two fill lights. Land is a dark blue-grey that brightens with
 // height and shading, with contour lines every 10 and 50 yards; water is teal, deeper is darker, with a
 // bright shoreline. Where a building stands the roof is lifted a little, contour lines fade and the
-// walls get a light edge. Land outside the sheet's own zone can keep less of its contrast, pulled toward one flat
+// walls get a light edge. Built props (Ground.prop) are drawn the same way, pixel by pixel: lifted tone and an edge
+// line on their outline. Land outside the sheet's own zone can keep less of its contrast, pulled toward one flat
 // land tone; water and open sea are not changed. A continent or the world (pixels of 8 yards or more) has no
 // contour lines and no buildings. A city inside one building model has no land to draw: surveyPlan draws its floor
 // plan (tools/terrain/plan.mjs) in the same greys and edge lines.
@@ -105,6 +106,21 @@ function wallLines(g, cover) {
   return wall;
 }
 
+function propLook(g) {
+  const { width: w, height: h, prop } = g;
+  const lift = new Float32Array(w * h), line = new Float32Array(w * h);
+  const at = (x, y) => x >= 0 && y >= 0 && x < w && y < h && prop[y * w + x] > 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (prop[i] <= 0) continue;
+      lift[i] = 0.1 + 0.05 * clip(prop[i] / 3, 0, 1);
+      if (!(at(x - 1, y) && at(x + 1, y) && at(x, y - 1) && at(x, y + 1))) line[i] = 1;
+    }
+  }
+  return { lift, line };
+}
+
 const landHeights = (g) => {
   const land = new Float32Array(g.heights.length);
   let n = 0;
@@ -142,6 +158,8 @@ function surveyTiles(g, keep, tone) {
   const n = w * ht;
   const cover = blur(g.built, w, ht, 1);
   const wall = wallLines(g, cover);
+  const look = g.prop ? propLook(g) : null;
+  if (look) for (let i = 0; i < n; i++) wall[i] = Math.max(wall[i], look.line[i]);
   const built = g.raw !== null;
   const { light, slope } = shading(h, w, ht, cell, 3.0);
   const smooth = blur(h, w, ht, Math.max(2, roundHalfEven(40 / cell)));
@@ -159,6 +177,7 @@ function surveyTiles(g, keep, tone) {
     const ridge = clip((h[i] - smooth[i]) / 14, -1, 1);
     let lum = 0.15 + 0.13 * e ** 0.8 + 0.5 * clip(light[i], -0.34, 0.42) + 0.045 * ridge - 0.04 * clip(slope[i] * 1.2, 0, 1);
     if (built) lum += cover[i] * (0.055 + 0.075 * clip((h[i] - around[i]) / 22, -1, 1));
+    if (look) lum += look.lift[i];
     lum = clip(lum, 0.03, 0.75);
     const a = Math.max(minor[i] * (1 - 0.85 * cover[i]) * 0.2, major[i] * (1 - 0.6 * cover[i]) * 0.5) * (1 - soft[i]);
     const wl = wall[i] * 0.42;

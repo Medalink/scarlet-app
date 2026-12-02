@@ -1,4 +1,4 @@
-// node tools/terrain/detail.mjs <files dir> <out dir> [ids|all] [--check]
+// node tools/terrain/detail.mjs <files dir> <out dir> [ids|all] [--check] [--props off]
 //
 // Writes one "map detail" file per zone or city, <out dir>/<uiMapID>.detail: what a viewer needs to draw the
 // Survey look (tools/terrain/relief.mjs) of that map live, sharp at any zoom, from the game's own terrain.
@@ -82,6 +82,9 @@
 // way and the sheets take the highest surface), minus edge-on ones, minus those wholly outside the frame, minus those
 // that no 0.1 yd sample sees from above (below the highest surface there, less 0.05 yd), minus those that collapse
 // or repeat once welded. `base` of a grid part is the height of value 0; the own grid cell is 4.17 yd.
+// The same rules (tools/terrain/visible.mjs) apply to built props, which join the mesh: models whose own name says
+// they are built things (tools/terrain/props.mjs: fences, tents, crates, wagons, stalls and the like), placed on the
+// terrain tiles or in the doodad sets of the buildings, of 1.5 yd or more across. `--props off` leaves them out.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -90,7 +93,9 @@ import zlib from "node:zlib";
 
 import { HALF, TILE, TILE_GRID, readTable, takeAbsentModels } from "./files.mjs";
 import { CITIES_IN_A_MODEL, allIds, sheetFor } from "./frames.mjs";
-import { frameBuildingTriangles, sampleGround } from "./ground.mjs";
+import { sampleGround } from "./ground.mjs";
+import { PROP_FLOOR } from "./objects.mjs";
+import { Floats, keptTriangles } from "./visible.mjs";
 
 const MAGIC = "SDTL";
 const VERSION = 1;
@@ -186,91 +191,6 @@ function ownPart(grid, own) {
   return { raw, meta: { columns: grid.columns, rows: grid.rows, cell: grid.cell, originX: grid.originX, originY: grid.originY, base: 0, scale: 1 / 255 } };
 }
 
-class Floats {
-  constructor() { this.data = new Float64Array(1 << 16); this.length = 0; }
-  push(...values) {
-    if (this.length + values.length > this.data.length) {
-      const bigger = new Float64Array(this.data.length * 2);
-      bigger.set(this.data);
-      this.data = bigger;
-    }
-    for (const v of values) this.data[this.length++] = v;
-  }
-}
-
-function eachSample(t, k, left, top, fn) {
-  const ax = t[k], ay = t[k + 1], bx = t[k + 3], by = t[k + 4], cx = t[k + 6], cy = t[k + 7];
-  const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-  const r0 = Math.ceil((top - Math.max(ax, bx, cx)) / SAMPLE - 0.5), r1 = Math.floor((top - Math.min(ax, bx, cx)) / SAMPLE - 0.5);
-  const c0 = Math.ceil((left - Math.max(ay, by, cy)) / SAMPLE - 0.5), c1 = Math.floor((left - Math.min(ay, by, cy)) / SAMPLE - 0.5);
-  for (let r = r0; r <= r1; r++) {
-    const x = top - (r + 0.5) * SAMPLE;
-    for (let c = c0; c <= c1; c++) {
-      const y = left - (c + 0.5) * SAMPLE;
-      const wa = ((bx - x) * (cy - y) - (by - y) * (cx - x)) / area;
-      const wb = ((cx - x) * (ay - y) - (cy - y) * (ax - x)) / area;
-      const wc = 1 - wa - wb;
-      if (wa >= 0 && wb >= 0 && wc >= 0 && fn(r, c, wa * t[k + 2] + wb * t[k + 5] + wc * t[k + 8])) return;
-    }
-  }
-}
-
-function seenFromAbove(t, frame) {
-  const keep = [];
-  if (!t.length) return keep;
-  let top = -Infinity, left = -Infinity, bottom = Infinity, right = Infinity;
-  for (let k = 0; k < t.length; k += 3) {
-    top = Math.min(Math.max(top, t[k]), frame.xNorth + 1); bottom = Math.max(Math.min(bottom, t[k]), frame.xSouth - 1);
-    left = Math.min(Math.max(left, t[k + 1]), frame.yWest + 1); right = Math.max(Math.min(right, t[k + 1]), frame.yEast - 1);
-  }
-  const rows = Math.ceil((top - bottom) / SAMPLE) + 1, columns = Math.ceil((left - right) / SAMPLE) + 1;
-  const ceiling = new Float32Array(rows * columns).fill(-Infinity);
-  for (let k = 0; k < t.length; k += 9) {
-    eachSample(t, k, left, top, (r, c, z) => {
-      if (r >= 0 && c >= 0 && r < rows && c < columns && z > ceiling[r * columns + c]) ceiling[r * columns + c] = z;
-      return false;
-    });
-  }
-  for (let k = 0; k < t.length; k += 9) {
-    let shows = false, samples = 0;
-    eachSample(t, k, left, top, (r, c, z) => {
-      samples++;
-      shows = r < 0 || c < 0 || r >= rows || c >= columns || z >= ceiling[r * columns + c] - HIDDEN_BY;
-      return shows;
-    });
-    if (shows || !samples) keep.push(k);
-  }
-  return keep;
-}
-
-function keptTriangles(dir, frame) {
-  const kept = new Floats();
-  const counts = { source: 0, down: 0, edgeOn: 0, outside: 0, hidden: 0, kept: 0, buildings: 0 };
-  for (const t of frameBuildingTriangles(dir, frame)) {
-    counts.buildings++;
-    const up = new Floats();
-    for (let k = 0; k < t.length; k += 9) {
-      counts.source++;
-      const area = (t[k + 3] - t[k]) * (t[k + 7] - t[k + 1]) - (t[k + 4] - t[k + 1]) * (t[k + 6] - t[k]);
-      if (area > -EDGE_ON && area < EDGE_ON) { counts.edgeOn++; continue; }
-      const flip = area < 0;
-      if (flip) counts.down++;
-      const xs = [t[k], t[k + 3], t[k + 6]], ys = [t[k + 1], t[k + 4], t[k + 7]];
-      if (Math.min(...xs) > frame.xNorth || Math.max(...xs) < frame.xSouth || Math.min(...ys) > frame.yWest || Math.max(...ys) < frame.yEast) {
-        counts.outside++;
-        continue;
-      }
-      if (flip) up.push(t[k], t[k + 1], t[k + 2], t[k + 6], t[k + 7], t[k + 8], t[k + 3], t[k + 4], t[k + 5]);
-      else up.push(...t.subarray(k, k + 9));
-    }
-    const shown = seenFromAbove(up.data.subarray(0, up.length), frame);
-    counts.hidden += up.length / 9 - shown.length;
-    counts.kept += shown.length;
-    for (const k of shown) kept.push(...up.data.subarray(k, k + 9));
-  }
-  return { tris: kept.data.subarray(0, kept.length), counts };
-}
-
 function stepOfSpan(span) {
   return Math.max(Math.ceil((span / 65535) * 1e6) / 1e6, 0.001);
 }
@@ -351,12 +271,12 @@ function assemble(map, frame, parts) {
   return { bytes: Buffer.concat([head, json, ...compressed]), sizes: Object.fromEntries(Object.keys(parts).map((n, i) => [n, compressed[i].length])) };
 }
 
-function buildFile(dir, id, frame) {
+function buildFile(dir, id, frame, props) {
   const grid = gridOf(frame);
   const ground = sampleGround(dir, grid.frame, grid.columns, grid.rows, { buildings: false });
   const own = ownGridOf(frame);
   const share = sampleGround(dir, { ...own.frame, zone: frame.zone }, own.columns, own.rows, { buildings: false }).own;
-  const { tris, counts } = keptTriangles(dir, frame);
+  const { tris, counts } = keptTriangles(dir, frame, { props, floor: PROP_FLOOR });
   const parts = {
     ground: groundPart(grid, ground.heights),
     water: waterPart(grid, ground),
@@ -457,14 +377,17 @@ function compare(read, source) {
 export { assemble, buildingsPart, groundPart, ownPart, readFile, waterPart };
 
 function parseArguments(args) {
-  const flags = new Set(args.filter((a) => a.startsWith("--")));
-  const rest = args.filter((a) => !a.startsWith("--"));
-  return { check: flags.delete("--check") && true, unknown: [...flags], rest };
+  const at = args.indexOf("--props");
+  const props = !(at >= 0 && args[at + 1] === "off");
+  const kept = args.filter((a, i) => !(at >= 0 && (i === at || (i === at + 1 && (a === "on" || a === "off")))));
+  const flags = new Set(kept.filter((a) => a.startsWith("--")));
+  const rest = kept.filter((a) => !a.startsWith("--"));
+  return { check: flags.delete("--check") && true, props, unknown: [...flags], rest };
 }
 
 function usage(why) {
   if (why) console.error(why);
-  console.error("usage: node tools/terrain/detail.mjs <files dir> <out dir> [ids|all] [--check]");
+  console.error("usage: node tools/terrain/detail.mjs <files dir> <out dir> [ids|all] [--check] [--props off]");
   process.exit(2);
 }
 
@@ -502,7 +425,7 @@ function writeManifest(outDir) {
 }
 
 async function main() {
-  const { check, unknown, rest } = parseArguments(process.argv.slice(2));
+  const { check, props, unknown, rest } = parseArguments(process.argv.slice(2));
   const [filesDir, outDir, which = "all"] = rest;
   if (unknown.length) usage(`unknown option ${unknown[0]}`);
   if (!filesDir || !outDir) usage();
@@ -527,12 +450,13 @@ async function main() {
   for (const [id, frame] of sheets) {
     const t0 = Date.now();
     try {
-      const built = buildFile(filesDir, id, frame);
+      const built = buildFile(filesDir, id, frame, props);
       const file = path.join(outDir, `${id}.detail`);
       fs.writeFileSync(file, built.bytes);
       total += built.bytes.length;
       const z = built.sizes, c = built.counts;
       let line = `${id} ${size(built.bytes.length)} (ground ${z.ground}, water ${z.water}, own ${z.own}, buildings ${z.buildings}) buildings ${c.buildings}, triangles ${c.source} -> ${c.kept} (flipped ${c.down}, edge-on ${c.edgeOn}, outside ${c.outside}, hidden ${c.hidden}) -> ${built.source.tris.length / 9}`;
+      if (props) line += `; props ${c.props.placed} on the ground, triangles ${c.props.source} -> ${c.props.kept} (hidden ${c.props.hidden})`;
       if (check) {
         const result = compare(readFile(fs.readFileSync(file)), built.source);
         line += `; ground error ${result.groundMax.toFixed(4)} yd, water cells differing ${result.waterDiffers}, own error ${result.ownMax.toFixed(4)}, vertex error ${result.vertexMax.toFixed(4)} yd${result.ok ? "" : " FAILED"}`;
@@ -546,7 +470,7 @@ async function main() {
     const absent = takeAbsentModels();
     if (absent.length) {
       lackingMaps++;
-      console.log(`${id} lacks ${absent.length} building models in the files folder: ${absent.slice(0, 10).join(", ")}`);
+      console.log(`${id} lacks ${absent.length} building or prop models in the files folder: ${absent.slice(0, 10).join(", ")}`);
     }
   }
   console.log(`${sheets.size - failed} maps, ${failed} failed, ${size(total)} in all, ${((Date.now() - start) / 1000).toFixed(0)}s`);

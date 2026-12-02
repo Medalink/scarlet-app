@@ -5,8 +5,9 @@
 a `maps` folder.
 
 - All 55 sheets are drawn by `tools/terrain/sheets.mjs` from the game's own terrain and models. For 53 of them
-  that is the height of the ground, its water and the shape of each building; the shading, the contour lines
-  every 10 and 50 yards, the shoreline and the building edges are computed from those heights. No pixel of the
+  that is the height of the ground, its water and the shape of each building and of each built prop (a fence, a
+  tent, a crate, a wagon; chosen by the model's own name, `tools/terrain/props.mjs`); the shading, the contour lines
+  every 10 and 50 yards, the shoreline and the building and prop edges are computed from those heights. No pixel of the
   game's art is in a sheet. Rerun the tool to remake them; nothing here is edited by hand.
 - A zone or a city shows its whole rectangle, and land outside the sheet's own zone is drawn at full strength
   so the sheets join without a seam. A continent or the world has no zone and is drawn whole.

@@ -1,5 +1,5 @@
 // node tools/terrain/around.mjs <files dir> <out dir> [ids|all] [--format webp|png] [--quality 0.6] [--width 2004]
-//                               [--buildings off]
+//                               [--buildings off] [--props off]
 //
 // Draws "the land around" each map: the rectangle of the map's own Survey sheet (tools/terrain/sheets.mjs) grown about
 // its centre to AROUND.down times its height and AROUND.shape times as wide as that (app/ui/around.js), one image per
@@ -13,7 +13,8 @@
 // Three maps have nothing drawn around them and get one flat tone, 180 pixels wide, so every sheet has an around
 // sheet: the world map in the open sea's tone, and the two cities inside a model (Ironforge, Undercity) in the tone
 // their sheets fade to at the edge, stored exactly (WebP at quality 1). `all` is every map sheets.mjs draws plus
-// those two cities. <files dir>, WebP and the exit codes are as in tools/terrain/sheets.mjs.
+// those two cities. Built props are drawn as in tools/terrain/sheets.mjs; --props off and --buildings off leave them
+// out. <files dir>, WebP and the exit codes are as in tools/terrain/sheets.mjs.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -35,7 +36,7 @@ for (let i = 0; i < args.length; i++) {
 const [filesDir, outDir, which = "all"] = rest;
 const usage = (why) => {
   if (why) console.error(why);
-  console.error("usage: node tools/terrain/around.mjs <files dir> <out dir> [ids|all] [--format webp|png] [--quality 0.6] [--width 2004] [--buildings off]");
+  console.error("usage: node tools/terrain/around.mjs <files dir> <out dir> [ids|all] [--format webp|png] [--quality 0.6] [--width 2004] [--buildings off] [--props off]");
   process.exit(2);
 };
 if (!filesDir || !outDir) usage();
@@ -47,6 +48,7 @@ if (!(quality > 0 && quality <= 1)) usage(`--quality is a number above 0 and at 
 const width = flags.width === undefined ? 2004 : Number(flags.width);
 if (!(Number.isInteger(width) && width > 0)) usage(`--width is a positive whole number, not ${flags.width}`);
 const buildings = flags.buildings !== "off";
+const props = buildings && flags.props !== "off";
 
 const PLAIN_WIDTH = 180;
 const plainTone = (id) => (id === WORLD ? OPEN_SEA : CITIES_IN_A_MODEL.has(id) ? CITY_OUTSIDE_BYTES : null);
@@ -62,8 +64,8 @@ function draw(sheet) {
   const [frame] = sheet.frames;
   const grown = [sheet.height * AROUND.down * AROUND.shape, sheet.height * AROUND.down];
   if (!grown.every(Number.isInteger) || (grown[0] - sheet.width) % 2 || (grown[1] - sheet.height) % 2) throw new Error(`a sheet of ${sheet.width}x${sheet.height} does not grow to ${grown.join("x")} about its centre on whole pixels`);
-  const tone = toneOf(sampleGround(filesDir, frame, sheet.width, sheet.height, { buildings }));
-  const ground = sampleGround(filesDir, grownFrame(frame, { across: grown[0] / sheet.width, down: AROUND.down }), grown[0], grown[1], { buildings });
+  const tone = toneOf(sampleGround(filesDir, frame, sheet.width, sheet.height, { buildings, props }));
+  const ground = sampleGround(filesDir, grownFrame(frame, { across: grown[0] / sheet.width, down: AROUND.down }), grown[0], grown[1], { buildings, props });
   const rgba = survey(ground, 1, tone);
   const height = Math.round((width * grown[1]) / grown[0]);
   return { rgba: shrink(rgba, grown[0], grown[1], width, height), width, height };
@@ -100,7 +102,7 @@ async function main() {
       const absent = takeAbsentModels();
       if (absent.length) {
         lackingSheets++;
-        console.log(`${id} lacks ${absent.length} building models in the files folder`);
+        console.log(`${id} lacks ${absent.length} building or prop models in the files folder`);
       }
     }
   } finally {

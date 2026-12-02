@@ -6,6 +6,8 @@
 //   depth    yards of water above the ground
 //   built    1 where a building stands, else 0
 //   raw      the merged heights before smoothing (null with no buildings merged)
+//   prop     yards a built prop (tools/terrain/props.mjs) rises above the ground or roof under it, 0 where none
+//            (absent unless props were asked for)
 //   own      0 to 1, the share of the pixel inside the frame's own zone, softened across about half a chunk
 //            (null when the frame has no zone); a tile with no file is outside the zone
 // `cell` is yards per pixel. Every frame reads the terrain tiles. Under FAR_FROM yards per pixel the tiles
@@ -19,6 +21,7 @@ import path from "node:path";
 
 import { BILINEAR, blur, box, fillNan, open, resample } from "./grid.mjs";
 import { HALF, NO_GROUND, TILE, TILE_GRID, buildingTriangles, forgetModels, mapDir, readBuildings, readTile, zoneAreas } from "./files.mjs";
+import { PROP_FLOOR, forgetProps, frameProps, propTriangles } from "./objects.mjs";
 
 export const FAR_FROM = 8;
 const NONE = -1e9;
@@ -37,11 +40,11 @@ export const BARE_BASE = new Map([[2991, 50]]);
 
 export const isFar = (ground) => ground.cell >= FAR_FROM;
 
-/** @param opts { buildings: boolean } */
+/** @param opts { buildings: boolean, props: boolean } `props` adds the built props to a ground that has buildings. */
 export function sampleGround(dir, frame, width, height, opts = {}) {
   const cell = (frame.yWest - frame.yEast) / width;
   const areas = new Map();
-  const ground = cell < FAR_FROM ? fromTiles(dir, frame, width, height, opts.buildings !== false, areas) : fromCoarseTiles(dir, frame, width, height, areas);
+  const ground = cell < FAR_FROM ? fromTiles(dir, frame, width, height, opts.buildings !== false, areas, Boolean(opts.props)) : fromCoarseTiles(dir, frame, width, height, areas);
   ground.own = frame.zone ? ownShare(frame, ground, areas, zoneAreas(dir, frame.zone)) : null;
   return ground;
 }
@@ -195,7 +198,7 @@ function mosaic(dir, map, win, areas) {
   return out;
 }
 
-function fromTiles(dir, frame, width, height, withBuildings, areas) {
+function fromTiles(dir, frame, width, height, withBuildings, areas, withProps) {
   const win = tileWindow(frame, width, height);
   const m = mosaic(dir, frame.map, win, areas);
   const [x0, y0, x1, y1] = win.box;
@@ -220,6 +223,7 @@ function fromTiles(dir, frame, width, height, withBuildings, areas) {
   }
   const ground = spreadSea({ width, height, cell: (frame.yWest - frame.yEast) / width, heights, water, depth, built: new Float32Array(width * height), raw: null });
   if (withBuildings) merge(dir, frame, ground, m, win);
+  if (withBuildings && withProps) ground.prop = propHeights(dir, frame, ground);
   return ground;
 }
 
@@ -236,7 +240,8 @@ function holeGrid(frame, ground, m, win) {
   return hole;
 }
 
-function frameBuildings(dir, frame) {
+/** The buildings placed in a frame (readBuildings records), by unique id, each once. */
+export function frameBuildings(dir, frame) {
   const seen = new Map();
   const t = (v) => Math.min(Math.max(v, 0), 63);
   const tx0 = t(Math.floor((HALF - frame.yWest) / TILE) - 1), tx1 = t(Math.floor((HALF - frame.yEast) / TILE) + 1);
@@ -247,15 +252,71 @@ function frameBuildings(dir, frame) {
   return [...seen.values()].filter((b) => !(b.box[3] < frame.xSouth || b.box[0] > frame.xNorth || b.box[4] < frame.yEast || b.box[1] > frame.yWest));
 }
 
+const touches = (b, t) => !(b.box[3] < t.x0 || b.box[0] > t.x1 || b.box[4] < t.y0 || b.box[1] > t.y1);
+
+function joined(parts) {
+  const out = new Float64Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+}
+
+function roofsOver(arrays, box) {
+  const keep = [];
+  for (const a of arrays) {
+    for (let k = 0; k < a.length; k += 9) {
+      const xs = [a[k], a[k + 3], a[k + 6]], ys = [a[k + 1], a[k + 4], a[k + 7]];
+      if (Math.max(...xs) < box.x0 || Math.min(...xs) > box.x1 || Math.max(...ys) < box.y0 || Math.min(...ys) > box.y1) continue;
+      keep.push(a.subarray(k, k + 9));
+    }
+  }
+  return joined(keep);
+}
+
+function span(t) {
+  const box = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+  for (let i = 0; i < t.length; i += 3) {
+    box.x0 = Math.min(box.x0, t[i]); box.x1 = Math.max(box.x1, t[i]);
+    box.y0 = Math.min(box.y0, t[i + 1]); box.y1 = Math.max(box.y1, t[i + 1]);
+  }
+  return box;
+}
+
 /**
- * The triangles of each building standing in a frame, one array per building in unique-id order, in world
- * yards as `buildingTriangles` gives them. Models are forgotten when the last building has been handed out.
+ * The triangles standing in a frame, as { triangles, propFrom, cover }, in world yards as `buildingTriangles` gives
+ * them: one item per building in unique-id order, then with `opts.props` one per built terrain prop. `propFrom` is
+ * the index in `triangles` where the built props of the building's doodad sets start (the length when there are
+ * none; 0 for a terrain prop). `cover` holds the triangles of the buildings a terrain prop overlaps, which can hide
+ * it, or null. Props are the built models of tools/terrain/props.mjs whose footprint is at least `opts.floor` yards.
+ * Models are forgotten when the last item has been handed out.
  */
-export function* frameBuildingTriangles(dir, frame) {
+export function* frameBuildingTriangles(dir, frame, opts = {}) {
   try {
-    for (const b of frameBuildings(dir, frame).sort((p, q) => p.uid - q.uid)) yield buildingTriangles(dir, b);
+    const list = frameBuildings(dir, frame).sort((p, q) => p.uid - q.uid);
+    const floor = opts.floor ?? PROP_FLOOR;
+    const props = opts.props ? frameProps(dir, frame, list) : null;
+    const known = new Map();
+    const shape = (b) => {
+      if (!props) return buildingTriangles(dir, b);
+      if (!known.has(b.uid)) known.set(b.uid, buildingTriangles(dir, b));
+      return known.get(b.uid);
+    };
+    for (const b of list) {
+      const own = shape(b);
+      const doodads = props ? props.inBuilding.get(b.uid).map((d) => propTriangles(dir, d, floor)).filter(Boolean) : [];
+      yield { triangles: doodads.length ? joined([own, ...doodads]) : own, propFrom: own.length, cover: null };
+    }
+    for (const p of props ? props.tile : []) {
+      const triangles = propTriangles(dir, p, floor);
+      if (!triangles) continue;
+      const box = span(triangles);
+      const over = list.filter((b) => touches(b, box));
+      const cover = over.length ? roofsOver(over.map(shape), box) : null;
+      yield { triangles, propFrom: 0, cover: cover?.length ? cover : null };
+    }
   } finally {
     forgetModels();
+    forgetProps();
   }
 }
 
@@ -296,20 +357,40 @@ function triangle(top, width, height, ax, ay, az, bx, by, bz, cx, cy, cz) {
   }
 }
 
-function rasterize(dir, frame, ground, list) {
+function drawTriangles(top, frame, ground, t) {
   const { width, height } = ground;
-  const top = new Float32Array(width * height).fill(NONE);
   const cx = (frame.yWest - frame.yEast) / width, cy = (frame.xNorth - frame.xSouth) / height;
-  for (const b of list) {
-    const t = buildingTriangles(dir, b);
-    for (let k = 0; k < t.length; k += 9) {
-      const px = (n) => (frame.yWest - t[k + n * 3 + 1]) / cx;
-      const py = (n) => (frame.xNorth - t[k + n * 3]) / cy;
-      triangle(top, width, height, px(0), py(0), t[k + 2], px(1), py(1), t[k + 5], px(2), py(2), t[k + 8]);
-    }
+  for (let k = 0; k < t.length; k += 9) {
+    const px = (n) => (frame.yWest - t[k + n * 3 + 1]) / cx;
+    const py = (n) => (frame.xNorth - t[k + n * 3]) / cy;
+    triangle(top, width, height, px(0), py(0), t[k + 2], px(1), py(1), t[k + 5], px(2), py(2), t[k + 8]);
   }
+}
+
+function rasterize(dir, frame, ground, list) {
+  const top = new Float32Array(ground.width * ground.height).fill(NONE);
+  for (const b of list) drawTriangles(top, frame, ground, buildingTriangles(dir, b));
   forgetModels();
   return top;
+}
+
+/** The sheet's pixel floor for a built prop, in pixels on its longer side. */
+export const PROP_PIXELS = 2;
+const MIN_RISE = 0.05;
+
+function propHeights(dir, frame, ground) {
+  const { width, height, cell, raw } = ground;
+  const floor = Math.max(PROP_FLOOR, PROP_PIXELS * cell);
+  const placed = frameProps(dir, frame, frameBuildings(dir, frame));
+  const top = new Float32Array(width * height).fill(NONE);
+  for (const p of [...placed.tile, ...[...placed.inBuilding.values()].flat()]) {
+    const t = propTriangles(dir, p, floor);
+    if (t) drawTriangles(top, frame, ground, t);
+  }
+  forgetProps();
+  const rise = new Float32Array(width * height);
+  for (let i = 0; i < rise.length; i++) if (top[i] > NONE / 2 && top[i] - raw[i] > MIN_RISE) rise[i] = top[i] - raw[i];
+  return rise;
 }
 
 function merge(dir, frame, ground, m, win) {

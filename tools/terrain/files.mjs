@@ -71,7 +71,7 @@ export function mapDir(dir, map) {
   return folder;
 }
 
-function* chunks(buf, start = 0, end = buf.length) {
+export function* chunks(buf, start = 0, end = buf.length) {
   for (let p = start; p + 8 <= end; ) {
     const size = buf.readUInt32LE(p + 4);
     const tag = String.fromCharCode(buf[p + 3], buf[p + 2], buf[p + 1], buf[p]);
@@ -182,7 +182,7 @@ export function readTile(file) {
   return { height, level, holes, area };
 }
 
-/** Buildings placed on a tile: model id, unique id, position, rotation, box [xmin, ymin, zmin, xmax, ymax, zmax] and scale. */
+/** Buildings placed on a tile: model id, unique id, position, rotation, box [xmin, ymin, zmin, xmax, ymax, zmax], scale and doodad set. */
 export function readBuildings(dir, map, tx, ty) {
   const file = path.join(mapDir(dir, map), "obj0", `${tx}_${ty}.adt`);
   if (!fs.existsSync(file)) return [];
@@ -197,7 +197,7 @@ export function readBuildings(dir, map, tx, ty) {
         fid: buf.readUInt32LE(p), uid: buf.readUInt32LE(p + 4),
         x: HALF - f(2), y: HALF - f(0), z: f(1), rot: [f(3), f(4), f(5)],
         box: [HALF - f(11), HALF - f(9), f(7), HALF - f(8), HALF - f(6), f(10)],
-        scale: flags & 4 ? buf.readUInt16LE(p + 62) / 1024 : 1,
+        scale: flags & 4 ? buf.readUInt16LE(p + 62) / 1024 : 1, doodadSet: buf.readUInt16LE(p + 58),
       });
     }
   }
@@ -208,6 +208,9 @@ const models = new Map();
 const absent = new Set();
 
 export const forgetModels = () => models.clear();
+
+/** Records a placed model whose file is not in the files folder, for takeAbsentModels. */
+export const noteAbsent = (id) => absent.add(id);
 
 /** The ids of the placed models whose files are not in the files folder since the last call, ascending. */
 export function takeAbsentModels() {
@@ -264,7 +267,7 @@ function modelTriangles(dir, fid) {
   return all;
 }
 
-function rotation(rot, yawExtra) {
+export function rotation(rot, yawExtra) {
   const a = (rot[0] * Math.PI) / 180, b = ((rot[1] + yawExtra) * Math.PI) / 180, c = (rot[2] * Math.PI) / 180;
   const yaw = [[Math.cos(b), -Math.sin(b), 0], [Math.sin(b), Math.cos(b), 0], [0, 0, 1]];
   const pitch = [[Math.cos(a), 0, Math.sin(a)], [0, 1, 0], [-Math.sin(a), 0, Math.cos(a)]];
