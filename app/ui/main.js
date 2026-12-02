@@ -1,6 +1,6 @@
 // Shell: sidebar nav, character filter, store-changed refresh, hash routing.
 
-import { invoke, listen, el, elText, $, num, esc, displayName, state, dayRange, refreshStamps, stampHtml } from "./lib.js";
+import { invoke, listen, el, elText, $, num, esc, displayName, state, shortNum, refreshStamps, stampHtml } from "./lib.js";
 import { stopToasts } from "./feat-toast.js";
 import { openSetup } from "./setup.js";
 import { webState } from "./link.js";
@@ -256,7 +256,7 @@ function uploadRow(l) {
 function updateFoot() {
   const st = state.store;
   if (!st) return;
-  const meta = `<div class="foot-meta"><b>${num(st.events)} ${st.events === 1 ? "event" : "events"}</b><small>${st.chars.length} ${st.chars.length === 1 ? "character" : "characters"}</small></div>`;
+  const meta = `<div class="foot-meta"><b title="${num(st.events)}">${shortNum(st.events)} ${st.events === 1 ? "event" : "events"}</b><small>${st.chars.length} ${st.chars.length === 1 ? "character" : "characters"}</small></div>`;
   let html = "";
   if (!live) {
     $("#foot").innerHTML = meta;
@@ -408,15 +408,6 @@ async function loadState() {
   updateFoot();
 }
 
-function headStats() {
-  const st = state.store;
-  if (!st || !st.events) {
-    $("#head-stats").textContent = "";
-    return;
-  }
-  $("#head-stats").textContent = dayRange(st.first_ms, st.last_ms);
-}
-
 function showVersion(info) {
   devBuild = Boolean(info.dev);
   $("#beta").hidden = info.track !== "beta";
@@ -449,7 +440,6 @@ async function boot() {
   if (!location.hash && known(routeKey(resumed))) history.replaceState(null, "", `#${resumed}`);
   if (s && !s.setup_done) openSetup();
   await refreshCharSelector();
-  headStats();
   $("#char").onchange = async (e) => {
     state.ch = e.target.value || null;
     await setView();
@@ -458,7 +448,6 @@ async function boot() {
   let again = false;
   const refreshOnce = async () => {
     await loadState();
-    headStats();
     await refreshCharSelector();
     if (location.hash.startsWith("#settings") || current === "journey") return;
     if (current === "ledger" && (await activeMod?.refresh?.())) return;

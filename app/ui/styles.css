@@ -137,8 +137,6 @@ header {
 
 .spacer { flex: 1; }
 
-.head-stats { color: var(--muted); font-size: 13px; }
-
 header { padding-right: 0; }
 header select { margin-right: 14px; }
 

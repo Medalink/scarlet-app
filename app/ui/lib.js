@@ -49,6 +49,18 @@ export function num(n) {
     .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
+/** A count in full to 10,000, then shortened: 11,149 -> "11.1k", 490,117 -> "490k", 1,234,567 -> "1.2m". */
+export function shortNum(n) {
+  const v = Math.round(n);
+  if (Math.abs(v) <= 10000) return num(v);
+  const units = [["k", 1e3], ["m", 1e6], ["b", 1e9]];
+  for (const [i, [unit, size]] of units.entries()) {
+    const scaled = v / size;
+    const shown = Number(scaled.toFixed(Math.abs(scaled) < 100 ? 1 : 0));
+    if (Math.abs(shown) < 1000 || i === units.length - 1) return `${shown}${unit}`;
+  }
+}
+
 /** A byte count in the largest unit it reaches: 99,508 -> "97.2 KB". */
 export function bytes(n) {
   const units = ["bytes", "KB", "MB", "GB", "TB"];
