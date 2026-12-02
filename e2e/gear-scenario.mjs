@@ -64,6 +64,7 @@ export const gearLines = () => {
   at(3, "SC", "s", "dodge", 4.5);
   at(3, "SC", "s", "rfire", 10);
   at(3, "SC", "s", "ilvl", 45);
+  for (const [key, value] of [["agi",80],["int",40],["spi",45],["hp",4200],["mp",100],["exp",2],["haste",0],["scrit",1.5],["shit",0],["shaste",0],["regen",0],["parry",5],["rholy",0],["rnature",0],["rfrost",5],["rshadow",25],["rarcane",0]]) at(3, "SC", "s", key, value);
   at(3, "SC", "s", "unlisted", 1);
   at(60, "EN", 15, I.cloak, 849, "", "0", "");
   at(100, "G", 1, I.helm, 0, 0, 0, 2564, String(I.ruby));

@@ -132,11 +132,11 @@ export function gearChecks({ booted, selectCharacter, open, expectEqual, exportS
           expectEqual("keyboard focus opens the same tooltip", await focused(app, 13), { on: true, lines: ["Use: Spins a cog", "Cooldown 2 min"], off: true });
 
           expectEqual("the stats the game groups, only the keys that have a value, the latest of each", await stats(app), [
-            ["base", [["str", "Strength", "120"], ["sta", "Stamina", "150"], ["armor", "Armor", "2,345"], ["ilvl", "Item level", "45"]]],
-            ["melee", [["ap", "Attack power", "410"], ["crit", "Crit chance", "5.25%"], ["hit", "Hit chance", "3.00%"], ["swing", "Swing time", "2.60"]]],
-            ["spell", [["sp", "Spell power", "88"]]],
-            ["defenses", [["dodge", "Dodge chance", "4.50%"]]],
-            ["resistances", [["rfire", "Fire", "10"]]],
+            ["base", [["str", "Strength", "120"], ["agi", "Agility", "80"], ["sta", "Stamina", "150"], ["int", "Intellect", "40"], ["spi", "Spirit", "45"], ["armor", "Armor", "2,345"], ["hp", "Health", "4,200"], ["mp", "Power", "100"], ["ilvl", "Item level", "45"]]],
+            ["melee", [["ap", "Attack power", "410"], ["crit", "Crit chance", "5.25%"], ["hit", "Hit chance", "3.00%"], ["haste", "Haste", "0.00%"], ["exp", "Expertise", "2"], ["swing", "Swing time", "2.60"]]],
+            ["spell", [["sp", "Spell power", "88"], ["scrit", "Crit chance", "1.50%"], ["shit", "Hit chance", "0.00%"], ["shaste", "Haste", "0.00%"], ["regen", "Mana regeneration", "0"]]],
+            ["defenses", [["dodge", "Dodge chance", "4.50%"], ["parry", "Parry chance", "5.00%"]]],
+            ["resistances", [["rholy", "Holy", "0"], ["rfire", "Fire", "10"], ["rnature", "Nature", "0"], ["rfrost", "Frost", "5"], ["rshadow", "Shadow", "25"], ["rarcane", "Arcane", "0"]]],
           ]);
 
           const wide = await geometry(app);
@@ -148,7 +148,7 @@ export function gearChecks({ booted, selectCharacter, open, expectEqual, exportS
           await sleep(100);
           const narrow = await geometry(app);
           expectEqual("at 960 px the tiles stay inside the section and the page does not scroll sideways", [narrow.over, narrow.scrolls], [0, false]);
-          expectEqual("at 960 px the stats still sit between the columns", [narrow.left[2] <= narrow.stats[0], narrow.stats[2] <= narrow.right[0]], [true, true]);
+          expectEqual("at 960 px the two slot columns sit side by side, the weapons under them and the stats under the weapons", [narrow.left[2] <= narrow.right[0], narrow.weapons[1] >= narrow.left[3], narrow.stats[1] >= narrow.weapons[3]], [true, true, true]);
           await shoot(app, "gear-960.png");
 
           expectEqual("a request for an item icon: none", ctx.website.seen.filter((r) => r.includes("/item-icons/")), []);
