@@ -115,8 +115,9 @@ export async function launch({ exe, home, reducedMotion = false, env = {} }) {
   socket.onmessage = (message) => {
     const msg = JSON.parse(message.data);
     if (msg.id) {
-      waiting.get(msg.id)?.(msg);
+      const answer = waiting.get(msg.id);
       waiting.delete(msg.id);
+      if (typeof answer === "function") answer(msg);
       return;
     }
     if (msg.method === "Runtime.exceptionThrown") {
