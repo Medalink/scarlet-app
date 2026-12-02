@@ -89,14 +89,15 @@ export async function render(body) {
 
   const picked = window.__tlSession ?? null;
   window.__tlSession = null;
+  const latestRun = wowRuns(sessionsList).at(-1) ?? null;
 
   const ui = {
     sig: "",
     total: 0,
     pages: new Map(),
     inflight: new Set(),
-    sessFrom: picked ? picked.from : null,
-    sessTo: picked ? picked.to : null,
+    sessFrom: null,
+    sessTo: null,
   };
 
   const wrap = el("div", "tl-wrap");
@@ -118,14 +119,14 @@ export async function render(body) {
   }
   const sess = el("select");
   sess.setAttribute("aria-label", "Session");
-  sess.innerHTML = `<option value="">Whole history</option><option value="range">Date range</option>`;
-  for (const s of sessionsList) {
+  sess.innerHTML = `${latestRun ? `<option value="latest">Latest session</option>` : ""}<option value="">Whole history</option><option value="range">Date range</option><option value="run" hidden></option>`;
+  const runOption = sess.querySelector('option[value="run"]');
+  for (const s of [...sessionsList].sort((a, b) => b.start - a.start)) {
     const o = el("option");
     o.value = s.index;
     o.textContent = `${dayTime(s.start)} · ${s.zones[0] || "Unknown zone"}`;
     sess.appendChild(o);
   }
-  if (picked && picked.index != null) sess.value = String(picked.index);
   const clear = el("button", "btn", "Reset");
   clear.type = "button";
   ctl.append(q, sess, dates, clear);
@@ -180,17 +181,35 @@ export async function render(body) {
   day.hidden = true;
   const view = el("div", "tl-abs");
   scroll.append(day, view);
+  const showRun = (start) => {
+    runOption.textContent = `${shortDay(start)} ${clockTime(start)}`;
+    sess.value = "run";
+  };
   const pick = (b, cell) => {
     ui.sessFrom = b.from - 1000;
     ui.sessTo = b.to + 1000;
-    sess.value = "";
+    showRun(b.from);
     dates.hidden = true;
+    from.value = to.value = "";
     wrap.querySelectorAll(".lg-cell.on").forEach((c) => c.classList.remove("on"));
     cell.classList.add("on");
     reset();
   };
   const strip = briefs.length ? briefStrip(briefs, pick) : null;
-  if (strip) strip.querySelectorAll(".lg-cell").forEach((c) => c.classList.toggle("on", picked != null && Number(c.dataset.from) - 1000 <= picked.from && picked.from <= Number(c.dataset.to) + 1000));
+  const mark = (start) => strip?.querySelectorAll(".lg-cell").forEach((c) => c.classList.toggle("on", start != null && Number(c.dataset.from) - 1000 <= start && start <= Number(c.dataset.to) + 1000));
+  const unpick = () => mark(null);
+  const showLatest = () => {
+    ui.sessFrom = latestRun ? latestRun.from - 1000 : null;
+    ui.sessTo = null;
+    sess.value = latestRun ? "latest" : "";
+    mark(ui.sessFrom);
+  };
+  if (picked) {
+    ui.sessFrom = picked.from;
+    ui.sessTo = picked.to;
+    showRun(picked.from + 1000);
+    mark(picked.from);
+  } else showLatest();
   wrap.append(ctl, ...(strip ? [strip] : []), codeBar, scroll);
   body.appendChild(wrap);
 
@@ -277,16 +296,15 @@ export async function render(body) {
 
   let deb;
   q.oninput = () => { clearTimeout(deb); deb = setTimeout(reset, 200); };
-  const unpick = () => wrap.querySelectorAll(".lg-cell.on").forEach((c) => c.classList.remove("on"));
   from.onchange = () => { ui.sessFrom = ui.sessTo = null; unpick(); reset(); };
   to.onchange = () => { ui.sessFrom = ui.sessTo = null; unpick(); reset(); };
   sess.onchange = () => {
     unpick();
     dates.hidden = sess.value !== "range";
     if (sess.value !== "range") from.value = to.value = "";
-    if (sess.value === "" || sess.value === "range") {
-      ui.sessFrom = ui.sessTo = null;
-    } else {
+    ui.sessFrom = ui.sessTo = null;
+    if (sess.value === "latest") showLatest();
+    else if (sess.value !== "" && sess.value !== "range") {
       const s = sessionsList.find((x) => x.index === +sess.value);
       if (s) {
         ui.sessFrom = s.start - 1000;
@@ -300,9 +318,7 @@ export async function render(body) {
     q.value = "";
     from.value = to.value = "";
     dates.hidden = true;
-    ui.sessFrom = ui.sessTo = null;
-    sess.value = "";
-    unpick();
+    showLatest();
     state.codes.clear();
     syncCodeBar();
     reset();

@@ -607,8 +607,8 @@ impl Store {
         self.maps.get_or_init(build)
     }
 
-    /// How many timeline lines match, and the places in `events` of the `limit` after the first `offset` of them.
-    /// A search of the text reads every line once and keeps what it found for the next page.
+    /// How many timeline lines match, and the places in `events` of the `limit` after the first `offset` of them,
+    /// newest first. A search of the text reads every line once and keeps what it found for the next page.
     pub fn timeline_page(
         &self,
         query: &TimelineQuery<'_>,
@@ -622,11 +622,11 @@ impl Store {
                 && (query.codes.is_empty() || query.codes.iter().any(|k| k == r.code.as_str()))
         };
         let start = self.events.partition_point(|r| r.ms < query.from_ms);
-        let window = self.events[start..]
-            .iter()
-            .enumerate()
-            .take_while(|(_, r)| r.ms <= query.to_ms)
-            .map(|(i, r)| (start + i, r));
+        let end = self
+            .events
+            .partition_point(|r| r.ms <= query.to_ms)
+            .max(start);
+        let window = (start..end).rev().map(|i| (i, &self.events[i]));
         if query.needle.is_empty() {
             let mut total = 0u64;
             let mut page = Vec::new();

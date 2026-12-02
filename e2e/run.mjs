@@ -79,7 +79,7 @@ const VIEWS = [
   { key: "plan", shows: /^(?=.*Fastest XP)(?=.*Level 6\.)(?=.*No place has 10 minutes of recorded play)/, never: /Select a character|Could not|undefined|NaN/ },
   { key: "stats", shows: /^(?=.*Experience 1,605)(?=.*Kills 2)(?=.*Travel and time)(?=.*Experience over time)(?=.*Top spells cast Heroic Strike 1)(?=.*Moving and standing)(?=.*Time by zone)/, never: /No recorded time yet/ },
   { key: "activity", shows: /Busiest hour: (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2}:00 (AM|PM)/, never: /No play time recorded yet|events in an hour/ },
-  { key: "log", shows: /kill Stonetusk Boar \(113\) by you/, never: /No events|Nothing recorded/ },
+  { key: "log", shows: /Harvest Reaper \(115\): level 12/, never: /No events|Nothing recorded/ },
   { key: "ledger", shows: /^(?=.*Goals New goal No goals yet\.)(?=.*Query Every epic looted)(?=.*Results Pin as goal Rows)(?=.*Linen Cloth)/, never: /Nothing matches|undefined|NaN/ },
   { key: "sessions", shows: /^(?=.*2m in Westfall)(?=.*Level 5 to 6 in Elwynn Forest)(?=.*2m 10s)(?=.*2 kills · 1 quest)/, never: /No sessions yet\./ },
   { key: "map", shows: /Elwynn Forest 2m 9s Westfall 2m 4s Paths Flights and teleports Deaths Creatures met/, never: /No paths recorded yet/ },
@@ -5882,6 +5882,24 @@ const CHECKS = [
       const cells = await text(app, "#body .lg-cell");
       if (!/^25m .* XP 3,000 Gold 0 Kills 10 New best experience/.test(cells[0])) throw mismatch("the newest run's summary", "25m ... XP 3,000 ... New best experience", cells[0]);
       if (/New best/.test(cells[cells.length - 1])) throw mismatch("the oldest run's summary", "no New best", cells[cells.length - 1]);
+      const shown = `document.querySelector('#body select[aria-label="Session"]').selectedOptions[0].textContent`;
+      const lit = `[...document.querySelectorAll("#body .lg-cell")].map((c) => c.classList.contains("on"))`;
+      const height = `parseFloat(document.querySelector("#body .tl-abs").style.height)`;
+      expectEqual("the window the Log opens on", await app.evaluate(shown), "Latest session");
+      expectEqual("the run lit as the Log opens", await app.evaluate(lit), GRIND.sessions.map((_, i) => i === 0));
+      await app.until(`document.querySelectorAll("#body .tl-row").length > 0`, "the newest run's lines are drawn");
+      expectEqual("the newest run's first line drawn", await app.evaluate(`document.querySelector("#body .tl-row").dataset.code`), "ES");
+      await app.evaluate(`document.querySelector("#body .tl-scroll").scrollTop = 1e9`);
+      await app.until(`[...document.querySelectorAll("#body .tl-row")].at(-1)?.dataset.code === "S"`, "the newest run's last line drawn is its start");
+      const latestHeight = await app.evaluate(height);
+      await app.evaluate(`(() => { const s = document.querySelector('#body select[aria-label="Session"]'); s.value = ""; s.dispatchEvent(new Event("change")); })()`);
+      await app.until(`${height} > ${latestHeight}`, "Whole history draws every run's lines");
+      expectEqual("the run lit over the whole history", await app.evaluate(lit), GRIND.sessions.map(() => false));
+      await app.evaluate(`document.querySelectorAll("#body .lg-cell")[1].click()`);
+      await app.until(`document.querySelectorAll("#body .lg-cell.on").length === 1`, "a run is picked");
+      expectEqual("the window named for a picked run", await app.evaluate(shown), await app.evaluate(`document.querySelectorAll("#body .lg-cell")[1].querySelector(".lg-head span").textContent`));
+      await app.evaluate(`[...document.querySelectorAll("#body button")].find((b) => b.textContent === "Reset").click()`);
+      expectEqual("the window after Reset", [await app.evaluate(shown), await app.evaluate(lit)], ["Latest session", GRIND.sessions.map((_, i) => i === 0)]);
       await app.evaluate(`document.querySelectorAll("#body .lg-cell")[1].click()`);
       await app.until(`document.querySelectorAll("#body .lg-cell.on").length === 1`, "a run is picked");
       await selectCharacter(app, "");
@@ -6050,7 +6068,7 @@ const CHECKS = [
     async run(ctx) {
       const app = running(ctx);
       await selectCharacter(app, TESTA);
-      await open(app, "log", /kill Stonetusk Boar/);
+      await open(app, "log", /a fall for 640/);
       const search = async (term, shows) => {
         await app.evaluate(`(() => { const q = document.querySelector('#body input[placeholder^="Search"]'); q.value = ${js(term)}; q.dispatchEvent(new Event("input")); })()`);
         await app.until(`${patternExpression(shows)}.test(${BODY})`, `the timeline searched for ${term} shows ${shows}`);
@@ -6993,7 +7011,7 @@ const CHECKS = [
       await selectCharacter(app, TESTA);
       let seen = 0;
       let axes = 0;
-      for (const [key, hash, shows] of [["characters", "characters", /Last session/], ["storage", "storage", /Storage|Export now/], ["items", "items", /Warband and guild banks/], ["character", "character/talents", /Points spent|Order points were taken/], ["legacy", "legacy", /Earned/], ["sessions", "sessions", /Elwynn Forest/], ["log", "log", /Stonetusk Boar/], ["activity", "activity", /Records/], ["stats", "stats", /Experience over time/]]) {
+      for (const [key, hash, shows] of [["characters", "characters", /Last session/], ["storage", "storage", /Storage|Export now/], ["items", "items", /Warband and guild banks/], ["character", "character/talents", /Points spent|Order points were taken/], ["legacy", "legacy", /Earned/], ["sessions", "sessions", /Elwynn Forest/], ["log", "log", /Event types/], ["activity", "activity", /Records/], ["stats", "stats", /Experience over time/]]) {
         await open(app, key, shows, null, hash);
         expectNoMatch(`${hash}: a date in an old shape`, await app.evaluate(BODY), OLD_DATE_SHAPE);
         const stamps = await app.evaluate(`[...document.querySelectorAll("#body time[data-ago]")].map((t) => ({ ago: Number(t.dataset.ago), text: t.textContent, hover: t.title || t.dataset.tip || t.closest("[data-tip]")?.dataset.tip || "" }))`);
