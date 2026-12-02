@@ -8,6 +8,8 @@ use crate::counts;
 use crate::dungeonjournal;
 use crate::events;
 use crate::featscore;
+use crate::fightlines;
+use crate::fights;
 use crate::fishing;
 use crate::foreverfishing;
 use crate::goals_lua;
@@ -188,6 +190,10 @@ impl CharRun {
 
 const PAYLOAD_LEVEL: i32 = 8;
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one character's inputs, passed as read"
+)]
 fn export_char(
     out: &Path,
     name: &str,
@@ -196,6 +202,7 @@ fn export_char(
     rows: Option<&Vec<AddonRow>>,
     creatures: &HashMap<String, String>,
     deaths: &[combatlog::Death],
+    fights: &[fights::Fight],
 ) -> Result<(), String> {
     let dir = out.join(name);
     let payloads = dir.join("payloads");
@@ -234,6 +241,7 @@ fn export_char(
     archive::write_payload(&payloads, run.first_q, run.last_q, run.first_t, &payload)
         .map_err(|e| e.to_string())?;
     place_kills(&dir, name, deaths);
+    place_fights(&dir, name, fights);
     rebuild_derived(&dir, name, own, rows).map_err(|e| e.to_string())?;
     out!(
         "{name}: {} chunks, {events_seen} events, {} bytes (.scl)",
@@ -507,19 +515,26 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
             own.push(name.clone());
         }
     }
-    let deaths_changed = combatlog::refresh(wows, out);
+    let log_changed = combatlog::refresh(wows, out);
     let deaths = combatlog::load(out);
+    let fights = combatlog::load_fights(out);
     let stop = AtomicBool::new(false);
     let jobs: Vec<Box<dyn FnOnce() -> Result<(), String> + Send + '_>> = runs
         .iter()
         .map(|(name, run)| {
-            let (own, rows, stop, creatures, deaths) =
-                (&own, addon.get(name), &stop, &creatures, deaths.as_slice());
+            let (own, rows, stop, creatures, deaths, fights) = (
+                &own,
+                addon.get(name),
+                &stop,
+                &creatures,
+                deaths.as_slice(),
+                fights.as_slice(),
+            );
             Box::new(move || {
                 if stop.load(Ordering::Relaxed) {
                     return Ok(());
                 }
-                let done = export_char(out, name, run, own, rows, creatures, deaths);
+                let done = export_char(out, name, run, own, rows, creatures, deaths, fights);
                 if done.is_err() {
                     stop.store(true, Ordering::Relaxed);
                 }
@@ -541,10 +556,15 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
     }
 
     let mut placed: Vec<String> = Vec::new();
-    if deaths_changed {
+    if log_changed.deaths || log_changed.fights {
         for name in own.iter().filter(|n| !runs.contains_key(*n)) {
             let dir = out.join(name);
-            if dir.join("payloads").is_dir() && place_kills(&dir, name, &deaths) {
+            if !dir.join("payloads").is_dir() {
+                continue;
+            }
+            let kills = log_changed.deaths && place_kills(&dir, name, &deaths);
+            let lines = log_changed.fights && place_fights(&dir, name, &fights);
+            if kills || lines {
                 placed.push(name.clone());
             }
         }
@@ -742,6 +762,21 @@ fn place_kills(dir: &Path, name: &str, deaths: &[combatlog::Death]) -> bool {
         }
         Err(e) => {
             err!("scarlet: {name}: kill places: {e}");
+            false
+        }
+    }
+}
+
+fn place_fights(dir: &Path, name: &str, fights: &[fights::Fight]) -> bool {
+    match fightlines::rebuild(dir, name, fights) {
+        Ok(changed) => {
+            if changed {
+                out!("{name}: fights from the combat log updated");
+            }
+            changed
+        }
+        Err(e) => {
+            err!("scarlet: {name}: fights: {e}");
             false
         }
     }

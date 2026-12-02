@@ -16,7 +16,7 @@ import { impactChecks } from "./impact-checks.mjs";
 import { gearChecks } from "./gear-checks.mjs";
 import { FEATURES, featuresOf, inventedDetail } from "./map-detail-fixture.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CACHED, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, cached, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, writeIntel, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariables, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeCached, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, GNOMEREGAN, PLANS, PLAN_SPOTS, writePlans, levelsOf, MASKS, MASK_HALL, MASK_PLANS, MASK_SPOTS, writeMasks, writeMaskHall, COMBAT, COMBAT_CACHE, COMBAT_KILLS, COMBAT_LOGS, COMBAT_PLAYER, COMBAT_SPOTS, writeCombat, writeCombatLog, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots, DIGEST, writeDigest, SHARE, CLEARED, writeShare, JOURNEY, NO_PATH, writeJourney, LONG, writeLong } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CACHED, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, cached, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, writeIntel, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariables, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeCached, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, GNOMEREGAN, PLANS, PLAN_SPOTS, writePlans, levelsOf, MASKS, MASK_HALL, MASK_PLANS, MASK_SPOTS, writeMasks, writeMaskHall, COMBAT, COMBAT_CACHE, COMBAT_KILLS, COMBAT_LOGS, COMBAT_PLAYER, COMBAT_SPOTS, writeCombat, writeCombatLog, FIGHTS, FIGHTS_LOGS, FIGHTS_SPOT, FIGHTS_TIMES, writeFights, writeFightLogs, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots, DIGEST, writeDigest, SHARE, CLEARED, writeShare, JOURNEY, NO_PATH, writeJourney, LONG, writeLong } from "./scenario.mjs";
 import { ROUTE, writeRoute } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
@@ -1637,7 +1637,7 @@ const CHECKS = [
       expectEqual("the derived payload names the character", readScl(path.join(payloads, derived()[0])).split("\n")[0], `scarlet\t1\t${COMBAT.name}`);
 
       const store = path.join(s.out, "combatlogs");
-      expectEqual("the death stores of the two logs", fs.readdirSync(store).sort(), [`${COMBAT_LOGS.advanced}.deaths`, `${COMBAT_LOGS.plain}.deaths`]);
+      expectEqual("the stores of the two logs", fs.readdirSync(store).sort(), [`${COMBAT_LOGS.advanced}.deaths`, `${COMBAT_LOGS.advanced}.fights`, `${COMBAT_LOGS.plain}.deaths`, `${COMBAT_LOGS.plain}.fights`]);
       const fingerprint = () => {
         const seen = {};
         const walk = (dir) => {
@@ -1664,8 +1664,8 @@ const CHECKS = [
         }
       };
       collect(s.out);
-      const player = [COMBAT_PLAYER.x * 10, COMBAT_PLAYER.y * 10, COMBAT_PLAYER.x, COMBAT_PLAYER.y, COMBAT_PLAYER.guid];
-      expectEqual("files under the output that hold a player's position or GUID from the combat log", texts.filter((t) => player.some((p) => t.includes(String(p)))).length, 0);
+      const player = [COMBAT_PLAYER.x * 10, COMBAT_PLAYER.y * 10, COMBAT_PLAYER.x, COMBAT_PLAYER.y];
+      expectEqual("files under the output that hold a player's position from the combat log", texts.filter((t) => player.some((p) => t.includes(String(p)))).length, 0);
       expectEqual("files under the output that hold the pet's place", texts.filter((t) => t.includes("45678") || t.includes("-34567")).length, 0);
 
       fs.rmSync(path.join(s.wow, "_forever_", "Logs"), { recursive: true });
@@ -1692,7 +1692,7 @@ const CHECKS = [
       const payloads = path.join(s.out, COMBAT.name, "payloads");
       const places = fs.readdirSync(payloads).filter((file) => file.startsWith("kp-")).flatMap((file) => readScl(path.join(payloads, file)).split("\n").slice(1).filter(Boolean));
       expectEqual("kill places read from the archived log", places, COMBAT_KILLS.filter((k) => k.place).map((k) => k.place));
-      expectEqual("the death store of the archived log", fs.readdirSync(copy).sort(), [`${COMBAT_LOGS.advanced}.deaths`, `${COMBAT_LOGS.advanced}.zst`]);
+      expectEqual("the stores of the archived log", fs.readdirSync(copy).sort(), [`${COMBAT_LOGS.advanced}.deaths`, `${COMBAT_LOGS.advanced}.fights`, `${COMBAT_LOGS.advanced}.zst`]);
     },
   },
   {
@@ -1721,6 +1721,67 @@ const CHECKS = [
       const at = fs.statSync(store).mtimeMs;
       expectEqual("exit code of the export that has nothing to read", exportSite(ctx, s).code, 0);
       expectEqual("the death store is not written again", [fs.readFileSync(store).equals(read), fs.statSync(store).mtimeMs], [true, at]);
+    },
+  },
+  {
+    lane: "cli",
+    needs: "the Windows credential store",
+    name: "a combat log's fights become fight lines of the character that logged them, are rewritten only when they change, and upload in a combatlog part",
+    async run(ctx) {
+      const s = ctx.site.fights;
+      writeFights(s.wow);
+      const payloads = path.join(s.out, FIGHTS.name, "payloads");
+      const derived = () => (fs.existsSync(payloads) ? fs.readdirSync(payloads).filter((file) => file.startsWith("fl-")) : []);
+      const lines = () => derived().flatMap((file) => readScl(path.join(payloads, file)).split("\n").slice(1).filter(Boolean).map((line) => line.split("\t")));
+      expectEqual("exit code of the export with no combat log", exportSite(ctx, s).code, 0);
+      expectEqual("fight payloads with no combat log", derived(), []);
+
+      writeFightLogs(s.wow);
+      const said = exportSite(ctx, s);
+      expectEqual(`exit code of the export with the logs (${said.err})`, said.code, 0);
+      expectEqual("one fight payload for the one payload header", derived(), [`fl-${FIGHTS.name}.scl`]);
+      expectEqual("the fight payload names the character", readScl(path.join(payloads, derived()[0])).split("\n")[0], `scarlet\t1\t${FIGHTS.name}`);
+      expectEqual("folders the export wrote", fs.readdirSync(s.out, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort(), ["combatlogs", FIGHTS.name].sort());
+
+      const all = lines();
+      const code = (name) => all.filter((f) => f[1] === name);
+      const count = Object.fromEntries(["FT", "FP", "FZ", "FS", "FE", "FI", "FD", "FA"].map((name) => [name, code(name).length]));
+      expectEqual("fight lines by code", [count.FT, count.FP, count.FZ, count.FE, count.FI, count.FD], [1, 2, 0, 1, 1, 1]);
+      expectEqual("fight spell rows and aura rows are there", [count.FS > 0, count.FA > 0], [true, true]);
+      expectEqual("the fight number of every line", [...new Set(all.map((f) => f[2]))], ["1"]);
+      expectEqual("the fight starts with the first hit", all[0][0], String(FIGHTS_TIMES.fight));
+      expectEqual("the kind and the instance of the fight", [code("FT")[0][3], code("FT")[0][9]], ["t", `4242-${GNOMEREGAN}-101`]);
+      const players = Object.fromEntries(code("FP").map((f) => [f[5], f]));
+      expectEqual("the combatants of the fight", Object.keys(players).sort(), [FIGHTS.name, FIGHTS.ally].sort());
+      expectEqual("the class of each combatant from the session's meters", [players[FIGHTS.name][6], players[FIGHTS.ally][6]], ["MAGE", "PRIEST"]);
+      expectEqual("only the logging character is marked as the logger", [players[FIGHTS.name].at(-1), players[FIGHTS.ally].at(-1)], ["1", ""]);
+      const death = code("FD")[0];
+      expectEqual("the player who died and where", [death[3] === players[FIGHTS.ally][3], death[5], death[6], death[7]], [true, String(FIGHTS_SPOT.x * 10), String(FIGHTS_SPOT.y * 10), String(FIGHTS_SPOT.map)]);
+      expectEqual("the interrupt", code("FI")[0].slice(3, 8), ["i", players[FIGHTS.ally][3], "15487", "5116", "1"]);
+      expectEqual("no line names the stranger who logged the other log", all.filter((f) => f.some((x) => x.includes(FIGHTS.stranger))), []);
+      expectEqual("combat log stores of the two logs", fs.readdirSync(path.join(s.out, "combatlogs")).sort(), [`${FIGHTS_LOGS.first}.deaths`, `${FIGHTS_LOGS.first}.fights`, `${FIGHTS_LOGS.stranger}.deaths`, `${FIGHTS_LOGS.stranger}.fights`].sort());
+
+      const file = path.join(payloads, derived()[0]);
+      const before = [fs.readFileSync(file), fs.statSync(file).mtimeMs];
+      expectEqual("exit code of the export with nothing new", exportSite(ctx, s).code, 0);
+      expectEqual("the fight payload is not written again", [fs.readFileSync(file).equals(before[0]), fs.statSync(file).mtimeMs], [true, before[1]]);
+
+      const uploads = await listenRenames();
+      const cli = uploadCli(ctx, s);
+      try {
+        expectEqual("exit code of turning uploading on", (await cli.run("set", "--enable", "--server", uploads.url)).code, 0);
+        const sent = await cli.run("sync", "--character", FIGHTS.name);
+        expectEqual(`exit code of the upload (${sent.err})`, sent.code, 0);
+        const parts = uploads.parts.filter((part) => part.header[4] === "combatlog");
+        expectEqual("combatlog parts of the upload", parts.length, 1);
+        expectEqual("the session of the combatlog part", parts[0].header[3], String(FIGHTS_TIMES.session));
+        const sentLines = parts[0].text.split("\n").slice(1).filter(Boolean).map((line) => line.split("\t"));
+        expectEqual("the lines of the combatlog part", sentLines.map((f) => f[1]), all.map((f) => f[1]));
+        expectEqual("fight lines in any other part", uploads.parts.filter((part) => part.header[4] !== "combatlog").flatMap((part) => part.text.split("\n").filter((line) => /\tF[TPZSEIDA]\t/.test(line))), []);
+      } finally {
+        await cli.run("forget-identity");
+        uploads.server.close();
+      }
     },
   },
   {
@@ -7154,7 +7215,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), strangers: site(path.join(dir, "strangers")), cached: site(path.join(dir, "cached")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), plans: site(path.join(dir, "plans")), combat: site(path.join(dir, "combat")), combatCopy: site(path.join(dir, "combatcopy")), combatUp: site(path.join(dir, "combatup")), combatApp: site(path.join(dir, "combatapp")), masks: site(path.join(dir, "masks")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), strangers: site(path.join(dir, "strangers")), cached: site(path.join(dir, "cached")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), plans: site(path.join(dir, "plans")), combat: site(path.join(dir, "combat")), combatCopy: site(path.join(dir, "combatcopy")), combatUp: site(path.join(dir, "combatup")), fights: site(path.join(dir, "fights")), combatApp: site(path.join(dir, "combatapp")), masks: site(path.join(dir, "masks")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

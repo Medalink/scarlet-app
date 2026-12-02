@@ -973,6 +973,89 @@ export function writeCombatLog(wow, stage) {
   return fs.writeFileSync(file, whole);
 }
 
+const FIGHTS_START = 1795700000 + 20 * 86400;
+const FIGHTS_AT = 100;
+const FIGHTS_BEAR = 2001;
+
+/** A mage that logged one fight in Gnomeregan with a priest, who dies in it. The names are invented. */
+export const FIGHTS = {
+  name: "Ember-Vale",
+  ally: "Rook-Dune",
+  stranger: "Stray-Walker",
+  account: "E2EFIGHTS",
+  sessions: [
+    session(FIGHTS_START, [
+      [0, "S", "1.15.8", "MAGE", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+      [1, "Z", 1581, GNOMEREGAN, "party", 1, "Gnomeregan", "Gnomeregan"],
+      [150, "DP", 1, "Ember-Vale", "MAGE", 3000],
+      [150, "DP", 1, "Rook Dune", "PRIEST", 100],
+      [190, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+      [200, "ES"],
+    ]),
+  ],
+};
+
+export const FIGHTS_LOGS = { first: "WoWCombatLog-121326_201500.txt", stranger: "WoWCombatLog-121326_221500.txt" };
+
+export const FIGHTS_SPOT = { x: 100.5, y: -50.5, map: 4242 };
+
+export const FIGHTS_TIMES = { session: FIGHTS_START, fight: (FIGHTS_START + FIGHTS_AT) * 1000 };
+
+const fightLines = (logger, ally, atSecond) => {
+  const t0 = (FIGHTS_START + atSecond) * 1000;
+  const me = { guid: `Player-4242-${logger.id}`, name: `"${logger.name}-Hollow"`, flags: "0x511" };
+  const friend = { guid: `Player-4242-${ally.id}`, name: `"${ally.name}-Hollow"`, flags: "0x514" };
+  const bear = { guid: combatGuid(GNOMEREGAN, FIGHTS_BEAR, 1), name: '"Cave Bear"', flags: "0xa48" };
+  const spot = FIGHTS_SPOT;
+  const damage = (at, from, to, spellId, spellName, amount, over) =>
+    [t0 + at, `SPELL_DAMAGE,${from.guid},${from.name},${from.flags},0x0,${to.guid},${to.name},${to.flags},0x0,${spellId},"${spellName}",0x4,${combatInfo(from.guid, spot.x, spot.y, spot.map)},${amount},${amount},${over},4,0,0,0,nil,nil,nil,nil`];
+  const aura = (at, event, spellId, spellName) =>
+    [t0 + at, `${event},${me.guid},${me.name},${me.flags},0x0,${me.guid},${me.name},${me.flags},0x0,${spellId},"${spellName}",0x1,BUFF`];
+  const lines = [
+    [t0 - 30_000, COMBAT_HEADER],
+    aura(500, "SPELL_AURA_APPLIED", 1459, "Arcane Intellect"),
+    damage(0, me, bear, 133, "Fireball", 110, -1),
+    damage(2000, bear, me, 501, "Maul", 40, -1),
+    [t0 + 3000, `SPELL_HEAL,${friend.guid},${friend.name},${friend.flags},0x0,${me.guid},${me.name},${me.flags},0x0,2061,"Flash Heal",0x2,${combatInfo(friend.guid, spot.x, spot.y, spot.map)},60,60,10,0,nil`],
+    damage(4000, me, bear, 133, "Fireball", 120, -1),
+    [t0 + 5000, `SPELL_INTERRUPT,${friend.guid},${friend.name},${friend.flags},0x0,${bear.guid},${bear.name},${bear.flags},0x0,15487,"Silence",0x20,5116,"Roar",0x1`],
+    damage(7000, me, bear, 133, "Fireball", 105, -1),
+    damage(9000, bear, friend, 501, "Maul", 400, 250),
+    [t0 + 9100, `UNIT_DIED,0000000000000000,nil,0x80000000,0x80000000,${friend.guid},${friend.name},${friend.flags},0x0`],
+    damage(11000, me, bear, 133, "Fireball", 115, -1),
+    damage(13000, me, bear, 133, "Fireball", 125, -1),
+    damage(15000, me, bear, 133, "Fireball", 90, -1),
+    damage(16900, me, bear, 133, "Fireball", 130, 55),
+    [t0 + 17000, `UNIT_DIED,0000000000000000,nil,0x80000000,0x80000000,${bear.guid},${bear.name},${bear.flags},0x0`],
+    aura(19000, "SPELL_AURA_REMOVED", 1459, "Arcane Intellect"),
+  ];
+  return lines;
+};
+
+/**
+ * Writes the combat logs of `FIGHTS`: one that the mage logged, and one that a stranger, who is no character here,
+ * logged an hour later. Both are dated ten minutes ago, so that they have been quiet long enough for their last
+ * fight to count as finished.
+ */
+export function writeFightLogs(wow) {
+  const dir = path.join(wow, "_forever_", "Logs");
+  fs.mkdirSync(dir, { recursive: true });
+  const text = (lines) => lines.sort((a, b) => a[0] - b[0]).map(([ms, line]) => `${combatStamp(ms)}  ${line}\n`).join("");
+  fs.writeFileSync(path.join(dir, FIGHTS_LOGS.first), text(fightLines({ name: FIGHTS.name, id: "0A1B2C01" }, { name: FIGHTS.ally, id: "0A1B2C02" }, FIGHTS_AT)));
+  fs.writeFileSync(path.join(dir, FIGHTS_LOGS.stranger), text(fightLines({ name: FIGHTS.stranger, id: "0A1B2C03" }, { name: FIGHTS.ally, id: "0A1B2C04" }, FIGHTS_AT + 3600)));
+  const quiet = new Date(Date.now() - 600_000);
+  for (const name of Object.values(FIGHTS_LOGS)) fs.utimesSync(path.join(dir, name), quiet, quiet);
+}
+
+/** Writes the World of Warcraft folder of `FIGHTS` with no combat log yet. */
+export function writeFights(wow) {
+  const file = savedVariablesPath(wow, FIGHTS);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(FIGHTS, null));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
 const noonDaysAgo = (now, days) => {
   const d = new Date(now);
   return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate() - days, 12).getTime() / 1000);

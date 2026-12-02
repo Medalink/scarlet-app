@@ -1,19 +1,24 @@
-//! Creature deaths and where they stood, read from the game's combat log files
-//! (`<game>/Logs/WoWCombatLog-*.txt`). The client hides the player's own position inside an instance, but
-//! the log with advanced logging on carries every creature's position. Only creatures are read: a player's
-//! position is never read, kept or written.
+//! Creature deaths and the fights, read from the game's combat log files (`<game>/Logs/WoWCombatLog-*.txt`)
+//! in one scan. The client hides the player's own position inside an instance, but the log with advanced
+//! logging on carries every creature's position, so the creature deaths give the kill places. The same scan
+//! feeds the fight builder (`fights`), which turns every fight into `FT FP FZ FS FE FI FD FA` lines. The only
+//! player position kept is the last one a dying player had, on that player's `FD` line.
 //!
-//! Each log has a store `<out>/combatlogs/<log name>.deaths` that records how far the log was read and the
-//! deaths found, so a growing log is read on from there, a log that has not changed is not opened, and the
-//! deaths stay after the game's own log is deleted. A log whose `.txt` is gone but whose `.zst` copy
-//! (`export::logs_all`) is kept is read from the copy once, from where the reading of the `.txt` stopped.
+//! Each log has two stores in `<out>/combatlogs/`: `<log name>.deaths` records how far the log was read and the
+//! deaths found, and `<log name>.fights` holds the fight builder's state and the fights it finished. A growing
+//! log is read on from where its stores stopped, a log that has not changed is not opened, and both stores stay
+//! after the game's own log is deleted. The last fight of a log is final once the log was quiet for `SETTLE`.
+//! A log whose `.txt` is gone but whose `.zst` copy (`export::logs_all`) is kept is read from the copy once,
+//! from where the reading of the `.txt` stopped.
 
 use crate::export::write_atomic;
+use crate::fights;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
 
 /// One creature that died inside an instance. `ms` is epoch milliseconds, `x` and `y` are world yards times
 /// 10, rounded (x north, y west, the same as a `KP` line).
@@ -28,6 +33,8 @@ pub struct Death {
 
 const DIR: &str = "combatlogs";
 const STORE_EXT: &str = "deaths";
+const FIGHTS_EXT: &str = "fights";
+const SETTLE: Duration = Duration::from_secs(120);
 const MAGIC: &str = "scarletdeaths\t1";
 const FIRST_INSTANCE_MAP: i64 = 2;
 const OVERLAP_BYTES: u64 = 4 << 20;
@@ -103,6 +110,7 @@ enum Source {
         name: String,
         path: PathBuf,
         len: u64,
+        modified: Option<SystemTime>,
     },
     Copy {
         name: String,
@@ -114,15 +122,35 @@ enum Source {
 impl Source {
     fn parts(&self) -> (&str, &Path, u64) {
         match self {
-            Source::Log { name, path, len } | Source::Copy { name, path, len } => {
-                (name, path, *len)
+            Source::Log {
+                name, path, len, ..
             }
+            | Source::Copy { name, path, len } => (name, path, *len),
         }
+    }
+
+    fn quiet_since(&self) -> Option<SystemTime> {
+        match self {
+            Source::Log { modified, .. } => modified.map(|m| m + SETTLE),
+            Source::Copy { .. } => None,
+        }
+    }
+
+    fn settled(&self, now: SystemTime) -> bool {
+        self.quiet_since().is_none_or(|t| now >= t)
     }
 }
 
 fn store_path(out: &Path, name: &str) -> PathBuf {
     out.join(DIR).join(format!("{name}.{STORE_EXT}"))
+}
+
+fn fights_path(out: &Path, name: &str) -> PathBuf {
+    out.join(DIR).join(format!("{name}.{FIGHTS_EXT}"))
+}
+
+fn load_fight_store(out: &Path, name: &str) -> Option<fights::Store> {
+    fights::Store::parse(&fs::read_to_string(fights_path(out, name)).ok()?)
 }
 
 fn load_record(out: &Path, name: &str) -> Option<Record> {
@@ -144,9 +172,15 @@ fn sources(wows: &[PathBuf], out: &Path) -> Vec<Source> {
             {
                 continue;
             }
-            let len = entry.metadata().map_or(0, |m| m.len());
+            let meta = entry.metadata().ok();
+            let len = meta.as_ref().map_or(0, |m| m.len());
             if len > 0 && names.insert(name.clone()) {
-                found.push(Source::Log { name, path, len });
+                found.push(Source::Log {
+                    name,
+                    path,
+                    len,
+                    modified: meta.and_then(|m| m.modified().ok()),
+                });
             }
         }
     }
@@ -185,29 +219,69 @@ fn fail(path: &Path, len: u64) {
         .push((path.to_path_buf(), len));
 }
 
-/// True when a combat log, or the `.zst` copy of one whose `.txt` is gone, has no store yet. A log that only
-/// grew is read by the next export and starts none. Two stats per log. A log that could not be read, or
-/// whose store could not be written, at its present length is not asked about again until it changes or
-/// the program starts again.
+/// True when a combat log, or the `.zst` copy of one whose `.txt` is gone, has no store yet, or when a log that
+/// went quiet for `SETTLE` was last read before it did, so its last fight is still open. A log that only grew
+/// is read by the next export and starts none. Three stats per log. A log that could not be read, or whose
+/// store could not be written, at its present length is not asked about again until it changes or the program
+/// starts again.
 pub fn stale(wows: &[PathBuf], out: &Path) -> bool {
+    let now = SystemTime::now();
     sources(wows, out).iter().any(|s| {
         let (name, path, len) = s.parts();
-        !failed_at(path, len) && !store_path(out, name).is_file()
+        if failed_at(path, len) {
+            return false;
+        }
+        let (deaths, fights) = (store_path(out, name), fights_path(out, name));
+        let Ok(written) = fs::metadata(&fights).and_then(|m| m.modified()) else {
+            return true;
+        };
+        !deaths.is_file() || s.quiet_since().is_some_and(|t| now >= t && written < t)
     })
 }
 
-/// Reads what is new in every combat log and keeps it in the stores. Returns true when the deaths held changed.
-pub fn refresh(wows: &[PathBuf], out: &Path) -> bool {
-    let mut changed = false;
+/// What a refresh changed.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Changed {
+    pub deaths: bool,
+    pub fights: bool,
+}
+
+struct DeathScan<'a> {
+    from: u64,
+    resume: u64,
+    found: &'a mut Vec<Death>,
+    seen: HashMap<String, (i64, i64)>,
+}
+
+struct FightScan<'a> {
+    from: u64,
+    builder: &'a mut fights::Builder,
+    clock: fights::Clock,
+}
+
+/// Reads what is new in every combat log, once per log, and keeps it in the stores: the creature deaths with
+/// a place and the fights of every player. A log that has not changed is not opened.
+pub fn refresh(wows: &[PathBuf], out: &Path) -> Changed {
+    let mut changed = Changed::default();
     let mut made_dir = false;
+    let now = SystemTime::now();
     for source in sources(wows, out) {
         let (name, path, len) = source.parts();
         let copy = matches!(source, Source::Copy { .. });
+        let settled = source.settled(now);
         let held = load_record(out, name);
-        let read_already = held
+        let kept = load_fight_store(out, name);
+        let deaths_done = held
             .as_ref()
             .is_some_and(|r| if copy { r.copy_read } else { r.len == len });
-        if failed_at(path, len) || read_already {
+        let fights_done = kept.as_ref().is_some_and(|s| {
+            if copy {
+                s.copy
+            } else {
+                s.len == len && (s.settled || !settled)
+            }
+        });
+        if failed_at(path, len) || (deaths_done && fights_done) {
             continue;
         }
         let (mut deaths, resume) = match held {
@@ -215,13 +289,40 @@ pub fn refresh(wows: &[PathBuf], out: &Path) -> bool {
             _ => (Vec::new(), 0),
         };
         let before = deaths.len();
-        let read = if copy {
-            read_copy(path, resume, &mut deaths)
-        } else {
-            read_log(path, resume, &mut deaths)
+        let store = match kept {
+            Some(s) if copy || s.scanned <= len => s,
+            _ => fights::Store::default(),
         };
-        let offset = match read {
-            Ok(o) => o.max(resume),
+        let fights_before = store.fights.len();
+        let fight_from = store.resume;
+        let mut builder = fights::Builder::resume(store);
+        let death_from = resume.saturating_sub(OVERLAP_BYTES);
+        let begin = match (deaths_done, fights_done) {
+            (true, _) => fight_from,
+            (_, true) => death_from,
+            _ => death_from.min(fight_from),
+        };
+        let read = {
+            let mut d = (!deaths_done).then(|| DeathScan {
+                from: death_from,
+                resume,
+                found: &mut deaths,
+                seen: HashMap::new(),
+            });
+            let mut f = (!fights_done).then(|| FightScan {
+                from: fight_from,
+                builder: &mut builder,
+                clock: fights::Clock::default(),
+            });
+            let aligned = !fights_done && begin == fight_from;
+            if copy {
+                read_copy(path, d.as_mut(), f.as_mut())
+            } else {
+                read_log(path, begin, aligned, d.as_mut(), f.as_mut())
+            }
+        };
+        let scanned = match read {
+            Ok(o) => o,
             Err(e) => {
                 crate::err!("scarlet: combat log {name}: {e}");
                 fail(path, len);
@@ -236,27 +337,65 @@ pub fn refresh(wows: &[PathBuf], out: &Path) -> bool {
             }
             made_dir = true;
         }
-        let record = Record {
-            offset,
-            len,
-            copy_read: copy,
-            deaths,
-        };
-        let dest = store_path(out, name);
-        if let Err(e) = write_atomic(&dest, &record.render()) {
-            crate::err!("scarlet: {}: {e}", dest.display());
-            fail(path, len);
-            continue;
+        if !deaths_done {
+            let record = Record {
+                offset: scanned.max(resume),
+                len,
+                copy_read: copy,
+                deaths,
+            };
+            let dest = store_path(out, name);
+            if let Err(e) = write_atomic(&dest, &record.render()) {
+                crate::err!("scarlet: {}: {e}", dest.display());
+                fail(path, len);
+                continue;
+            }
+            if record.deaths.len() != before {
+                changed.deaths = true;
+                crate::out!(
+                    "{name}: {} creature deaths with a place",
+                    record.deaths.len() - before
+                );
+            }
         }
-        if record.deaths.len() != before {
-            changed = true;
-            crate::out!(
-                "{name}: {} creature deaths with a place",
-                record.deaths.len() - before
-            );
+        if !fights_done {
+            let store = builder.finish(len, scanned, settled, copy);
+            let dest = fights_path(out, name);
+            if let Err(e) = write_atomic(&dest, &store.render()) {
+                crate::err!("scarlet: {}: {e}", dest.display());
+                fail(path, len);
+                continue;
+            }
+            if store.fights.len() != fights_before {
+                changed.fights = true;
+                crate::out!(
+                    "{name}: {} fights",
+                    store.fights.len().abs_diff(fights_before)
+                );
+            }
         }
     }
     changed
+}
+
+/// Every fight in every store under `<out>/combatlogs`, oldest first.
+pub fn load_fights(out: &Path) -> Vec<fights::Fight> {
+    let mut all = Vec::new();
+    for entry in fs::read_dir(out.join(DIR)).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some(FIGHTS_EXT) {
+            continue;
+        }
+        if let Some(s) = fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| fights::Store::parse(&t))
+        {
+            all.extend(s.fights);
+        }
+    }
+    all.sort_by(|a, b| (a.start, &a.logger_guid).cmp(&(b.start, &b.logger_guid)));
+    all.dedup();
+    all
 }
 
 /// Every death in every store under `<out>/combatlogs`, oldest first.
@@ -279,50 +418,72 @@ pub fn load(out: &Path) -> Vec<Death> {
     all
 }
 
-fn read_log(path: &Path, resume: u64, found: &mut Vec<Death>) -> std::io::Result<u64> {
+fn read_log(
+    path: &Path,
+    begin: u64,
+    aligned: bool,
+    deaths: Option<&mut DeathScan>,
+    fights: Option<&mut FightScan>,
+) -> std::io::Result<u64> {
     let mut file = File::open(path)?;
-    let begin = resume.saturating_sub(OVERLAP_BYTES);
     file.seek(SeekFrom::Start(begin))?;
     let mut reader = BufReader::with_capacity(1 << 20, file);
     let mut start = begin;
-    if begin > 0 {
+    if begin > 0 && !aligned {
         let mut skipped = Vec::new();
         start += reader.read_until(b'\n', &mut skipped)? as u64;
     }
-    scan(reader, start, resume, found)
+    scan(reader, start, deaths, fights)
 }
 
-fn read_copy(path: &Path, resume: u64, found: &mut Vec<Death>) -> std::io::Result<u64> {
+fn read_copy(
+    path: &Path,
+    deaths: Option<&mut DeathScan>,
+    fights: Option<&mut FightScan>,
+) -> std::io::Result<u64> {
     let decoder = zstd::stream::read::Decoder::new(File::open(path)?)?;
-    scan(BufReader::with_capacity(1 << 20, decoder), 0, resume, found)
+    scan(
+        BufReader::with_capacity(1 << 20, decoder),
+        0,
+        deaths,
+        fights,
+    )
 }
 
 fn scan(
     mut reader: impl BufRead,
     start: u64,
-    resume: u64,
-    found: &mut Vec<Death>,
+    mut deaths: Option<&mut DeathScan>,
+    mut fights: Option<&mut FightScan>,
 ) -> std::io::Result<u64> {
     let mut at = start;
     let mut buf = Vec::new();
-    let mut seen: HashMap<String, (i64, i64)> = HashMap::new();
     loop {
         buf.clear();
         let n = reader.read_until(b'\n', &mut buf)?;
         if n == 0 || buf.last() != Some(&b'\n') {
             return Ok(at);
         }
-        let record = at >= resume;
+        let line_at = at;
         at += n as u64;
-        if seen.len() > MAX_TRACKED {
-            seen.clear();
+        let text = String::from_utf8_lossy(&buf);
+        let line = text.trim_end();
+        if let Some(d) = deaths.as_deref_mut()
+            && line_at >= d.from
+        {
+            if d.seen.len() > MAX_TRACKED {
+                d.seen.clear();
+            }
+            note_line(line, line_at >= d.resume, &mut d.seen, d.found);
         }
-        note_line(
-            String::from_utf8_lossy(&buf).trim_end(),
-            record,
-            &mut seen,
-            found,
-        );
+        if let Some(f) = fights.as_deref_mut()
+            && line_at >= f.from
+            && let Some((stamp, rest)) = line.split_once("  ")
+            && let Some(ms) = f.clock.ms(stamp)
+        {
+            let fields = fights::split_fields(rest);
+            f.builder.feed(line_at, ms, &fields);
+        }
     }
 }
 

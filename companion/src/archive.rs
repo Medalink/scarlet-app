@@ -286,6 +286,50 @@ pub fn char_payloads(char_dir: &Path) -> std::io::Result<Vec<std::path::PathBuf>
     Ok(out)
 }
 
+const DERIVED_PREFIXES: [&str; 2] = ["kp-", "fl-"];
+
+/// True for a payload the companion derives from the combat log (`kp-<header>.scl`, `fl-<header>.scl`) and rewrites
+/// whole, as opposed to one exported from the game's saved store.
+pub fn is_derived(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| DERIVED_PREFIXES.iter().any(|p| n.starts_with(p)))
+}
+
+/// `<char_dir>/payloads/<prefix><header>.scl`, with anything in the header that is not a letter, digit or `-` as `_`.
+pub fn derived_path(char_dir: &Path, prefix: &str, header: &str) -> std::path::PathBuf {
+    let safe: String = header
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    char_dir
+        .join("payloads")
+        .join(format!("{prefix}{safe}.scl"))
+}
+
+/// Compresses `text` to `path` through a `.tmp` file and a rename, unless the file already holds those bytes.
+/// Returns true when it wrote.
+pub fn write_derived(path: &Path, text: &str, level: i32) -> std::io::Result<bool> {
+    let bytes = zstd::stream::encode_all(text.as_bytes(), level)?;
+    if fs::read(path).ok().as_deref() == Some(bytes.as_slice()) {
+        return Ok(false);
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
+    fs::write(&tmp, &bytes)?;
+    fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })?;
+    Ok(true)
+}
+
 /// Writes one run's payload into `dir` as `<first_q>-<last_q>.scl`. When that name holds other
 /// bytes, which a store that started over makes by numbering its chunks again, the name gains
 /// the run's first chunk time (`<first_q>-<last_q>-<first_t>.scl`, then `-2`, `-3`) so nothing

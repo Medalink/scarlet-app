@@ -133,15 +133,19 @@ shows its Map tab without OpenMap; any other still asks for it.
 Every export reads the creature deaths in the game folder's `Logs/WoWCombatLog-*.txt` (the advanced combat log, which
 carries each creature's position). A death counts when the creature is a hostile or neutral NPC (flags `0xa48` or
 `0xa28`) inside an instance (map id above 1); its place is the last position the log gave that creature before it died.
-A player's position is never read, kept or written, and totems and pets are not kills. A log without positions, an
+Totems and pets are not kills. The same scan reads every fight and every player (see the fight lines below), and keeps
+one player position: the last one a player had before dying, on that player's `FD` line. A log without positions, an
 unreadable log or a half-written last line is skipped without failing the export.
 
 - `out/combatlogs/<log name>.deaths` is the kept store, one small text file per log: the offset and length read so far,
   then one `ms`, `instance`, `npc`, `x`, `y` row per death (x and y in tenths of yards). A growing log is read on from
   its offset at the next export, an unchanged one costs a stat, and the store stays when the game deletes the log. Only a
-  log never read starts an export on its own: the kills a log's new lines belong to reach the app with the addon's next
-  save, which starts one. A log archived as
+  log never read, or one that went quiet for 120 s since it was last read, starts an export on its own: the kills and
+  fights a log's new lines belong to reach the app with the addon's next save, which starts one. A log archived as
   `out/combatlogs/<log name>.zst` whose `.txt` is gone is read from the archive once.
+- `out/combatlogs/<log name>.fights` is the fight store of the same log, with its own offset: the builder's state at the
+  last read, resume marks every second of log time, and the fights finished so far. The last fight of a growing log is
+  held back until the log has been quiet for 120 s.
 - For each character, every `K` inside an instance (the last `Z` instance type is not `none`) that has no `KP` of its own
   gets `KP <npc> <instance> <x> <y> ""`, one millisecond after the `K`. Inside an instance the client hides creatures, so
   the addon writes the kill as `K ? ?`: such a kill takes the nearest death in that instance within 5 s (the earlier
@@ -154,7 +158,19 @@ unreadable log or a half-written last line is skipped without failing the export
   the store and rewritten only when its bytes change. Archived payloads are never rewritten. Every reader takes the file
   like any other payload, so past sessions, the Dungeons view, tables and uploads need nothing extra.
 
-Reading a 40 MB log once takes about 0.1 s on top of an export, and an export with nothing new about 0.04 s.
+### Fights from the combat log
+
+The log's name-and-realm logger (`Name-Surname-<suffix>` with the suffix cut) is the character that recorded it. Its
+fights go into that character's sessions by `S` and `ES` time, as `FT FP FZ FS FE FI FD FA` lines in
+`out/<Name-Surname>/payloads/fl-<header>.scl`: one derived file per payload header, rebuilt whole from the fights and
+rewritten only when its bytes change. Archived payloads are never rewritten, and a log whose logger matches no
+character in `out` writes nothing. The lines cover every fight and every player in it: gear, talents, stats, damage and
+healing by spell, deaths, interrupts and dispels, and aura uptime (`docs/FORMAT.md` in the addon repository has the
+fields). `FP` carries `logger` 1 on the logging character's own line and takes `classFile` from the session's `DP` and
+`DX` lines. Fights are numbered from 1 in each session. The `combatlog` part group carries these codes to scarletweb.io.
+
+Reading a 40 MB log once, for the creature deaths and the fights together, takes about 1.0 s on top of an export, and
+an export with nothing new about 0.08 s (the staleness check itself is stats only).
 
 ## Map place names
 
