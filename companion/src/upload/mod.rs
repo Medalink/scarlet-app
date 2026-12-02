@@ -6,6 +6,7 @@
 //! touches recording or the local data other than `upload-state.json`.
 
 pub mod api;
+mod cache_lines;
 pub mod cli;
 pub mod config;
 pub mod counts;

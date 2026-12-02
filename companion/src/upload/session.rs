@@ -14,7 +14,7 @@ use scarlet_part::pseudo::hex;
 use scarlet_part::wire;
 use scarlet_part::{fishing, imports};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -214,8 +214,9 @@ impl Session {
             stats: Stats::default(),
         };
         let creatures = crate::wdb::load_cache(&self.out);
+        let cached = crate::clientcache::load(&self.out);
         for (header, mut events) in main {
-            name_creatures(&mut events, &creatures);
+            super::cache_lines::inject(&mut events, &cached, &creatures);
             let at = addon.iter().position(|(h, _)| *h == header);
             let lines = at.map_or_else(Vec::new, |i| std::mem::take(&mut addon[i].1));
             built
@@ -737,87 +738,6 @@ pub(super) fn load_by_header(dir: &Path, magic: &str) -> Vec<(String, Vec<Ev>)> 
         }
     }
     out
-}
-
-fn flush_session_names(
-    named: &mut HashSet<u32>,
-    seen: &mut HashSet<u32>,
-    pending: &mut Vec<(usize, u32)>,
-    inserts: &mut BTreeMap<usize, Vec<u32>>,
-) {
-    for (idx, id) in pending.drain(..) {
-        if !named.contains(&id) {
-            inserts.entry(idx).or_default().push(id);
-        }
-    }
-    named.clear();
-    seen.clear();
-}
-
-fn name_creatures(events: &mut Vec<Ev>, creatures: &BTreeMap<u32, String>) {
-    if creatures.is_empty() || events.is_empty() {
-        return;
-    }
-    let refs = scarlet_part::tables::NameRefs::get();
-    let Some(npc_kind) = refs.kind_index("npc") else {
-        return;
-    };
-    events.sort_by_key(|ev| ev.ms);
-    let mut open = false;
-    let mut named: HashSet<u32> = HashSet::new();
-    let mut seen: HashSet<u32> = HashSet::new();
-    let mut pending: Vec<(usize, u32)> = Vec::new();
-    let mut inserts: BTreeMap<usize, Vec<u32>> = BTreeMap::new();
-    for (idx, ev) in events.iter().enumerate() {
-        let mut parts = ev.text.split('\t');
-        let code = parts.next().unwrap_or_default();
-        let fields: Vec<&str> = parts.collect();
-        if code == "S" && open {
-            flush_session_names(&mut named, &mut seen, &mut pending, &mut inserts);
-        }
-        if code == "S" {
-            open = true;
-        }
-        if refs.def_kind(code) == Some(npc_kind) {
-            if let Some(id) = fields.first().and_then(|s| s.parse::<u32>().ok()) {
-                named.insert(id);
-            }
-        } else {
-            refs.collect(code, &fields, &mut |kind, raw| {
-                if kind == npc_kind
-                    && let Ok(id) = u32::try_from(raw)
-                    && creatures.contains_key(&id)
-                    && seen.insert(id)
-                {
-                    pending.push((idx, id));
-                }
-            });
-        }
-        if code == "ES" {
-            flush_session_names(&mut named, &mut seen, &mut pending, &mut inserts);
-            open = false;
-        }
-    }
-    flush_session_names(&mut named, &mut seen, &mut pending, &mut inserts);
-    if inserts.is_empty() {
-        return;
-    }
-    let added: usize = inserts.values().map(Vec::len).sum();
-    let mut out = Vec::with_capacity(events.len() + added);
-    for (idx, ev) in events.drain(..).enumerate() {
-        if let Some(ids) = inserts.remove(&idx) {
-            for id in ids {
-                if let Some(name) = creatures.get(&id) {
-                    out.push(Ev {
-                        ms: ev.ms,
-                        text: format!("N\t{id}\t{name}"),
-                    });
-                }
-            }
-        }
-        out.push(ev);
-    }
-    *events = out;
 }
 
 fn load_payloads_by_header(

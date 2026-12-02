@@ -2353,3 +2353,116 @@ export function writeJourney(wow) {
   fs.writeFileSync(path.join(shots, names[2]), shotJpeg([60, 150, 80]));
   return names;
 }
+
+const wdbFile = (magic, version, records) => {
+  const head = Buffer.alloc(24);
+  head.write(magic, 0, "latin1");
+  head.writeUInt32LE(71139, 4);
+  head.write("SUne", 8, "latin1");
+  head.writeUInt32LE(version, 16);
+  const body = records.map(([id, payload]) => {
+    const start = Buffer.alloc(8);
+    start.writeUInt32LE(id, 0);
+    start.writeUInt32LE(payload.length, 4);
+    return Buffer.concat([start, payload]);
+  });
+  return Buffer.concat([head, ...body, Buffer.alloc(8)]);
+};
+
+const creatureRecord = (name, [type, family, rank]) => {
+  const cstring = Buffer.from(`${name}\0`);
+  const head = Buffer.alloc(15);
+  head.writeUInt16LE(cstring.length, 4);
+  const tail = Buffer.alloc(40);
+  tail[12] = type;
+  tail[13] = family;
+  tail[17] = rank;
+  return Buffer.concat([head, cstring, tail]);
+};
+
+const objectRecord = (name) => {
+  const head = Buffer.alloc(8);
+  head.writeUInt32LE(3, 0);
+  return Buffer.concat([head, Buffer.from(`${name}\0`), Buffer.alloc(60)]);
+};
+
+const hotfixFile = (entries) => {
+  const head = Buffer.alloc(44);
+  head.write("XFTH", 0, "latin1");
+  head.writeUInt32LE(9, 4);
+  head.writeUInt32LE(71139, 8);
+  return Buffer.concat([
+    head,
+    ...entries.map(([table, id, name]) => {
+      const data = Buffer.from(`${name}\0`);
+      const entry = Buffer.alloc(32);
+      entry.write("XFTH", 0, "latin1");
+      entry.writeInt32LE(91, 4);
+      entry.writeUInt32LE(table, 16);
+      entry.writeInt32LE(id, 20);
+      entry.writeUInt32LE(data.length, 24);
+      entry[28] = 1;
+      return Buffer.concat([entry, data]);
+    }),
+  ]);
+};
+
+export const CACHED = {
+  boar: 90002,
+  humanoid: 90003,
+  named: 90004,
+  object: 90101,
+  spell: 90201,
+  item: 90301,
+};
+
+const cachedSession = (start) =>
+  session(start, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [5, "K", CACHED.boar, 1, ""],
+    [6, "NS", CACHED.humanoid, 5, "elite", "Humanoid", 7, "", "", 4, ELWYNN, 100, 100],
+    [7, "N", CACHED.named, "Own Name"],
+    [8, "K", CACHED.named, 1, ""],
+    [9, "LO", "g", CACHED.object, 1, "", "", ""],
+    [10, "C", CACHED.spell, ""],
+    [11, "O", CACHED.item, 1, "", "", ""],
+    [60, "ES"],
+  ]);
+
+/** A character whose session uses a creature, an object, a spell and an item that only the client's caches name; its time is counted back from `now`. */
+export const cached = (now = Date.now()) => ({
+  name: "Cache-Fixture",
+  account: "E2ECACHE",
+  sessions: [cachedSession(noonDaysAgo(now, 1))],
+});
+
+/** Writes a World of Warcraft folder that holds `cached(now)` and the client caches that name what it uses. */
+export function writeCached(wow, now = Date.now()) {
+  const character = cached(now);
+  const file = savedVariablesPath(wow, character);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(character, null));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  const wdb = path.join(wow, "_forever_", "Cache", "WDB", "enUS");
+  const adb = path.join(wow, "_forever_", "Cache", "ADB", "enUS");
+  fs.mkdirSync(wdb, { recursive: true });
+  fs.mkdirSync(adb, { recursive: true });
+  fs.writeFileSync(
+    path.join(wdb, "creaturecache.wdb"),
+    wdbFile("BOMW", 4, [
+      [CACHED.boar, creatureRecord("Cache Boar", [1, 5, 1])],
+      [CACHED.humanoid, creatureRecord("Cache Humanoid", [7, 0, 0])],
+      [CACHED.named, creatureRecord("Cache Named", [7, 0, 2])],
+    ]),
+  );
+  fs.writeFileSync(path.join(wdb, "gameobjectcache.wdb"), wdbFile("BOGW", 4, [[CACHED.object, objectRecord("Cache Chest")]]));
+  fs.writeFileSync(
+    path.join(adb, "DBCache.bin"),
+    hotfixFile([
+      [0x46c66698, CACHED.spell, "Cache Bolt"],
+      [0x198e28b5, CACHED.item, "Cache Ore"],
+    ]),
+  );
+  return wow;
+}

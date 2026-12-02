@@ -13,12 +13,12 @@ const STRINGS: usize = 15;
 const MAX_NAME: usize = 128;
 const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 
-fn le32(bytes: &[u8], at: usize) -> Option<u32> {
+pub(crate) fn le32(bytes: &[u8], at: usize) -> Option<u32> {
     let end = at.checked_add(4)?;
     Some(u32::from_le_bytes(bytes.get(at..end)?.try_into().ok()?))
 }
 
-fn valid_name(raw: &str) -> Option<&str> {
+pub(crate) fn valid_name(raw: &str) -> Option<&str> {
     let name = raw.trim();
     (!name.is_empty() && name.len() <= MAX_NAME && !name.chars().any(char::is_control))
         .then_some(name)

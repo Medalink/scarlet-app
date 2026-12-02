@@ -343,6 +343,7 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
     let _one = EXPORT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let files = find_sv_all(wows)?;
     let creatures_wrote = wdb::refresh(wows, out);
+    crate::clientcache::refresh(wows, out);
     let creatures = wdb::fallback(out);
     let state_path = out.join("state.json");
     let mut state = load_state(&state_path);
