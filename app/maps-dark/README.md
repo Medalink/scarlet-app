@@ -60,4 +60,21 @@ A plan that names a building or a group its map does not place fails, and so doe
 the highest height it draws. `--check` also fails a plan that draws nothing
 or fills under 4% of its frame. With `all`, a plan picture the table no longer names is removed from the folder.
 
+## Boss places on the plans
+
+`instances/bosses.json` puts the bosses of 22 of these instances on their plans: `{ "<map id>": [{ name, plan, x, y }] }`,
+x and y the share of the plan's picture across and down in thousandths. The places come from the encounter journal of
+the current World of Warcraft client, which marks each boss on a dungeon map, laid onto the instance's world yards by
+that client's own map rectangles; the WoW Forever client has no journal for its dungeons. `name` is the journal's and is
+never shown: the Dungeons view pins a boss of the instance's own list whose name holds the journal's words, and only
+when no recorded kill places it. A journal map on another map id than the instance's (an instance the current client
+moved) is left out, and so are a spot over stacked levels that the tool cannot give a height and a spot with no floor
+drawn within 4 yards on its plan. The tool prints each one left out.
+
+```
+node tools/terrain/bosses.mjs <files dir> <journal dir> app/maps-dark/instances
+```
+
+`<journal dir>` holds `db/JournalEncounter.csv` and `db/UiMapAssignment.csv` of the current client.
+
 The game's terrain and models are Blizzard Entertainment's.

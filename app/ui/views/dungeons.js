@@ -1,6 +1,7 @@
 // Dungeons: a list of every dungeon and raid, and for the one picked its runs, bosses, creatures, loot and a
 // floor map. An instance the app carries floor plans for (app/maps-dark/instances) is drawn on those plans, with
-// kill places on the plan and level that hold them and boss pins from recorded kills, with or without OpenMap.
+// kill places on the plan and level that hold them and boss pins from recorded kills, or from the game's encounter
+// journal (bosses.json there) for a boss with no recorded kill, with or without OpenMap.
 // Any other instance takes its catalog, boss order, floor pictures and boss pins from the player's OpenMap
 // install; the runs, kills and kill places come from the recorded lines, so every page also reads without OpenMap.
 
@@ -395,7 +396,16 @@ function placeOnFloor(floor, k) {
   return px >= 0 && px <= 1 && py >= 0 && py <= 1 ? [px, py] : null;
 }
 
-function planFloors(plans, e) {
+const words = (s) => norm(s).replace(/’/g, "'").replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
+const wordsIn = (whole, part) => part.length > 0 && whole.some((_, i) => part.every((w, k) => whole[i + k] === w));
+
+function journalSpot(journal, name) {
+  const want = words(name);
+  const same = journal.find((j) => words(j.name).join(" ") === want.join(" "));
+  return same ?? journal.find((j) => wordsIn(want, words(j.name))) ?? null;
+}
+
+function planFloors(plans, e, journal) {
   const places = e.rec?.kill_places ?? [];
   const floors = plans.map((p) => ({
     plan: p.key,
@@ -421,7 +431,12 @@ function planFloors(plans, e) {
     const npcs = npcsOf.get(norm(name)) ?? [];
     let best = null;
     for (const k of places) if (npcs.includes(k.npc) && (!best || k.n > best.n) && holding(k).length) best = k;
-    if (!best) return;
+    if (!best) {
+      const spot = journalSpot(journal, name);
+      const floor = spot && floors.find((f) => f.plan === spot.plan);
+      if (floor) floor.pins.push({ n: i + 1, name, x: spot.x / 1000, y: spot.y / 1000, stat });
+      return;
+    }
     const floor = holding(best)[0];
     const [x, y] = placeOnFloor(floor, best);
     floor.pins.push({ n: i + 1, name, x, y, stat });
@@ -537,7 +552,7 @@ async function loadBitmap(instance, floor, at) {
 function mapTab(e, data, token) {
   const out = [];
   const plans = data.plans?.[e.instance] ?? [];
-  const floors = plans.length ? planFloors(plans, e) : data.catalog ? (e.cat?.floors ?? []) : [];
+  const floors = plans.length ? planFloors(plans, e, data.bosses?.[e.instance] ?? []) : data.catalog ? (e.cat?.floors ?? []) : [];
   const places = e.rec?.kill_places ?? [];
   const names = new Map((e.rec?.creatures ?? []).map((c) => [c.npc, c.name]));
   const order = [...new Set(places.map((k) => k.npc))];

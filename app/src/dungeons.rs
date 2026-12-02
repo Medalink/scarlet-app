@@ -7,6 +7,7 @@ use crate::dungeon_maps::{self, CatDungeon};
 use crate::openmap::Install;
 use scarlet::dungeons::{self, DungeonBook};
 use scarlet::overview::Ev;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -41,6 +42,18 @@ struct PlanRow {
     plans: Vec<Plan>,
 }
 
+/// A boss's place on a plan from the game's encounter journal, `dark/instances/bosses.json`
+/// (tools/terrain/bosses.mjs): the journal's `name`, matched to the instance's own boss names and never
+/// shown, the `plan` key, and the share of that plan's picture across `x` and down `y` in thousandths.
+/// A missing or unreadable `bosses.json` means none.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct JournalBoss {
+    name: String,
+    plan: String,
+    x: f64,
+    y: f64,
+}
+
 fn plans_dir(app: &AppHandle) -> Option<PathBuf> {
     app.path()
         .resource_dir()
@@ -48,13 +61,20 @@ fn plans_dir(app: &AppHandle) -> Option<PathBuf> {
         .map(|d| d.join("dark").join("instances"))
 }
 
-fn load_plans(app: &AppHandle) -> HashMap<i64, Vec<Plan>> {
-    let Some(raw) = plans_dir(app).and_then(|d| std::fs::read(d.join("plans.json")).ok()) else {
+fn by_instance<T: DeserializeOwned>(app: &AppHandle, file: &str) -> HashMap<i64, T> {
+    let Some(raw) = plans_dir(app).and_then(|d| std::fs::read(d.join(file)).ok()) else {
         return HashMap::new();
     };
-    let rows: HashMap<String, PlanRow> = serde_json::from_slice(&raw).unwrap_or_default();
+    let rows: HashMap<String, T> = serde_json::from_slice(&raw).unwrap_or_default();
     rows.into_iter()
-        .filter_map(|(id, row)| Some((id.parse().ok()?, row.plans)))
+        .filter_map(|(id, row)| Some((id.parse().ok()?, row)))
+        .collect()
+}
+
+fn load_plans(app: &AppHandle) -> HashMap<i64, Vec<Plan>> {
+    by_instance::<PlanRow>(app, "plans.json")
+        .into_iter()
+        .map(|(id, row)| (id, row.plans))
         .collect()
 }
 
@@ -68,6 +88,8 @@ pub struct DungeonsView {
     book: DungeonBook,
     /// The floor plans of each instance by map id, in the order they are listed.
     plans: HashMap<i64, Vec<Plan>>,
+    /// The journal's boss places on those plans, by map id.
+    bosses: HashMap<i64, Vec<JournalBoss>>,
 }
 
 /// How many bosses OpenMap's catalog gives each instance.
@@ -128,6 +150,7 @@ pub async fn dungeons(app: AppHandle, ch: Option<String>) -> DungeonsView {
             dungeons: loaded.map(|c| c.dungeons).unwrap_or_default(),
             book,
             plans: load_plans(&app),
+            bosses: by_instance(&app, "bosses.json"),
         }
     })
     .await

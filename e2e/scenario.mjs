@@ -625,6 +625,10 @@ const plansSession = () => {
     ["K", 4003, 1, "e1"],
     ["E", 0, 4003, 1, 95],
     ["B", 4003, "Electrocutioner 6000"],
+    ["E", 1, 4004, 1, 5, "Test Boss Unplaced"],
+    ["K", 4004, 1, "u1"],
+    ["E", 0, 4004, 1, 95],
+    ["B", 4004, "Test Boss Unplaced"],
   ];
   let at = 100;
   return session(PLAN_START, [

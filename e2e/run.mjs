@@ -3431,7 +3431,7 @@ const CHECKS = [
   },
   {
     lane: "app",
-    name: "the Dungeons view draws floor plans with kill places and boss pins without OpenMap, and a dungeon without plans still asks for OpenMap",
+    name: "the Dungeons view draws floor plans with kill places and boss pins without OpenMap, a boss killed with no kill place pinned where the encounter journal puts it, one with neither listed with no pin, and a dungeon without plans still asks for OpenMap",
     async run(ctx) {
       const s = ctx.site.plans;
       fs.mkdirSync(s.home, { recursive: true });
@@ -3469,7 +3469,9 @@ const CHECKS = [
         const levels = ["l1", "l2", "l3", "l4", "l5"];
         const here = (key) => spots.filter((p) => p.levels.includes(key));
         const dots = (key) => here(key).map((p) => `${p.name}|${p.kills} ${p.kills === 1 ? "kill" : "kills"} here`);
-        const pinned = (key) => here(key).filter((p) => p.boss).map((p) => `${p.name}|${p.kills} ${p.kills === 1 ? "kill" : "kills"}`);
+        const journal = { name: "Electrocutioner 6000", level: "l2" };
+        const UNPLACED = "Test Boss Unplaced";
+        const pinned = (key) => [...here(key).filter((p) => p.boss).map((p) => `${p.name}|${p.kills} ${p.kills === 1 ? "kill" : "kills"}`), ...(key === journal.level ? [`${journal.name}|1 kill`] : [])];
         for (const [index, key] of levels.entries()) {
           const got = await level(index);
           expectEqual(`the level names on the picker`, got.names, ["Level 1", "Level 2", "Level 3", "Level 4", "Tinkers' Court"]);
@@ -3479,9 +3481,9 @@ const CHECKS = [
           expectEqual(`the kill places and pins drawn on ${key}`, got.hits, [...dots(key), ...pinned(key)].sort());
           expectEqual(`the Kill places plot is hidden on ${key}`, got.plot, true);
           expectNoMatch(`the Map tab on ${key}`, got.body, /OpenMap|undefined|NaN/);
-          const rows = got.pins.map((p, i) => ({ name: p.name, pin: p.name === "Electrocutioner 6000" ? null : String(i + 1), here: pinned(key).some((t) => t.startsWith(`${p.name}|`)), kills: "1 kill" }));
+          const rows = got.pins.map((p, i) => ({ name: p.name, pin: p.name === UNPLACED ? null : String(i + 1), here: pinned(key).some((t) => t.startsWith(`${p.name}|`)), kills: "1 kill" }));
           expectEqual(`the boss list beside ${key}`, got.pins, rows);
-          expectEqual(`the bosses listed`, got.pins.map((p) => p.name).sort(), ["Electrocutioner 6000", "Grubbis", "Mekgineer Thermaplugg"]);
+          expectEqual(`the bosses listed`, got.pins.map((p) => p.name).sort(), ["Electrocutioner 6000", "Grubbis", "Mekgineer Thermaplugg", UNPLACED]);
           await app.screenshot(path.join(ctx.dir, `dungeons-plan-${key}.png`));
         }
         await open(app, "dungeons", /The Deadmines/, null, `dungeons/${DEADMINES}/map`);

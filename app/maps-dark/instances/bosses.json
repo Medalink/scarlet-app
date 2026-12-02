@@ -1,0 +1,1108 @@
+{
+ "33": [
+  {
+   "name": "Baron Ashbury",
+   "plan": "l4",
+   "x": 722,
+   "y": 722
+  },
+  {
+   "name": "Baron Silverlaine",
+   "plan": "l4",
+   "x": 102,
+   "y": 798
+  },
+  {
+   "name": "Commander Springvale",
+   "plan": "l3",
+   "x": 360,
+   "y": 592
+  },
+  {
+   "name": "Lord Walden",
+   "plan": "l2",
+   "x": 531,
+   "y": 370
+  },
+  {
+   "name": "Lord Godfrey",
+   "plan": "l2",
+   "x": 621,
+   "y": 138
+  }
+ ],
+ "34": [
+  {
+   "name": "Hogger",
+   "plan": "main",
+   "x": 176,
+   "y": 218
+  },
+  {
+   "name": "Lord Overheat",
+   "plan": "main",
+   "x": 828,
+   "y": 438
+  },
+  {
+   "name": "Randolph Moloch",
+   "plan": "main",
+   "x": 498,
+   "y": 170
+  }
+ ],
+ "36": [
+  {
+   "name": "Glubtok",
+   "plan": "main",
+   "x": 264,
+   "y": 576
+  },
+  {
+   "name": "Helix Gearbreaker",
+   "plan": "main",
+   "x": 382,
+   "y": 796
+  },
+  {
+   "name": "Foe Reaper 5000",
+   "plan": "main",
+   "x": 476,
+   "y": 563
+  },
+  {
+   "name": "Admiral Ripsnarl",
+   "plan": "main",
+   "x": 845,
+   "y": 278
+  },
+  {
+   "name": "\"Captain\" Cookie",
+   "plan": "main",
+   "x": 845,
+   "y": 330
+  },
+  {
+   "name": "Vanessa VanCleef",
+   "plan": "main",
+   "x": 883,
+   "y": 290
+  },
+  {
+   "name": "Rhahk'Zor",
+   "plan": "main",
+   "x": 264,
+   "y": 576
+  },
+  {
+   "name": "Sneed",
+   "plan": "main",
+   "x": 382,
+   "y": 796
+  },
+  {
+   "name": "Gilnid",
+   "plan": "main",
+   "x": 476,
+   "y": 563
+  },
+  {
+   "name": "Mr. Smite",
+   "plan": "main",
+   "x": 804,
+   "y": 175
+  },
+  {
+   "name": "Captain Greenskin",
+   "plan": "main",
+   "x": 847,
+   "y": 268
+  },
+  {
+   "name": "Edwin VanCleef",
+   "plan": "main",
+   "x": 847,
+   "y": 325
+  },
+  {
+   "name": "Cookie",
+   "plan": "main",
+   "x": 900,
+   "y": 289
+  }
+ ],
+ "43": [
+  {
+   "name": "Lady Anacondra",
+   "plan": "main",
+   "x": 306,
+   "y": 431
+  },
+  {
+   "name": "Lord Cobrahn",
+   "plan": "main",
+   "x": 171,
+   "y": 564
+  },
+  {
+   "name": "Lord Pythas",
+   "plan": "main",
+   "x": 195,
+   "y": 398
+  },
+  {
+   "name": "Kresh",
+   "plan": "main",
+   "x": 382,
+   "y": 364
+  },
+  {
+   "name": "Skum",
+   "plan": "main",
+   "x": 611,
+   "y": 733
+  },
+  {
+   "name": "Lord Serpentis",
+   "plan": "main",
+   "x": 604,
+   "y": 536
+  },
+  {
+   "name": "Mutanus the Devourer",
+   "plan": "main",
+   "x": 344,
+   "y": 149
+  }
+ ],
+ "48": [
+  {
+   "name": "Ghamoo-Ra",
+   "plan": "main",
+   "x": 304,
+   "y": 461
+  },
+  {
+   "name": "Subjugator Kor'ul",
+   "plan": "main",
+   "x": 433,
+   "y": 435
+  },
+  {
+   "name": "Domina",
+   "plan": "main",
+   "x": 168,
+   "y": 328
+  },
+  {
+   "name": "Twilight Lord Bathiel",
+   "plan": "main",
+   "x": 560,
+   "y": 846
+  },
+  {
+   "name": "Aku'mai",
+   "plan": "main",
+   "x": 763,
+   "y": 880
+  },
+  {
+   "name": "Guardian of the Deep",
+   "plan": "main",
+   "x": 562,
+   "y": 775
+  }
+ ],
+ "70": [
+  {
+   "name": "Revelosh",
+   "plan": "main",
+   "x": 527,
+   "y": 717
+  },
+  {
+   "name": "The Lost Dwarves",
+   "plan": "main",
+   "x": 575,
+   "y": 903
+  },
+  {
+   "name": "Ironaya",
+   "plan": "main",
+   "x": 372,
+   "y": 731
+  },
+  {
+   "name": "Ancient Stone Keeper",
+   "plan": "main",
+   "x": 470,
+   "y": 444
+  },
+  {
+   "name": "Galgann Firehammer",
+   "plan": "main",
+   "x": 271,
+   "y": 336
+  },
+  {
+   "name": "Grimlok",
+   "plan": "main",
+   "x": 226,
+   "y": 267
+  },
+  {
+   "name": "Archaedas",
+   "plan": "main",
+   "x": 414,
+   "y": 182
+  },
+  {
+   "name": "Obsidian Sentinel",
+   "plan": "main",
+   "x": 292,
+   "y": 594
+  }
+ ],
+ "90": [
+  {
+   "name": "Crowd Pummeler 9-60",
+   "plan": "l3",
+   "x": 421,
+   "y": 924
+  },
+  {
+   "name": "Grubbis",
+   "plan": "l1",
+   "x": 910,
+   "y": 667
+  },
+  {
+   "name": "Viscous Fallout",
+   "plan": "l1",
+   "x": 648,
+   "y": 511
+  },
+  {
+   "name": "Electrocutioner 6000",
+   "plan": "l2",
+   "x": 236,
+   "y": 614
+  },
+  {
+   "name": "Mekgineer Thermaplugg",
+   "plan": "l5",
+   "x": 497,
+   "y": 320
+  }
+ ],
+ "109": [
+  {
+   "name": "Avatar of Hakkar",
+   "plan": "l2",
+   "x": 267,
+   "y": 482
+  },
+  {
+   "name": "Jammal'an the Prophet",
+   "plan": "l2",
+   "x": 736,
+   "y": 482
+  },
+  {
+   "name": "Wardens of the Dream",
+   "plan": "l2",
+   "x": 499,
+   "y": 854
+  },
+  {
+   "name": "Shade of Eranikus",
+   "plan": "l2",
+   "x": 654,
+   "y": 860
+  }
+ ],
+ "129": [
+  {
+   "name": "Mordresh Fire Eye",
+   "plan": "main",
+   "x": 876,
+   "y": 456
+  },
+  {
+   "name": "Amnennar the Coldbringer",
+   "plan": "main",
+   "x": 483,
+   "y": 567
+  },
+  {
+   "name": "Aarux",
+   "plan": "main",
+   "x": 614,
+   "y": 335
+  },
+  {
+   "name": "Mushlump",
+   "plan": "main",
+   "x": 377,
+   "y": 647
+  },
+  {
+   "name": "Death Speaker Blackthorn",
+   "plan": "main",
+   "x": 459,
+   "y": 611
+  }
+ ],
+ "209": [
+  {
+   "name": "Hydromancer Velratha",
+   "plan": "main",
+   "x": 298,
+   "y": 611
+  },
+  {
+   "name": "Gahz'rilla",
+   "plan": "main",
+   "x": 240,
+   "y": 613
+  },
+  {
+   "name": "Antu'sul",
+   "plan": "main",
+   "x": 684,
+   "y": 485
+  },
+  {
+   "name": "Theka the Martyr",
+   "plan": "main",
+   "x": 544,
+   "y": 467
+  },
+  {
+   "name": "Witch Doctor Zum'rah",
+   "plan": "main",
+   "x": 436,
+   "y": 363
+  },
+  {
+   "name": "Nekrum",
+   "plan": "main",
+   "x": 258,
+   "y": 360
+  },
+  {
+   "name": "Sezz'ziz",
+   "plan": "main",
+   "x": 258,
+   "y": 360
+  },
+  {
+   "name": "Chief Ukorz Sandscalp",
+   "plan": "main",
+   "x": 411,
+   "y": 549
+  }
+ ],
+ "229": [
+  {
+   "name": "Mother Smolderweb",
+   "plan": "l3",
+   "x": 803,
+   "y": 855
+  },
+  {
+   "name": "Quartermaster Zigris",
+   "plan": "l2",
+   "x": 590,
+   "y": 891
+  },
+  {
+   "name": "Halycon",
+   "plan": "l2",
+   "x": 406,
+   "y": 886
+  },
+  {
+   "name": "Gizrul the Slavener",
+   "plan": "l2",
+   "x": 424,
+   "y": 832
+  }
+ ],
+ "230": [
+  {
+   "name": "High Interrogator Gerstahn",
+   "plan": "main",
+   "x": 428,
+   "y": 907
+  },
+  {
+   "name": "Lord Roccor",
+   "plan": "main",
+   "x": 485,
+   "y": 732
+  },
+  {
+   "name": "Houndmaster Grebmar",
+   "plan": "main",
+   "x": 470,
+   "y": 665
+  },
+  {
+   "name": "Ring of Law",
+   "plan": "main",
+   "x": 444,
+   "y": 715
+  },
+  {
+   "name": "Pyromancer Loregrain",
+   "plan": "main",
+   "x": 482,
+   "y": 740
+  },
+  {
+   "name": "Lord Incendius",
+   "plan": "main",
+   "x": 490,
+   "y": 484
+  },
+  {
+   "name": "Warder Stilgiss",
+   "plan": "main",
+   "x": 522,
+   "y": 526
+  },
+  {
+   "name": "Fineous Darkvire",
+   "plan": "main",
+   "x": 540,
+   "y": 414
+  },
+  {
+   "name": "Bael'Gar",
+   "plan": "main",
+   "x": 274,
+   "y": 638
+  },
+  {
+   "name": "General Angerforge",
+   "plan": "main",
+   "x": 345,
+   "y": 648
+  },
+  {
+   "name": "Golem Lord Argelmach",
+   "plan": "main",
+   "x": 346,
+   "y": 520
+  },
+  {
+   "name": "Hurley Blackbreath",
+   "plan": "main",
+   "x": 450,
+   "y": 559
+  },
+  {
+   "name": "Phalanx",
+   "plan": "main",
+   "x": 415,
+   "y": 456
+  },
+  {
+   "name": "Plugger Spazzring",
+   "plan": "main",
+   "x": 429,
+   "y": 524
+  },
+  {
+   "name": "Ambassador Flamelash",
+   "plan": "main",
+   "x": 474,
+   "y": 397
+  },
+  {
+   "name": "The Seven",
+   "plan": "main",
+   "x": 474,
+   "y": 221
+  },
+  {
+   "name": "Magmus",
+   "plan": "main",
+   "x": 666,
+   "y": 125
+  },
+  {
+   "name": "Emperor Dagran Thaurissan",
+   "plan": "main",
+   "x": 750,
+   "y": 125
+  }
+ ],
+ "249": [
+  {
+   "name": "Onyxia",
+   "plan": "main",
+   "x": 678,
+   "y": 253
+  }
+ ],
+ "329": [
+  {
+   "name": "Hearthsinger Forresten",
+   "plan": "main",
+   "x": 481,
+   "y": 554
+  },
+  {
+   "name": "Timmy the Cruel",
+   "plan": "main",
+   "x": 429,
+   "y": 485
+  },
+  {
+   "name": "Willey Hopebreaker",
+   "plan": "main",
+   "x": 216,
+   "y": 640
+  },
+  {
+   "name": "Instructor Galford",
+   "plan": "main",
+   "x": 324,
+   "y": 753
+  },
+  {
+   "name": "Balnazzar",
+   "plan": "main",
+   "x": 292,
+   "y": 785
+  },
+  {
+   "name": "The Unforgiven",
+   "plan": "main",
+   "x": 542,
+   "y": 497
+  },
+  {
+   "name": "Baroness Anastari",
+   "plan": "main",
+   "x": 729,
+   "y": 355
+  },
+  {
+   "name": "Nerub'enkan",
+   "plan": "main",
+   "x": 613,
+   "y": 350
+  },
+  {
+   "name": "Maleki the Pallid",
+   "plan": "main",
+   "x": 682,
+   "y": 193
+  },
+  {
+   "name": "Magistrate Barthilas",
+   "plan": "main",
+   "x": 609,
+   "y": 149
+  },
+  {
+   "name": "Ramstein the Gorger",
+   "plan": "main",
+   "x": 535,
+   "y": 174
+  },
+  {
+   "name": "Lord Aurius Rivendare",
+   "plan": "main",
+   "x": 489,
+   "y": 175
+  },
+  {
+   "name": "Commander Malor",
+   "plan": "main",
+   "x": 337,
+   "y": 593
+  },
+  {
+   "name": "Postmaster Malown",
+   "plan": "main",
+   "x": 459,
+   "y": 722
+  }
+ ],
+ "349": [
+  {
+   "name": "Noxxion",
+   "plan": "l1",
+   "x": 476,
+   "y": 69
+  },
+  {
+   "name": "Razorlash",
+   "plan": "l1",
+   "x": 389,
+   "y": 178
+  },
+  {
+   "name": "Tinkerer Gizlock",
+   "plan": "l1",
+   "x": 541,
+   "y": 261
+  },
+  {
+   "name": "Lord Vyletongue",
+   "plan": "l1",
+   "x": 483,
+   "y": 338
+  },
+  {
+   "name": "Celebras the Cursed",
+   "plan": "l1",
+   "x": 348,
+   "y": 348
+  },
+  {
+   "name": "Landslide",
+   "plan": "l1",
+   "x": 469,
+   "y": 604
+  },
+  {
+   "name": "Rotgrip",
+   "plan": "l2",
+   "x": 607,
+   "y": 735
+  },
+  {
+   "name": "Princess Theradras",
+   "plan": "l2",
+   "x": 366,
+   "y": 690
+  }
+ ],
+ "389": [
+  {
+   "name": "Adarogg",
+   "plan": "main",
+   "x": 666,
+   "y": 715
+  },
+  {
+   "name": "Dark Shaman Koranthal",
+   "plan": "main",
+   "x": 535,
+   "y": 415
+  },
+  {
+   "name": "Slagmaw",
+   "plan": "main",
+   "x": 422,
+   "y": 650
+  },
+  {
+   "name": "Lava Guard Gordoth",
+   "plan": "main",
+   "x": 366,
+   "y": 858
+  }
+ ],
+ "409": [
+  {
+   "name": "Lucifron",
+   "plan": "main",
+   "x": 648,
+   "y": 388
+  },
+  {
+   "name": "Magmadar",
+   "plan": "main",
+   "x": 683,
+   "y": 254
+  },
+  {
+   "name": "Gehennas",
+   "plan": "main",
+   "x": 333,
+   "y": 494
+  },
+  {
+   "name": "Garr",
+   "plan": "main",
+   "x": 318,
+   "y": 691
+  },
+  {
+   "name": "Shazzrah",
+   "plan": "main",
+   "x": 552,
+   "y": 848
+  },
+  {
+   "name": "Baron Geddon",
+   "plan": "main",
+   "x": 519,
+   "y": 774
+  },
+  {
+   "name": "Sulfuron Harbinger",
+   "plan": "main",
+   "x": 812,
+   "y": 822
+  },
+  {
+   "name": "Golemagg the Incinerator",
+   "plan": "main",
+   "x": 677,
+   "y": 582
+  },
+  {
+   "name": "Majordomo Executus",
+   "plan": "main",
+   "x": 824,
+   "y": 655
+  },
+  {
+   "name": "Ragnaros",
+   "plan": "main",
+   "x": 555,
+   "y": 541
+  }
+ ],
+ "429": [
+  {
+   "name": "Zevrim Thornhoof",
+   "plan": "main",
+   "x": 733,
+   "y": 714
+  },
+  {
+   "name": "Hydrospawn",
+   "plan": "main",
+   "x": 716,
+   "y": 701
+  },
+  {
+   "name": "Lethtendris",
+   "plan": "main",
+   "x": 734,
+   "y": 694
+  },
+  {
+   "name": "Alzzin the Wildshaper",
+   "plan": "main",
+   "x": 729,
+   "y": 508
+  },
+  {
+   "name": "Tendris Warpwood",
+   "plan": "main",
+   "x": 305,
+   "y": 682
+  },
+  {
+   "name": "Illyanna Ravenoak",
+   "plan": "main",
+   "x": 273,
+   "y": 740
+  },
+  {
+   "name": "Magister Kalendris",
+   "plan": "main",
+   "x": 268,
+   "y": 671
+  },
+  {
+   "name": "Immol'thar",
+   "plan": "main",
+   "x": 148,
+   "y": 717
+  },
+  {
+   "name": "Prince Tortheldrin",
+   "plan": "main",
+   "x": 243,
+   "y": 597
+  },
+  {
+   "name": "Guard Mol'dar",
+   "plan": "main",
+   "x": 525,
+   "y": 409
+  },
+  {
+   "name": "Stomper Kreeg",
+   "plan": "main",
+   "x": 475,
+   "y": 369
+  },
+  {
+   "name": "Guard Fengus",
+   "plan": "main",
+   "x": 406,
+   "y": 421
+  },
+  {
+   "name": "Guard Slip'kik",
+   "plan": "main",
+   "x": 271,
+   "y": 298
+  },
+  {
+   "name": "Captain Kromcrush",
+   "plan": "main",
+   "x": 302,
+   "y": 259
+  },
+  {
+   "name": "Cho'Rush the Observer",
+   "plan": "main",
+   "x": 302,
+   "y": 139
+  },
+  {
+   "name": "King Gordok",
+   "plan": "main",
+   "x": 302,
+   "y": 95
+  }
+ ],
+ "469": [
+  {
+   "name": "Razorgore the Untamed",
+   "plan": "l3",
+   "x": 469,
+   "y": 535
+  },
+  {
+   "name": "Vaelastrasz the Corrupt",
+   "plan": "l3",
+   "x": 419,
+   "y": 348
+  },
+  {
+   "name": "Broodlord Lashlayer",
+   "plan": "l2",
+   "x": 462,
+   "y": 529
+  },
+  {
+   "name": "Firemaw",
+   "plan": "l2",
+   "x": 431,
+   "y": 390
+  },
+  {
+   "name": "Ebonroc",
+   "plan": "l2",
+   "x": 346,
+   "y": 227
+  },
+  {
+   "name": "Flamegor",
+   "plan": "l1",
+   "x": 408,
+   "y": 142
+  },
+  {
+   "name": "Chromaggus",
+   "plan": "l1",
+   "x": 436,
+   "y": 405
+  },
+  {
+   "name": "Nefarian",
+   "plan": "l1",
+   "x": 666,
+   "y": 403
+  }
+ ],
+ "509": [
+  {
+   "name": "Kurinnaxx",
+   "plan": "main",
+   "x": 495,
+   "y": 464
+  },
+  {
+   "name": "General Rajaxx",
+   "plan": "main",
+   "x": 505,
+   "y": 532
+  },
+  {
+   "name": "Moam",
+   "plan": "main",
+   "x": 376,
+   "y": 466
+  },
+  {
+   "name": "Buru the Gorger",
+   "plan": "main",
+   "x": 563,
+   "y": 598
+  },
+  {
+   "name": "Ayamiss the Hunter",
+   "plan": "main",
+   "x": 522,
+   "y": 742
+  },
+  {
+   "name": "Ossirian the Unscarred",
+   "plan": "main",
+   "x": 427,
+   "y": 636
+  }
+ ],
+ "531": [
+  {
+   "name": "The Prophet Skeram",
+   "plan": "main",
+   "x": 368,
+   "y": 416
+  },
+  {
+   "name": "Battleguard Sartura",
+   "plan": "main",
+   "x": 516,
+   "y": 354
+  },
+  {
+   "name": "Fankriss the Unyielding",
+   "plan": "main",
+   "x": 703,
+   "y": 231
+  },
+  {
+   "name": "Princess Huhuran",
+   "plan": "main",
+   "x": 505,
+   "y": 530
+  },
+  {
+   "name": "Silithid Royalty",
+   "plan": "main",
+   "x": 346,
+   "y": 524
+  },
+  {
+   "name": "Viscidus",
+   "plan": "main",
+   "x": 806,
+   "y": 188
+  },
+  {
+   "name": "The Twin Emperors",
+   "plan": "main",
+   "x": 685,
+   "y": 734
+  },
+  {
+   "name": "Ouro",
+   "plan": "main",
+   "x": 365,
+   "y": 862
+  },
+  {
+   "name": "C'Thun",
+   "plan": "main",
+   "x": 399,
+   "y": 521
+  }
+ ],
+ "533": [
+  {
+   "name": "Anub'Rekhan",
+   "plan": "l1",
+   "x": 505,
+   "y": 280
+  },
+  {
+   "name": "Grand Widow Faerlina",
+   "plan": "l2",
+   "x": 584,
+   "y": 216
+  },
+  {
+   "name": "Maexxna",
+   "plan": "l2",
+   "x": 728,
+   "y": 93
+  },
+  {
+   "name": "Noth the Plaguebringer",
+   "plan": "l2",
+   "x": 519,
+   "y": 754
+  },
+  {
+   "name": "Heigan the Unclean",
+   "plan": "l1",
+   "x": 617,
+   "y": 685
+  },
+  {
+   "name": "Loatheb",
+   "plan": "l1",
+   "x": 786,
+   "y": 573
+  },
+  {
+   "name": "Instructor Razuvious",
+   "plan": "l2",
+   "x": 303,
+   "y": 687
+  },
+  {
+   "name": "Gothik the Harvester",
+   "plan": "l2",
+   "x": 462,
+   "y": 775
+  },
+  {
+   "name": "The Four Horsemen",
+   "plan": "l2",
+   "x": 221,
+   "y": 886
+  },
+  {
+   "name": "Patchwerk",
+   "plan": "l1",
+   "x": 374,
+   "y": 249
+  },
+  {
+   "name": "Grobbulus",
+   "plan": "l1",
+   "x": 418,
+   "y": 316
+  },
+  {
+   "name": "Gluth",
+   "plan": "l1",
+   "x": 328,
+   "y": 261
+  },
+  {
+   "name": "Thaddius",
+   "plan": "l1",
+   "x": 212,
+   "y": 89
+  },
+  {
+   "name": "Sapphiron",
+   "plan": "w2",
+   "x": 575,
+   "y": 746
+  },
+  {
+   "name": "Kel'Thuzad",
+   "plan": "w2",
+   "x": 362,
+   "y": 265
+  }
+ ]
+}
