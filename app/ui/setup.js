@@ -240,7 +240,7 @@ async function stepLink({ mine, title, body, foot }) {
     el(
       "div",
       "note",
-      "Linking turns on uploading of your finished play sessions to the website under your account. You can switch groups off in Settings > Website.",
+      "Linking turns on uploading of your finished play sessions to the website under your account. You can switch groups off in Settings > Scarletweb.io.",
     ),
   );
   const status = el("div", "status");

@@ -494,6 +494,41 @@ impl Session {
         Ok(())
     }
 
+    /// `DELETE /installs/me/link`: this install leaves its account. Uploaded data stays on the
+    /// account. Returns whether the server unlinked it.
+    pub fn unlink_account(&mut self) -> Result<bool> {
+        let r = self.api("DELETE", "/installs/me/link", None)?;
+        let unlinked = r
+            .json
+            .get("unlinked")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if unlinked {
+            self.state.characters.clear();
+            state::save(&self.out, &self.state)?;
+        }
+        Ok(unlinked)
+    }
+
+    /// `DELETE /upload/characters/{name}`: the server drops that character's uploads. Returns
+    /// whether it held the character, and the answer's `parts_removed` and `rows_removed`.
+    pub fn remove_character(&mut self, character: &str) -> Result<(bool, u64, u64)> {
+        let r = self.api(
+            "DELETE",
+            &format!("/upload/characters/{}", percent_encode(character)),
+            None,
+        )?;
+        self.state.characters.remove(character);
+        state::save(&self.out, &self.state)?;
+        let n = |k: &str| r.json.get(k).and_then(Value::as_u64).unwrap_or(0);
+        let removed = r
+            .json
+            .get("removed")
+            .and_then(Value::as_bool)
+            .unwrap_or_else(|| n("parts_removed") + n("rows_removed") > 0);
+        Ok((removed, n("parts_removed"), n("rows_removed")))
+    }
+
     /// `DELETE /upload`: everything this install's owner uploaded. Returns the answer's counts.
     pub fn delete_all(&mut self) -> Result<(u64, u64, u64)> {
         let r = self.api("DELETE", "/upload", None)?;
@@ -590,15 +625,7 @@ impl Session {
     /// `GET /installs/me/class-page/{character}`, as the server answered: the class page of one
     /// character of this install, or an empty list when the site has none for it.
     pub fn class_page(&mut self, character: &str) -> Result<Value> {
-        let name: String = character
-            .bytes()
-            .map(|b| match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                    (b as char).to_string()
-                }
-                _ => format!("%{b:02X}"),
-            })
-            .collect();
+        let name = percent_encode(character);
         Ok(self
             .api("GET", &format!("/installs/me/class-page/{name}"), None)?
             .json)
@@ -771,4 +798,15 @@ fn load_payloads_by_header(
             (name, events)
         })
         .collect())
+}
+
+fn percent_encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }

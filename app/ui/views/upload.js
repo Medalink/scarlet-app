@@ -1,7 +1,9 @@
-// Settings > Website: the master switch, the website address, one switch per sharing group and per
-// character, the account link and the removals. Off until the player turns it on.
+// Settings > Scarletweb.io: the master switch, the connection check, the account link, recent uploads,
+// one switch per character and per sharing group, and the removals. Off until the player turns it on.
+// #settings/website/log is the full searchable upload log.
 
-import { invoke, el, elText, bytes, num, displayName, makeSwitch, stamp } from "../lib.js";
+import { invoke, el, elText, esc, bytes, num, displayName, makeSwitch, stamp, highlight, tile, tiles, wireTips } from "../lib.js";
+import { exactStamp } from "../dates.js";
 
 // What each group holds (docs/DESIGN.md, Sharing groups). Labels come from the app.
 const HOLDS = {
@@ -27,22 +29,165 @@ const HOLDS = {
   counts: "Session totals The Fishing Log and ForeverFishing counted, the kills and quest experience of levels RXPGuides finished, the runs ForeverDungeonJournal closed and the boss kills NaowhForever keeps, added to your totals on the website without counting twice. Mastercraft's fishing, herb and ore totals are sent as a check and never added.",
 };
 
+const LOCK = `<svg class="web-lock" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`;
+const OPEN_LOCK = `<svg class="web-lock" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 7.5-1.9"/></svg>`;
+
 const sw = (label, on, locked) => makeSwitch(label, on, locked);
 
+const button = (cls, text, onClick) => {
+  const b = el("button", cls, esc(text));
+  b.type = "button";
+  if (onClick) b.onclick = onClick;
+  return b;
+};
+
+const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
+
+const kind = (e) => (e.error ? "failed" : e.parts > 0 ? "sent" : "checked");
+
+const summary = (e) => {
+  if (e.error) {
+    const text = `Failed: ${String(e.error).replace(/\.$/, "")}`;
+    return e.sent > 0 ? `${text} (${bytes(e.sent)} sent)` : text;
+  }
+  if (!e.parts) return "Up to date";
+  return `${plural(e.parts, "part", "parts")} · ${plural(e.sessions, "session", "sessions")}`;
+};
+
+const names = (e) => e.characters.map(displayName).join(", ");
+
+const tipText = (e) => {
+  const lines = [summary(e)];
+  if (e.characters.length) lines.push(names(e));
+  if (e.sent) lines.push(bytes(e.sent));
+  if (e.repeats) lines.push(`checked ${num(e.repeats + 1)} times`);
+  return `${exactStamp(e.at * 1000)}|${lines.join(" · ")}`;
+};
+
+const fraction = (e, peak) => (peak > 0 ? Math.max(0.04, e.sent / peak) : 0.04);
+
+const friendlyError = (c) => {
+  if (c.code === "install_revoked") return "Scarletweb.io no longer accepts this PC. Turn uploading off and on again to register it again.";
+  if (c.code === "clock_skew") return "This PC's clock is off by too much for Scarletweb.io. Set the time to update automatically, then check again.";
+  return c.message;
+};
+
+function openWeb(say) {
+  return button("btn", "Open on Scarletweb.io ↗", async () => {
+    try {
+      await invoke("open_web_upload_history");
+    } catch (e) {
+      say(String(e));
+    }
+  });
+}
+
+function runRow(e, peak, { query = "", exact = false } = {}) {
+  const k = kind(e);
+  const row = el("div", `web-run ${k}`);
+  row.append(el("span", "web-dot"));
+  const main = el("div", "web-run-main");
+  const who = el("div", "web-run-who");
+  for (const c of e.characters) {
+    const badge = el("span", "web-badge");
+    badge.innerHTML = query ? highlight(displayName(c), query) : esc(displayName(c));
+    who.append(badge);
+  }
+  const text = el("span", "web-run-text");
+  text.innerHTML = highlight(summary(e), query);
+  who.append(text);
+  if (e.repeats) who.append(elText("span", "web-pill", `×${num(e.repeats + 1)}`));
+  const bar = el("div", "web-fill");
+  bar.append(el("span"));
+  bar.firstChild.style.width = `${Math.round(fraction(e, peak) * 100)}%`;
+  if (k === "checked") bar.classList.add("quiet");
+  main.append(who, bar);
+  const side = el("div", "web-run-side");
+  side.append(elText("span", "web-bytes", e.sent ? bytes(e.sent) : "—"));
+  const when = stamp(e.at * 1000);
+  side.append(when);
+  if (exact) side.append(elText("span", "web-exact", exactStamp(e.at * 1000)));
+  row.append(main, side);
+  return row;
+}
+
+function chart(entries, peak) {
+  const box = el("div", "web-chart");
+  const runs = entries.slice(0, 20).reverse();
+  for (const e of runs) {
+    const k = kind(e);
+    const bar = el("span", `web-bar ${k}`);
+    bar.dataset.tip = tipText(e);
+    const h = k === "checked" ? 8 : Math.round(16 + fraction(e, peak) * 84);
+    bar.style.height = `${k === "failed" ? Math.max(h, 36) : h}%`;
+    box.append(bar);
+  }
+  return box;
+}
+
+function metrics(v) {
+  const newest = v.log[0];
+  const state = { sent: "Synced", checked: "Up to date", failed: "Failed" }[kind(newest)];
+  const last = tile("Last upload", "", [state]);
+  last.querySelector(".sc-num").append(stamp(newest.at * 1000));
+  const total = v.characters.reduce((n, c) => n + c.total_sent, 0);
+  const sessions = v.characters.reduce((n, c) => n + c.sessions, 0);
+  const sent = v.log.filter((e) => kind(e) === "sent").length;
+  const failed = v.log.filter((e) => kind(e) === "failed").length;
+  const grid = tiles(
+    [
+      last,
+      tile("Total uploaded", bytes(total), [`${plural(sessions, "session", "sessions")} synced`]),
+      tile("Recent activity", `${num(sent)} sent`, [failed ? `${plural(failed, "failure", "failures")}` : "No failures"]),
+    ],
+    3
+  );
+  grid.classList.add("web-metrics");
+  return grid;
+}
+
 export async function renderUpload(body) {
-  const box = el("div");
+  const box = el("div", "web");
   body.appendChild(box);
+  wireTips();
   let v = await invoke("upload_get");
   let asking = null; // a group just switched off that the player must answer for
   let confirming = false; // "Delete everything" waits for a second click
+  let unlinking = false;
+  let unlinkingChar = null;
+  let editingAddr = false;
   let linkAt = 0;
-  let linked = false;
+  let linked = v.linked;
+  let check = null;
+  let checkSeq = 0;
   let msg = { cls: "status", text: "" };
 
   const say = (text, err) => (msg = { cls: err ? "status err" : "status ok", text });
   const fail = (e) => say(String(e), true);
 
-  async function act(fn) {
+  async function vet() {
+    const mine = ++checkSeq;
+    check = null;
+    if (box.isConnected) draw();
+    let result;
+    try {
+      result = await invoke("upload_check");
+    } catch (e) {
+      result = { state: "error", server: v.server, encrypted: v.encrypted, code: null, message: String(e) };
+    }
+    if (mine !== checkSeq) return;
+    check = result;
+    if (check.state === "connected") linked = check.linked;
+    if (check.state === "off") linked = false;
+    if (!box.isConnected) return;
+    if (document.activeElement?.tagName === "INPUT" && box.contains(document.activeElement)) {
+      box.querySelector(".web-conn")?.replaceWith(connection());
+      return;
+    }
+    draw();
+  }
+
+  async function act(fn, { recheck = false } = {}) {
     msg = { cls: "status", text: "" };
     try {
       const r = await fn();
@@ -51,105 +196,242 @@ export async function renderUpload(body) {
       fail(e);
     }
     v = await invoke("upload_get");
+    if (recheck) return vet();
     draw();
   }
 
-  function draw() {
-    box.innerHTML = "";
-    const master = sw("Upload to the Scarlet website", v.enabled);
-    master.onclick = () => act(() => invoke("upload_set_enabled", { on: !v.enabled }));
-    const sentence = el("div", "note");
-    sentence.style.marginTop = "8px";
-    sentence.textContent =
-      "Sends your finished play sessions to the Scarlet website, minus the groups you switch off. Nothing is sent until you turn this on, and it never affects recording or this app.";
-    box.append(master, sentence);
+  function connection() {
+    const strip = el("div", "web-conn");
+    const state = check?.state ?? (v.enabled ? "checking" : "off");
+    const line = el("div", "web-conn-line");
+    const dot = el("span", `web-dot ${state === "connected" ? "ok" : state === "error" || state === "invalid_server" ? "bad" : state === "checking" ? "wait" : ""}`);
+    line.append(dot);
+    const text = el("span", "web-conn-text");
+    if (state === "checking") text.textContent = "Checking connection…";
+    else if (state === "off") text.textContent = "Uploading is off";
+    else if (state === "invalid_server") text.textContent = check.problem;
+    else if (state === "error") text.textContent = friendlyError(check);
+    else {
+      text.append(elText("strong", "", "Connected"));
+      text.append(` · ${num(check.latency_ms)} ms · ${linked ? "Linked to your account" : "Not linked"}`);
+    }
+    line.append(text);
+    if (state === "connected") line.append(button("linkbtn muted", "Check again", () => vet()));
+    if (state === "error") line.append(button("linkbtn muted", "Retry check", () => vet()));
+    strip.append(line);
 
-    const addr = el("div", "field");
-    addr.style.marginTop = "16px";
-    addr.innerHTML = `<label>Website address</label>`;
-    const addrIn = el("input");
-    addrIn.value = v.server;
-    addrIn.placeholder = "https://";
-    addrIn.onchange = () => act(() => invoke("upload_set_server", { server: addrIn.value }));
-    addr.appendChild(addrIn);
-    box.appendChild(addr);
+    if (!v.problem) {
+      const enc = el("div", `web-enc${v.encrypted ? "" : " warn"}`);
+      enc.innerHTML = v.encrypted ? LOCK : OPEN_LOCK;
+      enc.append(elText("strong", "", v.encrypted ? "Encrypted" : "Unencrypted local address"));
+      if (v.encrypted) {
+        const dest = v.server === "https://scarletweb.io" ? "Scarletweb.io" : "the website";
+        enc.append(elText("span", "", `Uploads are encrypted between this PC and ${dest}.`));
+      }
+      strip.append(enc);
+    }
+    return strip;
+  }
 
-    const bar = el("div");
-    bar.style.cssText = "display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;align-items:center";
-    const now = el("button", "btn primary", v.busy ? "Uploading…" : "Upload now");
-    now.type = "button";
+  function address() {
+    const row = el("div", "web-addr");
+    const open = editingAddr || Boolean(v.problem) || v.server !== "https://scarletweb.io";
+    row.append(elText("span", "web-addr-k", "Server"));
+    if (!open) {
+      row.append(elText("span", "web-addr-v", v.server), button("linkbtn muted", "Change", () => {
+        editingAddr = true;
+        draw();
+      }));
+      return row;
+    }
+    const input = el("input");
+    input.value = v.server;
+    input.placeholder = "https://";
+    input.setAttribute("aria-label", "Website address");
+    input.onchange = () => {
+      editingAddr = false;
+      act(() => invoke("upload_set_server", { server: input.value }), { recheck: true });
+    };
+    input.onkeydown = (e) => {
+      if (e.key === "Escape") {
+        editingAddr = false;
+        draw();
+      }
+    };
+    row.append(input);
+    if (editingAddr && !v.problem && v.server === "https://scarletweb.io") {
+      row.append(button("linkbtn muted", "Cancel", () => {
+        editingAddr = false;
+        draw();
+      }));
+    }
+    return row;
+  }
+
+  function hero() {
+    const h = el("div", "web-hero");
+    const top = el("div", "web-top");
+    const master = sw("Upload to Scarletweb.io", v.enabled);
+    master.onclick = () =>
+      act(() => invoke("upload_set_enabled", { on: !v.enabled }), { recheck: true });
+    const actions = el("div", "web-actions");
+    const now = button("btn primary", v.busy ? "Uploading…" : "Upload now", () => act(() => invoke("upload_now")));
     now.disabled = v.busy || !v.enabled;
-    now.onclick = () => act(() => invoke("upload_now"));
-    const link = el("button", "btn", linked ? "Linked to your account" : "Link to my account");
-    link.type = "button";
-    link.disabled = !v.enabled || linked;
-    link.onclick = () =>
-      act(async () => {
-        const r = await invoke("upload_link");
-        linked = r.linked;
-        linkAt = Date.now();
-        return null;
+    actions.append(now);
+    if (linked) {
+      actions.append(elText("span", "web-linked", "Linked"));
+      const un = button("btn", "Unlink account", () => {
+        unlinking = true;
+        draw();
       });
-    bar.append(now, link);
-    box.appendChild(bar);
+      un.disabled = !v.enabled || v.busy;
+      actions.append(un);
+    } else {
+      const link = button("btn", "Link to my account", () =>
+        act(async () => {
+          const r = await invoke("upload_link");
+          linked = r.linked;
+          linkAt = Date.now();
+          return null;
+        })
+      );
+      link.disabled = !v.enabled;
+      actions.append(link);
+    }
+    top.append(master, actions);
+    h.append(top);
+
+    if (unlinking && linked) {
+      const bar = el("div", "web-confirm");
+      const confirmUnlink = button("btn danger", "Unlink this PC", () => {
+        unlinking = false;
+        act(async () => {
+          const reply = await invoke("upload_unlink_account");
+          linked = false;
+          return reply;
+        }, { recheck: true });
+      });
+      confirmUnlink.disabled = v.busy;
+      bar.append(
+        elText("span", "", "Unlink this PC from your Scarletweb.io account and turn uploading off? Data already uploaded stays on your account."),
+        confirmUnlink,
+        button("linkbtn", "Cancel", () => {
+          unlinking = false;
+          draw();
+        })
+      );
+      h.append(bar);
+    }
+
+    h.append(connection(), address());
 
     const linkCode = v.link_code && Date.now() - linkAt < 10 * 60 * 1000 ? v.link_code : "";
     if (linkCode && !linked) {
       const card = el("div", "linkcode");
       const code = elText("div", "code", linkCode);
-      const copy = el("button", "btn", "Copy");
-      copy.type = "button";
-      copy.onclick = async () => {
+      const copy = button("btn", "Copy", async () => {
         try {
           await navigator.clipboard.writeText(linkCode);
           copy.textContent = "Copied";
         } catch {
           copy.textContent = "Select and copy";
         }
-      };
+      });
       const row = el("div", "row");
       row.append(code, copy);
       card.append(el("div", "lab", "Code"), row, el("div", "note", "Type it on the page that opened in your browser."));
-      box.appendChild(card);
+      h.append(card);
     }
 
     const st = el("div", msg.cls, "");
     st.textContent = msg.text || v.error || v.note || "";
     if (!msg.text && v.error) st.className = "status err";
-    box.appendChild(st);
+    h.append(st);
+    return h;
+  }
 
-    box.appendChild(el("h3", "section-title", "Recent uploads"));
-    const log = el("div", "uplog");
-    if (!v.log.length) log.appendChild(el("div", "note", "Nothing uploaded from this PC yet."));
-    for (const e of v.log) {
-      const row = el("div", "kv");
-      const k = el("div", "k");
-      k.append(stamp(e.at * 1000));
-      const val = el("div", "v");
-      let text;
-      if (e.error) {
-        text = `Failed: ${String(e.error).replace(/\.$/, "")}`;
-        if (e.sent > 0) text += ` (${bytes(e.sent)})`;
-      } else {
-        text = !e.parts
-          ? "Nothing new"
-          : `Sent ${num(e.parts)} ${e.parts === 1 ? "part" : "parts"} of ${num(e.sessions)} ${e.sessions === 1 ? "session" : "sessions"} for ${e.characters.map(displayName).join(", ")}`;
-        text += `. ${bytes(e.sent)}`;
-      }
-      if (e.repeats) text += `, checked ${num(e.repeats + 1)} times`;
-      val.textContent = text + ".";
-      if (e.error) val.classList.add("err");
-      row.append(k, val);
-      log.appendChild(row);
+  function uploads() {
+    const sec = el("div", "web-uploads");
+    const head = el("div", "web-head");
+    head.append(el("h3", "section-title", "Recent uploads"));
+    const links = el("div", "web-head-links");
+    if (v.log_total > 0) {
+      links.append(button("linkbtn", `Full searchable log (${num(v.log_total)}) →`, () => (location.hash = "settings/website/log")));
     }
-    box.appendChild(log);
+    if (linked) links.append(openWeb((t) => { say(t, true); draw(); }));
+    head.append(links);
+    sec.append(head);
 
-    box.appendChild(el("h3", "section-title", "What you share"));
-    const gl = el("div");
-    gl.style.marginTop = "12px";
+    if (!v.log.length) {
+      sec.append(el("div", "note", "Nothing uploaded from this PC yet."));
+      return sec;
+    }
+    const peak = Math.max(0, ...v.log.map((e) => e.sent));
+    sec.append(metrics(v), chart(v.log, peak));
+    const feed = el("div", "web-feed");
+    for (const e of v.log.slice(0, 5)) feed.append(runRow(e, peak));
+    sec.append(feed);
+    if (v.log_total > 5) {
+      sec.append(button("linkbtn", `View all ${num(v.log_total)} entries in searchable log →`, () => (location.hash = "settings/website/log")));
+    }
+    return sec;
+  }
+
+  function characters() {
+    const sec = el("div", "web-chars-box");
+    sec.append(el("h3", "section-title", "Characters"));
+    const list = el("div", "web-chars");
+    for (const c of v.characters) {
+      const row = el("div", "web-char");
+      const main = el("div", "web-char-main");
+      const s = sw(displayName(c.name), c.on);
+      s.onclick = () => act(() => invoke("upload_set_character", { name: c.name, on: !c.on }));
+      const line = el("div", "note");
+      if (c.last_sync) line.append(stamp(c.last_sync * 1000, "Last upload "), ` · ${plural(c.sessions, "session", "sessions")} · ${bytes(c.total_sent)} total`);
+      else line.textContent = "Not uploaded yet";
+      main.append(s, line);
+      const side = el("div", "web-char-side");
+      const state = !c.last_sync && !c.parts ? "Not uploaded" : c.on ? "Synced" : "Paused";
+      side.append(elText("span", `web-state ${state === "Synced" ? "ok" : ""}`, state));
+      const held = c.last_sync > 0 || c.parts > 0 || c.sessions > 0;
+      if (held) {
+        const unChar = button("linkbtn muted", "Unlink", () => {
+          unlinkingChar = c.name;
+          draw();
+        });
+        unChar.disabled = v.busy || Boolean(v.problem);
+        side.append(unChar);
+      }
+      row.append(main, side);
+      if (unlinkingChar === c.name) {
+        const bar = el("div", "web-confirm");
+        const confirmChar = button("btn danger", "Unlink character", () => {
+          unlinkingChar = null;
+          act(() => invoke("upload_unlink_character", { name: c.name }));
+        });
+        confirmChar.disabled = v.busy || Boolean(v.problem);
+        bar.append(
+          elText("span", "", `Remove ${displayName(c.name)} from Scarletweb.io and turn off uploading for it? Your data in this app stays.`),
+          confirmChar,
+          button("linkbtn", "Cancel", () => {
+            unlinkingChar = null;
+            draw();
+          })
+        );
+        row.append(bar);
+      }
+      list.append(row);
+    }
+    sec.append(list);
+    return sec;
+  }
+
+  function groups() {
+    const sec = el("div");
+    sec.append(el("h3", "section-title", "What you share"));
+    const grid = el("div", "web-groups");
     for (const g of v.groups) {
-      const row = el("div");
-      row.style.marginBottom = "12px";
+      const row = el("div", "web-group");
       const locked = !g.switchable;
       const s = sw(g.label, locked ? true : g.on, locked);
       if (!locked) {
@@ -158,101 +440,63 @@ export async function renderUpload(body) {
           act(() => invoke("upload_set_group", { key: g.key, on: !g.on }));
         };
       }
-      const line = el("div", "note");
-      line.style.marginTop = "2px";
-      line.style.marginLeft = "41px";
-      line.textContent = HOLDS[g.key] || "";
-      row.append(s, line);
+      row.append(s, elText("div", "note", HOLDS[g.key] || ""));
       if (asking === g.key && !g.on) {
-        const q = el("div", "note");
-        q.style.marginLeft = "41px";
-        q.style.marginTop = "6px";
+        const q = el("div", "note web-ask");
         q.append(`Keep what the website holds for ${g.label}, or remove it? `);
-        const keep = el("button", "linkbtn", "Keep");
-        keep.type = "button";
-        keep.style.marginTop = "0";
-        keep.onclick = () => {
-          asking = null;
+        q.append(
+          button("linkbtn", "Keep", () => {
+            asking = null;
+            draw();
+          }),
+          button("linkbtn", "Remove", () => {
+            const key = g.key;
+            asking = null;
+            act(() => invoke("upload_remove_group", { key }));
+          })
+        );
+        row.append(q);
+      }
+      grid.append(row);
+    }
+    sec.append(grid);
+    return sec;
+  }
+
+  function danger() {
+    const zone = el("div", "web-danger");
+    if (confirming) {
+      zone.append(
+        button("btn danger", "Delete from the website", () => {
+          confirming = false;
+          act(() => invoke("upload_delete_all"));
+        }),
+        button("linkbtn", "Cancel", () => {
+          confirming = false;
           draw();
-        };
-        const rm = el("button", "linkbtn", "Remove");
-        rm.type = "button";
-        rm.style.marginTop = "0";
-        rm.style.marginLeft = "12px";
-        rm.onclick = () => {
-          const key = g.key;
-          asking = null;
-          act(() => invoke("upload_remove_group", { key }));
-        };
-        q.append(keep, rm);
-        row.appendChild(q);
-      }
-      gl.appendChild(row);
-    }
-    box.appendChild(gl);
-
-    if (v.characters.length) {
-      box.appendChild(el("h3", "section-title", "Characters"));
-      const cl = el("div");
-      cl.style.marginTop = "12px";
-      for (const c of v.characters) {
-        const row = el("div");
-        row.style.marginBottom = "12px";
-        const s = sw(displayName(c.name), c.on);
-        s.onclick = () => act(() => invoke("upload_set_character", { name: c.name, on: !c.on }));
-        const line = el("div", "note");
-        line.style.marginTop = "2px";
-        line.style.marginLeft = "41px";
-        if (c.last_sync) line.append(stamp(c.last_sync * 1000, "Last upload "), `. ${num(c.sessions)} ${c.sessions === 1 ? "session" : "sessions"}. ${bytes(c.last_sent)} sent in the last sync, ${bytes(c.total_sent)} in all.`);
-        else line.textContent = "Not uploaded yet.";
-        row.append(s, line);
-        cl.appendChild(row);
-      }
-      box.appendChild(cl);
-    }
-
-    const danger = el("div");
-    danger.style.cssText = "display:flex;gap:10px;flex-wrap:wrap;margin-top:20px;align-items:center";
-    if (confirming) {
-      const del = el("button", "btn danger", "Delete from the website");
-      del.type = "button";
-      del.onclick = () => {
-        confirming = false;
-        act(() => invoke("upload_delete_all"));
-      };
-      const cancel = el("button", "linkbtn", "Cancel");
-      cancel.type = "button";
-      cancel.style.marginTop = "0";
-      cancel.onclick = () => {
-        confirming = false;
-        draw();
-      };
-      danger.append(del, cancel);
-    } else {
-      const all = el("button", "btn danger", "Delete everything I uploaded");
-      all.type = "button";
-      all.onclick = () => {
-        confirming = true;
-        draw();
-      };
-      danger.appendChild(all);
-    }
-    box.appendChild(danger);
-    if (confirming) {
-      box.appendChild(
+        }),
         el("div", "note", "This deletes all uploaded sessions and characters from the website. Your data in this app stays.")
       );
+    } else {
+      zone.append(
+        button("btn danger", "Delete everything I uploaded", () => {
+          confirming = true;
+          draw();
+        })
+      );
     }
+    return zone;
+  }
+
+  function draw() {
+    box.innerHTML = "";
+    box.append(hero(), uploads());
+    if (v.characters.length) box.append(characters());
+    box.append(groups(), danger());
   }
 
   draw();
-  try {
-    linked = await invoke("upload_linked");
-    if (!box.isConnected) return;
-    if (document.activeElement?.tagName !== "INPUT" || !box.contains(document.activeElement)) draw();
-  } catch {
-    /* the link state is a convenience; the button still works */
-  }
+  vet();
   // While an upload runs, follow it until it ends; while a code is shown, notice when it is confirmed.
   const timer = setInterval(async () => {
     if (!box.isConnected) return clearInterval(timer);
@@ -274,4 +518,81 @@ export async function renderUpload(body) {
     if (!box.isConnected) return clearInterval(timer);
     draw();
   }, 1500);
+}
+
+export async function renderUploadLog(body) {
+  const box = el("div", "web web-logview");
+  body.appendChild(box);
+  wireTips();
+  const [all, v] = await Promise.all([invoke("upload_log"), invoke("upload_get")]);
+  const linked = v.enabled && v.linked;
+  const f = { q: "", status: "all", who: "" };
+  const peak = Math.max(0, ...all.map((e) => e.sent));
+  const people = [...new Set(all.flatMap((e) => e.characters))].sort();
+  const counts = { all: all.length, sent: 0, checked: 0, failed: 0 };
+  for (const e of all) counts[kind(e)] += 1;
+  const labels = [["all", "All"], ["sent", "Sent"], ["checked", "Up to date"], ["failed", "Failed"]];
+
+  const head = el("div", "web-head");
+  const left = el("div", "web-log-title");
+  left.append(button("linkbtn", "← Back to Scarletweb.io", () => (location.hash = "settings/website")), el("h3", "section-title", "Upload log"));
+  const right = el("div", "web-head-links");
+  const status = el("div", "status");
+  if (linked) right.append(openWeb((t) => (status.textContent = t)));
+  head.append(left, right);
+
+  const bar = el("div", "web-filter");
+  const q = el("input");
+  q.type = "search";
+  q.placeholder = "Search characters, errors, sizes…";
+  q.setAttribute("aria-label", "Search the upload log");
+  const chips = el("div", "web-chips");
+  const pick = el("select");
+  pick.setAttribute("aria-label", "Character");
+  pick.append(new Option("All characters", ""));
+  for (const p of people) pick.append(new Option(displayName(p), p));
+  const reset = button("btn", "Reset", () => {
+    f.q = "";
+    f.status = "all";
+    f.who = "";
+    q.value = "";
+    pick.value = "";
+    paint();
+  });
+  bar.append(q, chips, pick, reset);
+
+  const line = el("div", "note web-summary");
+  const list = el("div", "web-feed web-loglist");
+  box.append(head, bar, status, line, list);
+
+  const haystack = (e) => [summary(e), names(e), e.characters.join(" "), bytes(e.sent), String(e.sent), exactStamp(e.at * 1000)].join(" ").toLowerCase();
+
+  function paint() {
+    chips.replaceChildren(
+      ...labels.map(([key, label]) => {
+        const c = el("button", `chip${f.status === key ? " active" : ""}`, `${esc(label)}<span class="n">${num(counts[key])}</span>`);
+        c.type = "button";
+        c.onclick = () => {
+          f.status = key;
+          paint();
+        };
+        return c;
+      })
+    );
+    const term = f.q.trim().toLowerCase();
+    const rows = all.filter((e) => (f.status === "all" || kind(e) === f.status) && (!f.who || e.characters.includes(f.who)) && (!term || haystack(e).includes(term)));
+    const sent = rows.filter((e) => kind(e) === "sent").length;
+    line.textContent = `Showing ${num(rows.length)} of ${num(all.length)} runs · ${num(sent)} sent`;
+    list.replaceChildren(...(rows.length ? rows.map((e) => runRow(e, peak, { query: f.q, exact: true })) : [el("div", "note", all.length ? "No runs match." : "Nothing uploaded from this PC yet.")]));
+  }
+
+  q.oninput = () => {
+    f.q = q.value;
+    paint();
+  };
+  pick.onchange = () => {
+    f.who = pick.value;
+    paint();
+  };
+  paint();
 }

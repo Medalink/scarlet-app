@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::AppHandle;
 
 static OPEN_LOCK: Mutex<()> = Mutex::new(());
@@ -81,6 +81,38 @@ pub struct UploadView {
     note: Option<String>,
     /// The last uploads, newest first.
     log: Vec<ustate::LogEntry>,
+    log_total: usize,
+    encrypted: bool,
+    linked: bool,
+}
+
+/// What the connection check found, for the strip at the top of Settings > Scarletweb.io.
+#[derive(Serialize, Clone)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ConnectionStatus {
+    Off {
+        server: String,
+        encrypted: bool,
+    },
+    InvalidServer {
+        server: String,
+        problem: String,
+    },
+    Connected {
+        server: String,
+        encrypted: bool,
+        linked: bool,
+        characters: u64,
+        latency_ms: u64,
+        checked_at: u64,
+    },
+    Error {
+        server: String,
+        encrypted: bool,
+        code: Option<String>,
+        message: String,
+        checked_at: u64,
+    },
 }
 
 static LINK_CODE: Mutex<Option<String>> = Mutex::new(None);
@@ -131,6 +163,10 @@ fn use_site_cache(s: &Settings, on: bool) {
     }
 }
 
+fn is_encrypted(server: &str) -> bool {
+    config::site(server).starts_with("https://")
+}
+
 fn view() -> UploadView {
     let s = settings::load();
     let cfg = s.upload.clone();
@@ -161,6 +197,9 @@ fn view() -> UploadView {
         })
         .collect();
     UploadView {
+        encrypted: is_encrypted(&cfg.server),
+        linked: cfg.enabled && LINKED.load(Ordering::Relaxed),
+        log_total: st.log.len(),
         enabled: cfg.enabled,
         problem: cfg.server_problem(),
         server: cfg.server,
@@ -547,6 +586,161 @@ pub async fn upload_linked() -> Result<bool, String> {
             publish_web(&s);
         }
         Ok(linked)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn upload_check() -> ConnectionStatus {
+    blocking(|| {
+        let s = settings::load();
+        let cfg = &s.upload;
+        let server = config::site(&cfg.server);
+        let encrypted = is_encrypted(&cfg.server);
+        if !cfg.enabled {
+            return ConnectionStatus::Off { server, encrypted };
+        }
+        if let Some(problem) = cfg.server_problem() {
+            return ConnectionStatus::InvalidServer { server, problem };
+        }
+        let began = Instant::now();
+        let me = open_session_locked(cfg, &s.data, keys::system_store().as_ref(), true)
+            .and_then(|sess| sess.ok_or_else(|| scarlet::upload::Error::local("no install key")))
+            .and_then(|mut sess| sess.me());
+        match me {
+            Ok(me) => {
+                let latency_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+                if set_linked(me.linked) {
+                    publish_web(&s);
+                }
+                ConnectionStatus::Connected {
+                    server,
+                    encrypted,
+                    linked: me.linked,
+                    characters: me.characters,
+                    latency_ms,
+                    checked_at: ustate::now(),
+                }
+            }
+            Err(e) => ConnectionStatus::Error {
+                server,
+                encrypted,
+                code: e.code().map(str::to_string),
+                message: e.to_string(),
+                checked_at: ustate::now(),
+            },
+        }
+    })
+    .await
+}
+
+struct BusyGuard(Option<AppHandle>);
+
+impl BusyGuard {
+    fn try_lock(app: Option<AppHandle>) -> Result<Self, String> {
+        if BUSY.swap(true, Ordering::AcqRel) {
+            return Err("Wait for the current upload to finish first.".into());
+        }
+        Ok(Self(app))
+    }
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        let pending = PENDING.swap(false, Ordering::AcqRel);
+        BUSY.store(false, Ordering::Release);
+        if pending && let Some(app) = self.0.as_ref() {
+            start_if_on(app);
+        }
+    }
+}
+
+/// This PC leaves its Scarletweb.io account and turns uploading off. What was uploaded stays on the account.
+#[tauri::command]
+pub async fn upload_unlink_account(app: AppHandle) -> Result<String, String> {
+    blocking(move || {
+        let _busy = BusyGuard::try_lock(Some(app.clone()))?;
+        let s = settings::load();
+        let unlinked =
+            match open_session_locked(&s.upload, &s.data, keys::system_store().as_ref(), false)
+                .map_err(|e| e.to_string())?
+            {
+                Some(mut sess) => sess.unlink_account().map_err(|e| e.to_string())?,
+                None => false,
+            };
+        set_linked(false);
+        if let Ok(mut c) = LINK_CODE.lock() {
+            *c = None;
+        }
+        let cur = change(&app, |c| c.enabled = false)?;
+        publish_web(&cur);
+        Ok(if unlinked {
+            "Unlinked this PC from your Scarletweb.io account and turned uploading off. Data already uploaded stays on your account."
+        } else {
+            "This PC is not linked to an account. Uploading is now off."
+        }
+        .into())
+    })
+    .await
+}
+
+/// Removes one character's uploads from Scarletweb.io and turns uploading off for it.
+#[tauri::command]
+pub async fn upload_unlink_character(app: AppHandle, name: String) -> Result<String, String> {
+    blocking(move || {
+        let _busy = BusyGuard::try_lock(Some(app.clone()))?;
+        let s = settings::load();
+        let shown = name.replacen('-', " ", 1);
+        let held =
+            match open_session_locked(&s.upload, &s.data, keys::system_store().as_ref(), false)
+                .map_err(|e| e.to_string())?
+            {
+                Some(mut sess) => Some(sess.remove_character(&name).map_err(|e| e.to_string())?),
+                None => {
+                    let mut st = ustate::load(&s.data);
+                    if st.characters.remove(&name).is_some() {
+                        ustate::save(&s.data, &st).map_err(|e| e.to_string())?;
+                    }
+                    None
+                }
+            };
+        let cur = change(&app, |c| {
+            c.characters.insert(name.clone(), false);
+        })?;
+        publish_web(&cur);
+        Ok(match held {
+            Some((true, parts, rows)) => format!(
+                "Removed {shown} from Scarletweb.io ({parts} {} and {rows} {}). Uploading is off for {shown}.",
+                if parts == 1 { "part" } else { "parts" },
+                if rows == 1 { "row" } else { "rows" },
+            ),
+            _ => format!("Scarletweb.io held nothing for {shown}. Uploading is off for {shown}."),
+        })
+    })
+    .await
+}
+
+/// Every upload run kept, newest first.
+#[tauri::command]
+pub async fn upload_log() -> Vec<ustate::LogEntry> {
+    blocking(|| {
+        let s = settings::load();
+        ustate::load(&s.data).log.into_iter().rev().collect()
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn open_web_upload_history() -> Result<(), String> {
+    blocking(|| {
+        let s = settings::load();
+        if let Some(p) = s.upload.server_problem() {
+            return Err(p);
+        }
+        open_url(&format!(
+            "{}/account/storage/history",
+            config::site(&s.upload.server)
+        ))
     })
     .await
 }

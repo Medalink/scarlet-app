@@ -245,6 +245,8 @@ const listenUploads = ({ market = null, intel = null, itemIcons = null, scannedA
     const storedTexts = new Set();
     const priceCalls = [];
     const iconCalls = [];
+    const calls = [];
+    const account = { linked: true, held: new Set() };
     const keys = new Map();
     const bodyOf = (request) =>
       new Promise((done) => {
@@ -280,11 +282,21 @@ const listenUploads = ({ market = null, intel = null, itemIcons = null, scannedA
       };
       const url = new URL(request.url, "http://stand-in");
       const route = url.pathname.replace("/api/v1", "");
+      calls.push({ method: request.method, route });
       if (route === "/installs") {
         keys.set("e2e-install", Buffer.from(JSON.parse(body.toString()).public_key ?? "", "base64"));
         return reply({ install: { id: "e2e-install" } });
       }
-      if (route === "/installs/me") return reply({ linked: true, characters: 1 });
+      if (route === "/installs/me") return reply({ linked: account.linked, characters: 1 });
+      if (request.method === "DELETE" && route === "/installs/me/link") {
+        const was = account.linked;
+        account.linked = false;
+        return reply({ unlinked: was });
+      }
+      if (request.method === "DELETE" && route.startsWith("/upload/characters/")) {
+        account.held.delete(decodeURIComponent(route.slice("/upload/characters/".length)));
+        return reply({ removed: true, parts_removed: 4, rows_removed: 2 });
+      }
       if (market && route.startsWith("/installs/me/item-values")) {
         const signed = signedOk(request, body, url);
         priceCalls.push({ route, query: url.search, signed });
@@ -338,7 +350,16 @@ const listenUploads = ({ market = null, intel = null, itemIcons = null, scannedA
         }
         return reply(answerWith);
       }
-      if (route === "/upload/sync") return reply({ match: false });
+      if (route === "/upload/sync") {
+        const syncBody = JSON.parse(body.toString());
+        if (account.linked) account.held.add(syncBody.character);
+        else if (account.held.has(syncBody.character)) {
+          answer.statusCode = 409;
+          answer.setHeader("Content-Type", "application/json");
+          return answer.end(JSON.stringify({ error: { code: "name_held", message: "Another install holds this character name.", character: syncBody.character } }));
+        }
+        return reply({ match: false });
+      }
       if (route === "/upload/manifest") return reply({ need: JSON.parse(zlib.zstdDecompressSync(body).toString()).parts.map((part) => part.id) });
       if (route === "/upload/parts") {
         const raw = zlib.zstdDecompressSync(body);
@@ -365,7 +386,7 @@ const listenUploads = ({ market = null, intel = null, itemIcons = null, scannedA
       answer.statusCode = 404;
       return answer.end("{}");
     });
-    server.listen(0, "127.0.0.1", () => resolve({ server, parts, storedStream, priceCalls, iconCalls, intel, url: `http://127.0.0.1:${server.address().port}` }));
+    server.listen(0, "127.0.0.1", () => resolve({ server, parts, storedStream, priceCalls, iconCalls, calls, account, intel, url: `http://127.0.0.1:${server.address().port}` }));
   });
 
 const intelAnswers = () => ({
@@ -5856,6 +5877,116 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the Scarletweb.io tab vets the connection once, shows it encrypted, draws recent uploads, opens the searchable log and unlinks a character and the account",
+    async run(ctx) {
+      const s = ctx.site.webtab;
+      const credential = `Scarlet e2e webtab ${process.pid}`;
+      const settingsFile = path.join(s.home, "settings.json");
+      const who = gatherer(ctx.now).name;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeGatherer(s.wow, ctx.now);
+      expectEqual("exporting the gatherer fixture", exportSite(ctx, s).code, 0);
+      const uploads = await listenUploads();
+      const at = Math.floor(ctx.now / 1000);
+      const run = (ago, extra) => ({ at: at - ago * 86_400, parts: 0, sessions: 0, sent: 0, characters: [], repeats: 0, ...extra });
+      fs.writeFileSync(
+        path.join(s.out, "upload-state.json"),
+        JSON.stringify({
+          v: 1,
+          installs: {},
+          characters: {},
+          log: [
+            run(7, { parts: 20, sessions: 4, sent: 30_000, characters: ["Name-Surname"] }),
+            run(6, { error: "The Scarletweb.io server did not answer." }),
+            run(5, { sent: 800, repeats: 3 }),
+            run(4, { parts: 8, sessions: 2, sent: 12_000, characters: ["Name-Surname"] }),
+            run(3, { parts: 2, sessions: 1, sent: 2_048, characters: ["Name-Surname"] }),
+            run(2, { sent: 400 }),
+          ],
+        }),
+      );
+      fs.writeFileSync(settingsFile, JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true, env: { SCARLET_UPLOAD_CRED: credential } }).catch((error) => {
+        uploads.server.close();
+        throw error;
+      });
+      const click = (label, within = "#body") => app.evaluate(`[...document.querySelectorAll(${js(`${within} button`)})].find((b) => b.textContent.trim() === ${js(label)}).click()`);
+      const has = (label, within = "#body") => `[...document.querySelectorAll(${js(`${within} button`)})].some((b) => b.textContent.trim() === ${js(label)})`;
+      try {
+        await booted(app);
+        await app.evaluate(`location.hash = "settings/website"`);
+        await app.until(`/Uploading is off/.test(${BODY}) && /Uploads are encrypted between this PC and Scarletweb\\.io\\./.test(${BODY})`, "the off state with the encrypted line");
+        expectEqual("the tab names", await app.evaluate(`[...document.querySelectorAll("#viewtabs a")].map((a) => a.textContent).includes("Scarletweb.io")`), true);
+        expectEqual("the page names the encryption plainly", await app.evaluate(`/E2EE|Ed25519|TLS/.test(${BODY})`), false);
+        expectEqual("requests made while uploading is off", uploads.calls, []);
+
+        await click("Change");
+        await app.evaluate(`(() => { const i = document.querySelector("#body .web-addr input"); i.value = ${js(uploads.url)}; i.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+        await app.until(`document.querySelector("#body .web-addr input")?.value === ${js(uploads.url)}`, "the new address");
+        await app.evaluate(`document.querySelector("#body .switch").click()`);
+        await app.until(`/Connected/.test(${BODY}) && /\\d+ ms/.test(${BODY}) && /Linked to your account/.test(${BODY})`, "the connection check says connected and linked", 30000);
+        await app.until(`/Unencrypted local address/.test(${BODY})`, "a local address is not called encrypted");
+        await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${js(who)} && c.last_sync > 0))()`, "the character is uploaded", 30000);
+        await app.until(`(async () => !(await (await import("/bridge.js")).invoke("upload_get")).busy)()`, "the upload ends", 30000);
+
+        await app.evaluate(`location.hash = "settings"`);
+        await app.until(`document.querySelector("#viewtabs a[aria-current='page']")?.dataset.tab === "settings"`, "the General tab");
+        await app.evaluate(`location.hash = "settings/website"`);
+        await app.until(`/Connected/.test(${BODY}) && /Recent uploads/.test(${BODY})`, "the tab drawn again");
+        const meCalls = () => uploads.calls.filter((c) => c.method === "GET" && c.route === "/installs/me").length;
+        const before = meCalls();
+        await sleep(3500);
+        expectEqual("connection checks while the tab sits open", meCalls() - before, 0);
+
+        const shape = await app.evaluate(`({ tiles: document.querySelectorAll("#body .web-metrics .sc-tile").length, bars: document.querySelectorAll("#body .web-chart .web-bar").length, tips: [...document.querySelectorAll("#body .web-bar")].every((b) => b.dataset.tip.includes("|")), feed: document.querySelectorAll("#body .web-feed .web-run").length })`);
+        expectEqual("the summary tiles, chart bars with tips and feed rows", [shape.tiles, shape.bars >= 6, shape.tips, shape.feed], [3, true, true, 5]);
+        expectMatch("the link to the full log", await app.evaluate(BODY), /Full searchable log \(\d+\) →/);
+        expectMatch("the footer link to the full log", await app.evaluate(BODY), /View all \d+ entries in searchable log →/);
+
+        await click("View all " + (await app.evaluate(`/View all (\\d+) entries/.exec(${BODY})[1]`)) + " entries in searchable log →");
+        await app.until(`location.hash === "#settings/website/log" && /Upload log/.test(${BODY}) && /Showing \\d+ of \\d+ runs/.test(${BODY})`, "the full log");
+        await app.until(`document.querySelector("#viewtabs a[aria-current='page']")?.dataset.tab === "settings/website"`, "the Scarletweb.io tab stays current on the log");
+        const total = Number(await app.evaluate(`/Showing \\d+ of (\\d+) runs/.exec(${BODY})[1]`));
+        expectEqual("runs in the log", total >= 7, true);
+        await app.evaluate(`(() => { const i = document.querySelector("#body .web-filter input"); i.value = "did not answer"; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+        await app.until(`/Showing 1 of ${total} runs · 0 sent/.test(${BODY})`, "the search narrows the log to the failed run");
+        await click("Reset");
+        await app.evaluate(`[...document.querySelectorAll("#body .web-chips .chip")].find((c) => c.textContent.startsWith("Failed")).click()`);
+        await app.until(`/Showing 1 of ${total} runs/.test(${BODY})`, "the Failed chip shows one run");
+        await app.evaluate(`[...document.querySelectorAll("#body .web-chips .chip")].find((c) => c.textContent.startsWith("Sent")).click()`);
+        await app.until(`document.querySelectorAll("#body .web-loglist .web-run.sent").length >= 3 && document.querySelectorAll("#body .web-loglist .web-run.failed").length === 0`, "the Sent chip shows only sent runs");
+
+        await app.evaluate(`location.hash = "settings/website"`);
+        await app.until(`/Characters/.test(${BODY}) && ${has("Unlink")}`, "the character list with Unlink");
+        await app.evaluate(`[...document.querySelectorAll("#body .web-char")].find((r) => r.innerText.includes(${js(who.replace("-", " "))})).querySelector(".linkbtn").click()`);
+        await app.until(`/Remove .* from Scarletweb\\.io and turn off uploading for it\\? Your data in this app stays\\./.test(${BODY})`, "the character unlink question");
+        await click("Unlink character");
+        await app.until(`/Removed .* from Scarletweb\\.io/.test(${BODY})`, "the character unlink result");
+        expectEqual("the character removal request", uploads.calls.filter((c) => c.method === "DELETE" && c.route.startsWith("/upload/characters/")).map((c) => c.route), [`/upload/characters/${who}`]);
+        expectEqual("uploading for the character in settings.json", JSON.parse(read(settingsFile)).upload.characters[who], false);
+        expectEqual("the character's switch", await app.evaluate(`[...document.querySelectorAll("#body .web-char .switch")].find((s) => s.textContent.includes(${js(who.replace("-", " "))})).getAttribute("aria-checked")`), "false");
+
+        await click("Unlink account");
+        await app.until(`/Unlink this PC from your Scarletweb\\.io account and turn uploading off\\? Data already uploaded stays on your account\\./.test(${BODY})`, "the account unlink question");
+        const syncsBeforeUnlink = uploads.calls.filter((c) => c.route === "/upload/sync").length;
+        await click("Unlink this PC");
+        await app.until(`${has("Link to my account")} && /Uploading is off/.test(${BODY})`, "the account is unlinked and uploading is turned off", 30000);
+        expectEqual("uploading in settings.json after account unlink", JSON.parse(read(settingsFile)).upload.enabled, false);
+        expectEqual("the account unlink requests", uploads.calls.filter((c) => c.method === "DELETE" && c.route === "/installs/me/link").length, 1);
+        expectEqual("no upload sync fired after account unlink", uploads.calls.filter((c) => c.route === "/upload/sync").length, syncsBeforeUnlink);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+        await new Promise((done) => {
+          const child = spawn(ctx.cli, ["upload", "forget-identity", "--out", s.out, "--settings", settingsFile], { env: { ...process.env, SCARLET_UPLOAD_CRED: credential }, timeout: 60_000, windowsHide: true });
+          child.on("close", done);
+        });
+        uploads.server.close();
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "a setting survives",
     async run(ctx) {
       const app = running(ctx);
@@ -7487,7 +7618,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), addon: site(path.join(dir, "addon")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), strangers: site(path.join(dir, "strangers")), cached: site(path.join(dir, "cached")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), plans: site(path.join(dir, "plans")), combat: site(path.join(dir, "combat")), combatCopy: site(path.join(dir, "combatcopy")), combatUp: site(path.join(dir, "combatup")), fights: site(path.join(dir, "fights")), rulesCold: site(path.join(dir, "rulescold")), rulesHeld: site(path.join(dir, "rulesheld")), rulesWatch: site(path.join(dir, "ruleswatch")), combatApp: site(path.join(dir, "combatapp")), masks: site(path.join(dir, "masks")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), addon: site(path.join(dir, "addon")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), webtab: site(path.join(dir, "webtab")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), strangers: site(path.join(dir, "strangers")), cached: site(path.join(dir, "cached")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), plans: site(path.join(dir, "plans")), combat: site(path.join(dir, "combat")), combatCopy: site(path.join(dir, "combatcopy")), combatUp: site(path.join(dir, "combatup")), fights: site(path.join(dir, "fights")), rulesCold: site(path.join(dir, "rulescold")), rulesHeld: site(path.join(dir, "rulesheld")), rulesWatch: site(path.join(dir, "ruleswatch")), combatApp: site(path.join(dir, "combatapp")), masks: site(path.join(dir, "masks")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

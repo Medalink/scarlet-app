@@ -2,7 +2,7 @@
 
 import { invoke, el, elText, esc, listen, displayName, openmapMissing, makeSwitch, setSwitch, stampHtml } from "../lib.js";
 import { openSetup } from "../setup.js";
-import { renderUpload } from "./upload.js";
+import { renderUpload, renderUploadLog } from "./upload.js";
 import { renderUpdates, renderAddon, watchProblems, refreshProblems } from "./updates.js";
 import { hotkeyRow } from "../hotkey.js";
 
@@ -12,6 +12,7 @@ const PAGES = {
   updates: renderUpdates,
   addon: renderAddon,
   website: renderUpload,
+  "website/log": renderUploadLog,
 };
 
 export async function render(body, sub) {

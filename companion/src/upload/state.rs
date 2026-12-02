@@ -47,7 +47,7 @@ pub struct UploadState {
 }
 
 /// Uploads kept in the log.
-pub const LOG_KEEP: usize = 50;
+pub const LOG_KEEP: usize = 500;
 
 /// One upload run: what it sent, or why it stopped.
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq, Eq)]

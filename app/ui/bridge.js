@@ -3,7 +3,7 @@
 // package the withGlobalTauri bundle used to expose; the crate is pinned to 2.x in Cargo.toml.
 const bridge = window.__TAURI_INTERNALS__;
 
-const WEB_COMMANDS = new Set(["upload_set_enabled", "upload_set_server", "upload_link", "upload_delete_all"]);
+const WEB_COMMANDS = new Set(["upload_set_enabled", "upload_set_server", "upload_link", "upload_delete_all", "upload_unlink_account", "upload_unlink_character"]);
 let linkedBefore;
 
 export async function invoke(cmd, args, options) {
@@ -12,6 +12,10 @@ export async function invoke(cmd, args, options) {
   if (cmd === "upload_linked") {
     changed = linkedBefore !== undefined && answer !== linkedBefore;
     linkedBefore = answer;
+  }
+  if (cmd === "upload_check" && answer?.state === "connected") {
+    changed = linkedBefore !== undefined && answer.linked !== linkedBefore;
+    linkedBefore = answer.linked;
   }
   if (changed) window.dispatchEvent(new Event("scarlet:web"));
   return answer;
