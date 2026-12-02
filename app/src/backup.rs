@@ -437,9 +437,6 @@ pub async fn backup_set(
             return Err(NO_FOLDER.to_string());
         }
         if let Some(f) = &folder {
-            if settings::portable() && !settings::not_on_c(f) {
-                return Err("The backup folder must not be on C:.".into());
-            }
             let data = state(&app)
                 .settings
                 .lock()

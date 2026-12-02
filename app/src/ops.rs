@@ -64,8 +64,6 @@ pub struct SettingsView {
     #[serde(flatten)]
     settings: Settings,
     file: String,
-    /// True for a copy that must keep its data off C: (the owner's dev copy).
-    keep_off_c: bool,
     problems: Vec<String>,
 }
 
@@ -75,7 +73,6 @@ pub fn get_settings() -> SettingsView {
     SettingsView {
         problems: settings::problems(&settings),
         file: settings::path().display().to_string(),
-        keep_off_c: settings::portable(),
         settings,
     }
 }
@@ -91,9 +88,6 @@ pub fn set_settings(
     let data_p = PathBuf::from(data.trim());
     if data_p.as_os_str().is_empty() {
         return Err("Enter a data folder.".into());
-    }
-    if settings::portable() && !settings::not_on_c(&data_p) {
-        return Err("The data folder must not be on C:.".into());
     }
     let cur = settings::update(|c| {
         c.wow = wow_p;

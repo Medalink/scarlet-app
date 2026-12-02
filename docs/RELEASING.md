@@ -257,8 +257,8 @@ for a plain-http server. Neither flag works without `-DryRun`.
 
 The installed app keeps `settings.json` in `%APPDATA%\app.scarlet.desktop`. On first run it looks for the WoW
 folder (Battle.net's registered install location, then the usual folders on every fixed drive) and uses
-`Documents\Scarlet\out` for its data. A copy with a `settings.json` next to the exe keeps using that file and its
-old rules (data off C:). Setting `SCARLET_HOME` to a folder keeps settings, the WebView2 profile, temp and the
+`Documents\Scarlet\out` for its data. A copy with a `settings.json` next to the exe keeps using that file.
+Setting `SCARLET_HOME` to a folder keeps settings, the WebView2 profile, temp and the
 default data folder inside it, and gives that copy its own single-window lock, so it runs beside the Scarlet you
 already have open. `track` (`release` or `beta`; unset follows the installed build) and `keep_addon` are the
 update settings.

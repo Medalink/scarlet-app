@@ -4,8 +4,8 @@
 //! - `SCARLET_HOME` set: everything (settings, WebView2 profile, temp, default data
 //!   folder) lives under that folder. For trying the app without touching the profile.
 //! - a `settings.json` next to the exe: the portable copy. Settings, the WebView2
-//!   profile and the log stay beside the exe, temp goes to `E:\Temp`, and the data
-//!   folder may not be on C:. This is how the owner's dev copy runs.
+//!   profile and the log stay beside the exe and temp goes to `E:\Temp`. This is how
+//!   the owner's dev copy runs.
 //! - otherwise the installed app: `%APPDATA%\app.scarlet.desktop\settings.json`
 //!   (the folder Tauri's `app_config_dir` returns), WebView2 in its default
 //!   `%LOCALAPPDATA%` profile, the data folder under Documents.
@@ -488,22 +488,6 @@ pub fn problems(s: &Settings) -> Vec<String> {
         );
     }
     out
-}
-
-/// True when the path is absolute and on a drive other than C:. Verbatim
-/// (`\\?\C:\`) paths count as C: too.
-pub fn not_on_c(p: &Path) -> bool {
-    use std::path::{Component, Prefix};
-    if !p.is_absolute() {
-        return false;
-    }
-    match p.components().next() {
-        Some(Component::Prefix(pre)) => match pre.kind() {
-            Prefix::Disk(d) | Prefix::VerbatimDisk(d) => !d.eq_ignore_ascii_case(&b'C'),
-            _ => true,
-        },
-        _ => true,
-    }
 }
 
 impl Settings {

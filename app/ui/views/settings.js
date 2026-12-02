@@ -50,7 +50,6 @@ async function general(body) {
   save.id = "save";
   dataRow.append(dataIn, browseData, save);
   data.appendChild(dataRow);
-  if (s.keep_off_c) data.appendChild(el("div", "dim", "The data folder must not be on C:."));
   const st = el("div", "status");
   st.id = "st";
   body.append(data, st);
