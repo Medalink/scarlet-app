@@ -34,7 +34,7 @@ pub const BASE_ENV: &str = "SCARLET_UPDATE_BASE";
 const RECHECK: Duration = Duration::from_secs(15 * 60);
 const NOTES_KEPT: usize = 8;
 const NOTES_CACHE: Duration = Duration::from_secs(600);
-const REBUILT_POLL: Duration = Duration::from_secs(30);
+const REBUILT_POLL: Duration = Duration::from_secs(120);
 
 const NOTES_DROP_PREFIXES: &[&str] = &[
     "Install:",
