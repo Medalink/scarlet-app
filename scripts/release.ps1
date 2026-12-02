@@ -5,12 +5,12 @@ Builds, signs and publishes Scarlet (the Windows app and the addon zip) to GitHu
 
 .DESCRIPTION
   release.ps1 -Lane beta [-AppSha <40-hex>] [-Version x.y.z]
-                                              build remote main of both repos as <next>-beta.<N>, publish a prerelease;
+                                              build remote main of both repos as <next>-beta, publish a prerelease;
                                               <next> is the highest x.y.z of any tag plus one patch (1.1.7 -> 1.1.8);
-                                              -Version sets <next>, N is then one more than the highest beta used for it;
+                                              -Version sets <next>; it stops if <next> already has a beta;
                                               -AppSha builds that app commit (an ancestor of main, e.g. one the edge
                                               ring passed) instead of main, the addon stays at main
-  release.ps1 -Lane release [-From v0.4.0-beta.2]
+  release.ps1 -Lane release [-From v1.1.115-beta]
                                               rebuild the SAME two commits as that beta (default: the newest beta
                                               for the next version) at <x> and publish the latest release v<x>
   -DryRun                                     build and sign into <Root>\<version>; publish nothing
@@ -72,7 +72,7 @@ Set-StrictMode -Version Latest
 
 $FirstVersion = '0.4.0'
 $TimestampUrl = 'http://timestamp.acs.microsoft.com'
-$BetaPattern = '^v(\d+\.\d+\.\d+)-beta\.(\d+)$'
+$BetaPattern = '^v(\d+\.\d+\.\d+)-beta(?:\.(\d+))?$'
 $StablePattern = '^v(\d+\.\d+\.\d+)$'
 # The fixed release whose latest.json is the Beta track's feed. Its tag matches neither pattern above.
 $FeedTag = 'beta-channel'
@@ -97,10 +97,9 @@ function Get-Gh([string[]]$Arguments) { Invoke-Tool 'gh' $Arguments }
 
 function ConvertTo-VersionKey([string]$Text) { [version]$Text }
 
-# Orders x.y.z and x.y.z-beta.N like semver (a beta is older than its release) as a string that sorts.
 function Get-VersionOrder([string]$Text) {
-    if ($Text -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$') { throw "'$Text' is not x.y.z or x.y.z-beta.N" }
-    $pre = if ($Matches[4]) { '0' + ([int]$Matches[4]).ToString('D6') } else { '1000000' }
+    if ($Text -notmatch '^(\d+)\.(\d+)\.(\d+)(-beta(?:\.(\d+))?)?$') { throw "'$Text' is not x.y.z, x.y.z-beta or x.y.z-beta.N" }
+    $pre = if ($Matches[4]) { '0' + ([int]($Matches[5] ?? 0)).ToString('D6') } else { '1000000' }
     return '{0:D6}.{1:D6}.{2:D6}.{3}' -f [int]$Matches[1], [int]$Matches[2], [int]$Matches[3], $pre
 }
 
@@ -127,7 +126,7 @@ function Get-NextVersion([object[]]$Releases) {
     $names += @(Get-Gh @('api', "repos/$AppRepo/git/matching-refs/tags/v", '--paginate', '--jq', '.[].ref') | ForEach-Object { "$_" -replace '^refs/tags/', '' })
     $top = $null
     foreach ($name in $names) {
-        if ($name -notmatch '^v(\d+\.\d+\.\d+)(?:-beta\.\d+)?$') { continue }
+        if ($name -notmatch '^v(\d+\.\d+\.\d+)(?:-beta(?:\.\d+)?)?$') { continue }
         $v = ConvertTo-VersionKey $Matches[1]
         if (-not $top -or $v -gt $top) { $top = $v }
     }
@@ -135,17 +134,10 @@ function Get-NextVersion([object[]]$Releases) {
     return "$($top.Major).$($top.Minor).$($top.Build + 1)"
 }
 
-# The highest beta number already used for a version, from releases (drafts too) and from bare tags.
-function Get-MaxBeta([object[]]$Releases, [string]$Next) {
-    $max = 0
-    foreach ($r in $Releases) {
-        if ($r.tagName -match $BetaPattern -and $Matches[1] -eq $Next) { $max = [Math]::Max($max, [int]$Matches[2]) }
-    }
-    $refs = Get-Gh @('api', "repos/$AppRepo/git/matching-refs/tags/v$Next-beta.", '--jq', '.[].ref')
-    foreach ($ref in $refs) {
-        if ($ref -match '-beta\.(\d+)$') { $max = [Math]::Max($max, [int]$Matches[1]) }
-    }
-    return $max
+function Assert-BetaUnused([object[]]$Releases, [string]$Next) {
+    $taken = @($Releases | Where-Object { $_.tagName -match $BetaPattern -and $Matches[1] -eq $Next } | ForEach-Object { $_.tagName })
+    $taken += @(Get-Gh @('api', "repos/$AppRepo/git/matching-refs/tags/v$Next-beta", '--jq', '.[].ref') | ForEach-Object { "$_" -replace '^refs/tags/', '' } | Where-Object { $_ -match $BetaPattern })
+    if ($taken.Count) { throw "A beta of $Next already exists ($($taken[0])). Pass a newer -Version, or leave it out." }
 }
 
 function Get-NewestBeta([object[]]$Releases) {
@@ -154,7 +146,7 @@ function Get-NewestBeta([object[]]$Releases) {
     $betas = foreach ($r in $Releases) {
         if ($r.isDraft -or $r.tagName -notmatch $BetaPattern) { continue }
         if ((ConvertTo-VersionKey $Matches[1]) -le $floor) { continue }
-        [pscustomobject]@{ Tag = $r.tagName; Version = ConvertTo-VersionKey $Matches[1]; Number = [int]$Matches[2] }
+        [pscustomobject]@{ Tag = $r.tagName; Version = ConvertTo-VersionKey $Matches[1]; Number = [int]($Matches[2] ?? 0) }
     }
     $pick = @($betas | Sort-Object Version, Number -Descending | Select-Object -First 1)
     if ($pick.Count -eq 0) { throw 'There is no published beta newer than the latest release. Cut one with -Lane beta first.' }
@@ -459,9 +451,9 @@ $latestStable = Get-LatestStable $releases
 
 if ($Lane -eq 'beta') {
     $next = Get-NextVersion $releases
-    $n = (Get-MaxBeta $releases $next) + 1
+    Assert-BetaUnused $releases $next
     $plan.Next = $next
-    $plan.Version = "$next-beta.$n"
+    $plan.Version = "$next-beta"
     if ($AppSha) { Assert-OnMain $AppRepo $AppSha }
     $plan.AppSha = if ($AppSha) { $AppSha } else { Get-MainHead $AppRepo }
     $plan.AddonSha = Get-MainHead $AddonRepo
@@ -469,7 +461,7 @@ if ($Lane -eq 'beta') {
 }
 else {
     $from = if ($From) { $From } else { Get-NewestBeta $releases }
-    if ($from -notmatch $BetaPattern) { throw "-From must be a beta tag like v0.4.0-beta.2, not '$from'" }
+    if ($from -notmatch $BetaPattern) { throw "-From must be a beta tag like v1.1.115-beta, not '$from'" }
     $plan.Next = $Matches[1]
     $plan.Version = $Matches[1]
     $plan.PromotedFrom = $from

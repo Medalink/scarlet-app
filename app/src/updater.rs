@@ -431,7 +431,6 @@ fn notes_from(json: &str, track: Track) -> Result<Vec<Note>, String> {
         serde_json::from_str(json).map_err(|e| format!("The release list is not readable: {e}"))?;
     let mut out: Vec<(Version, Note)> = Vec::new();
     for r in releases {
-        // Only the releases the script made: vX.Y.Z and vX.Y.Z-beta.N, not the feed's own release.
         let Some(v) = r
             .tag_name
             .strip_prefix('v')
@@ -440,7 +439,7 @@ fn notes_from(json: &str, track: Track) -> Result<Vec<Note>, String> {
             continue;
         };
         let plain = v.pre.is_empty();
-        let beta = v.pre.as_str().starts_with("beta.");
+        let beta = v.pre.as_str() == "beta" || v.pre.as_str().starts_with("beta.");
         if r.draft || !(plain || beta) || (r.prerelease && track == Track::Release) {
             continue;
         }

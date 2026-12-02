@@ -8,7 +8,7 @@ Uploads the addon zip of a published Scarlet release to CurseForge and Wago.
   publish-stores.ps1 -Version 1.0.0 -DryRun    print each store's metadata JSON and upload nothing
 
 release.ps1 runs this after publishing a release. It can also run alone for any published release. A beta version
-(x.y.z-beta.N) is never uploaded: the script prints one line and exits 0. The zip is downloaded from the GitHub release and checked against SHA256SUMS.txt, so what the
+(x.y.z-beta, or the older x.y.z-beta.N) is never uploaded: the script prints one line and exits 0. The zip is downloaded from the GitHub release and checked against SHA256SUMS.txt, so what the
 stores get is what the app installs.
 
   Project IDs   `## X-Curse-Project-ID:` and `## X-Wago-ID:` in addon/Scarlet/Scarlet.toc on main of the addon repo
@@ -25,7 +25,7 @@ See docs/RELEASING.md.
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidatePattern('^v?\d+\.\d+\.\d+(-beta\.\d+)?$')][string]$Version,
+    [Parameter(Mandatory)][ValidatePattern('^v?\d+\.\d+\.\d+(-beta(\.\d+)?)?$')][string]$Version,
     [switch]$DryRun,
     [switch]$Force,
     [ValidateSet('curseforge', 'wago')][string[]]$Store = @('curseforge', 'wago'),
@@ -47,7 +47,7 @@ Set-StrictMode -Version Latest
 $Version = $Version.TrimStart('v')
 $Tag = "v$Version"
 $ZipName = "Scarlet-$Version.zip"
-$IsBeta = $Version -like '*-beta.*'
+$IsBeta = $Version -like '*-beta*'
 $LedgerPath = Join-Path $Root 'stores.json'
 $StoreNames = @{ curseforge = 'CurseForge'; wago = 'Wago' }
 

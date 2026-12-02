@@ -17,7 +17,7 @@ never go to CurseForge or Wago; only a release does.
 A release is cut by hand, after a beta has been tested:
 
 ```
-pwsh scripts/release.ps1 -Lane release -From v1.1.N-beta.1
+pwsh scripts/release.ps1 -Lane release -From v1.1.N-beta
 ```
 
 ## Cut a beta
@@ -29,10 +29,11 @@ pwsh scripts/release.ps1 -Lane beta
 - Takes the current `main` of `Medalink/scarlet-app` and `Medalink/scarlet`. Ship what you want in the beta first.
 - `-AppSha <40-hex>` builds that app commit instead of `main` (the addon stays at `main`). The script refuses a commit
   that is not an ancestor of `main` before it builds. The workflow passes the commit the edge ring delivered.
-- Names it `<next>-beta.<N>`. `<next>` is the highest `x.y.z` over every version tag of the app repo (releases,
-  betas, drafts, bare tags) plus one patch: after `v1.1.7` the next beta is `1.1.8-beta.1`, then `1.1.9-beta.1`. Each
+- Names it `<next>-beta`. `<next>` is the highest `x.y.z` over every version tag of the app repo (releases,
+  betas, drafts, bare tags) plus one patch: after `v1.1.7` the next beta is `1.1.8-beta`, then `1.1.9-beta`. Each
   beta takes a new patch, so the Beta feed only moves upward. With no tags the first is `0.4.0`. `-Version 1.1.9`
-  sets `<next>` by hand; `N` is then one more than the highest beta number already used for it.
+  sets `<next>` by hand; the script stops if that version already has a beta. Betas up to `v1.1.114-beta.1` carry a
+  number (`-beta.N`); the script still reads, orders and promotes them.
 - Publishes a prerelease tagged `v<version>` on the app commit. It never becomes the "latest" release.
 - Uploads nothing to CurseForge or Wago, whatever `-Stores` says.
 - `-DryRun` builds and signs into `E:\Dev\scratch\scarlet-release\<version>` and publishes nothing.
@@ -50,7 +51,7 @@ pwsh scripts/release.ps1 -Lane beta
 ## Cut a release
 
 ```
-pwsh scripts/release.ps1 -Lane release -From v1.1.8-beta.1
+pwsh scripts/release.ps1 -Lane release -From v1.1.8-beta
 ```
 
 Without `-From` it takes the newest beta.
@@ -153,7 +154,7 @@ owner's other products.
 
 | Asset | What it is |
 | --- | --- |
-| `Scarlet_<version>_x64-setup.exe` | The signed NSIS installer for the app (per user). MSI is not built: it rejects text prerelease ids such as `-beta.1`. |
+| `Scarlet_<version>_x64-setup.exe` | The signed NSIS installer for the app (per user). MSI is not built: it rejects text prerelease ids such as `-beta`. |
 | `Scarlet-<version>.zip` | The addon: a `Scarlet` folder to unzip into `AddOns`, version stamped in the TOC. No `ScarletData` folder: the app writes it. |
 | `SHA256SUMS.txt` | SHA-256 of the two files above. |
 | `latest.json` | The update manifest: the version, the notes, the installer's updater signature and address, and the addon zip with its signature. The app reads it. |
