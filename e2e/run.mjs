@@ -2949,7 +2949,7 @@ const CHECKS = [
         try {
           await booted(app);
           await open(app, "settings", /Checks Ran/, null, "settings/addon");
-          await app.until(`document.querySelectorAll("#body .check").length === 5`, "the five checks are listed");
+          await app.until(`document.querySelectorAll("#body .check").length === 6`, "the six checks are listed");
           const page = await app.evaluate(BODY);
           expectMatch("the checks of the Scarlet folder", page, /Checks Ran .*Files Not compared.*Load list 1 file the TOC loads is missing Gone\.lua.*Enabled Off for 1 of 2 characters Name-Surname.*Recording Saved.*Lua errors 2 in the last 7 days ×2 Gather\.lua:621 UNKNOWN\(\) · Fixed in 2\.0\.0/);
           expectNoMatch("a fixed error the installed version has", page, /attempt to index field 'hud'/);
@@ -2970,7 +2970,7 @@ const CHECKS = [
         try {
           await booted(app);
           await open(app, "settings", /Checks Ran/, null, "settings/addon");
-          await app.until(`document.querySelectorAll("#body .check").length === 5`, "the five checks are listed without the fixes");
+          await app.until(`document.querySelectorAll("#body .check").length === 6`, "the six checks are listed without the fixes");
           const page = await app.evaluate(BODY);
           expectMatch("the errors with no fixes to compare", page, /Lua errors 3 in the last 7 days ×2 Gather\.lua:621 UNKNOWN\(\) ×1 Gather\.lua:621 attempt to index field 'hud' \(a nil value\)(?! ·)/);
           expectNoMatch("a claim about fixes", page, /Lua errors.*(?:Fixed in|Not fixed|Came back)/);
