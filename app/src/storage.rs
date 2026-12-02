@@ -58,12 +58,8 @@ impl Ctx {
     }
 
     fn has_source(&self, name: &str) -> bool {
-        self.logs.iter().any(|l| l.name == name)
-            || self
-                .out
-                .join("combatlogs")
-                .join(format!("{name}.zst"))
-                .is_file()
+        let log_len = self.logs.iter().find(|l| l.name == name).map(|l| l.len);
+        combatlog::covers_stores(&self.out, name, log_len)
     }
 }
 

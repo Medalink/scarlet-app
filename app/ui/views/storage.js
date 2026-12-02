@@ -60,7 +60,7 @@ function legend(groups) {
   return key;
 }
 
-function confirmBar(row, clear, done, cancel) {
+function confirmBar(clear, done, cancel) {
   const bar = el("div", "web-confirm st-confirm");
   const go = elText("button", "btn danger", clear.label);
   go.type = "button";
@@ -68,12 +68,12 @@ function confirmBar(row, clear, done, cancel) {
   const no = elText("button", "linkbtn", "Cancel");
   no.type = "button";
   no.onclick = cancel;
-  const text = `Delete ${fileCount(row.files)} of ${row.label}? Frees ${bytes(clear.frees_bytes)}. ${clear.note}`;
+  const text = `${clear.label}? Frees ${bytes(clear.frees_bytes)}. ${clear.note}`;
   bar.append(elText("span", "", text.trim()), go, no);
   return bar;
 }
 
-function storageRow(row, total, clearIt, redraw) {
+function storageRow(row, total, clearIt, redraw, fresh) {
   const box = el("div", "st-item");
   box.dataset.key = row.key;
   const line = el("div", "st-row");
@@ -87,12 +87,13 @@ function storageRow(row, total, clearIt, redraw) {
   if (row.clear) {
     const button = elText("button", "btn", row.clear.label);
     button.type = "button";
-    button.onclick = () => {
+    button.onclick = async () => {
       button.disabled = true;
+      const now = await fresh(row.key);
+      if (!now?.clear) return;
       box.append(
         confirmBar(
-          row,
-          row.clear,
+          now.clear,
           () => clearIt(row),
           () => redraw(),
         ),
@@ -150,6 +151,21 @@ async function renderStored(body) {
     const bars = el("div", "st-folders");
     bars.append(folderBar("Scarlet data folder", view.data_folder, dataRows, openData()), folderBar("Game folder", view.game_folder, gameRows, null));
     section.append(bars, legend(view.groups));
+    const fresh = async (key) => {
+      let next;
+      try {
+        next = await invoke("storage");
+      } catch (e) {
+        say(String(e), "status err");
+        draw(view);
+        return null;
+      }
+      const row = next.rows.find((r) => r.key === key);
+      if (row?.clear) return row;
+      if (section.isConnected) draw(next);
+      say("Nothing to free.", "status ok");
+      return null;
+    };
     const clearIt = async (row) => {
       say("Deleting…", "status");
       try {
@@ -168,7 +184,7 @@ async function renderStored(body) {
       heading.dataset.group = g.group;
       heading.append(elText("span", "", g.label), elText("span", "", bytes(g.bytes)));
       const list = el("div", "st-list");
-      for (const r of rows) list.append(storageRow(r, total, clearIt, () => draw(view)));
+      for (const r of rows) list.append(storageRow(r, total, clearIt, () => draw(view), fresh));
       section.append(heading, list);
     }
   }

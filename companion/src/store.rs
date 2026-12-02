@@ -30,6 +30,8 @@ pub(crate) type Owned = (String, String, u64);
 #[derive(Clone, Copy, Debug)]
 pub struct Head {
     pub len: u64,
+    /// How far into the log the store has read, in bytes of the log.
+    pub scanned: u64,
     pub settled: bool,
     pub copy: bool,
     /// The parser revision that wrote the store; 0 for a store that records none.
@@ -190,6 +192,7 @@ impl Store {
         s.rev = state.next().and_then(|v| v.parse().ok()).unwrap_or(0);
         Some(Head {
             len: s.len,
+            scanned: s.scanned,
             settled: s.settled,
             copy: s.copy,
             rev: s.rev,

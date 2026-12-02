@@ -480,7 +480,7 @@ fn write_copy(log: &Path, len: u64, dest: &Path) -> std::io::Result<()> {
         if total != len {
             return Err(std::io::ErrorKind::UnexpectedEof.into());
         }
-        encoder.finish()?;
+        encoder.finish()?.sync_all()?;
         fs::rename(&tmp, dest)
     })();
     if written.is_err() {
@@ -540,6 +540,20 @@ fn copy_shorter_than_stores(
         return false;
     };
     held.is_some_and(|r| r.offset > have) || kept.is_some_and(|s| s.scanned > have)
+}
+
+/// True when the log `name` (of `log_len` bytes, when it is still in the game folder) or its `.zst` copy holds
+/// every byte the log's two stores have read, so deleting the stores loses nothing the next export cannot read
+/// again.
+pub fn covers_stores(out: &Path, name: &str, log_len: Option<u64>) -> bool {
+    let deaths = read_head(&store_path(out, name))
+        .and_then(|t| Record::head(&t))
+        .map_or(0, |r| r.offset);
+    let fights = read_head(&fights_path(out, name))
+        .and_then(|t| Store::head(&t))
+        .map_or(0, |h| h.scanned);
+    let read = deaths.max(fights);
+    log_len.is_some_and(|len| len >= read) || copy_len(out, name).is_some_and(|len| len >= read)
 }
 
 /// What a refresh changed.
