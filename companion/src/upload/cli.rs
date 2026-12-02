@@ -342,7 +342,7 @@ fn link(a: &Args) -> Result<()> {
     let Some(mut s) = open(a, &cfg, true)? else {
         return Err(Error::local("no install key"));
     };
-    if s.me()?.linked {
+    if !s.me()?.offers_link() {
         out!("this install is linked to an account already");
         return Ok(());
     }

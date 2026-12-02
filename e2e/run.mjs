@@ -288,7 +288,7 @@ const listenUploads = ({ market = null, intel = null, itemIcons = null, scannedA
         keys.set("e2e-install", Buffer.from(JSON.parse(body.toString()).public_key ?? "", "base64"));
         return reply({ install: { id: "e2e-install" } });
       }
-      if (route === "/installs/me") return reply({ linked: account.linked, characters: 1 });
+      if (route === "/installs/me") return reply({ linked: account.linked, relink: account.relink === true, characters: 1 });
       if (request.method === "DELETE" && route === "/installs/me/link") {
         const was = account.linked;
         account.linked = false;
@@ -6242,6 +6242,13 @@ const CHECKS = [
         await app.until(`document.querySelectorAll("#body .web-loglist .web-run.sent").length >= 3 && document.querySelectorAll("#body .web-loglist .web-run.failed").length === 0`, "the Sent chip shows only sent runs");
 
         await app.evaluate(`location.hash = "settings/website"`);
+        await app.until(`/Connected/.test(${BODY}) && /Linked to your account/.test(${BODY})`, "the tab drawn linked");
+        uploads.account.relink = true;
+        await click("Check again");
+        await app.until(`/Not linked/.test(${BODY}) && ${has("Link to my account")}`, "an install whose account can no longer sign in is offered the link again", 30000);
+        uploads.account.relink = false;
+        await click("Check again");
+        await app.until(`/Linked to your account/.test(${BODY}) && !${has("Link to my account")}`, "linked again once the website no longer says relink", 30000);
         await app.until(`/Characters/.test(${BODY}) && ${has("Unlink")}`, "the character list with Unlink");
         await app.evaluate(`[...document.querySelectorAll("#body .web-char")].find((r) => r.innerText.includes(${js(who.replace("-", " "))})).querySelector(".linkbtn").click()`);
         await app.until(`/Remove .* from Scarletweb\\.io and turn off uploading for it\\? Your data in this app stays\\./.test(${BODY})`, "the character unlink question");

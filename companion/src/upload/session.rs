@@ -55,7 +55,16 @@ pub struct LinkInfo {
 #[derive(Clone, Debug)]
 pub struct Me {
     pub linked: bool,
+    pub relink: bool,
     pub characters: u64,
+}
+
+impl Me {
+    /// True while the website would link this install to the account that confirms its code: not linked yet, or
+    /// linked to an account that can no longer sign in (scarlet-web's `docs/API.md`, `GET /installs/me`, `relink`).
+    pub fn offers_link(&self) -> bool {
+        !self.linked || self.relink
+    }
 }
 
 /// The answer to a request that may be answered "not changed".
@@ -577,6 +586,11 @@ impl Session {
             linked: r
                 .json
                 .get("linked")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            relink: r
+                .json
+                .get("relink")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             characters: r

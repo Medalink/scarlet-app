@@ -409,7 +409,7 @@ fn set_linked(linked: bool) -> bool {
 }
 
 fn send_feats_seen(sess: &mut Session, s: &Settings) {
-    let Ok(linked) = sess.me().map(|m| m.linked) else {
+    let Ok(linked) = sess.me().map(|m| !m.offers_link()) else {
         return;
     };
     set_linked(linked);
@@ -609,7 +609,10 @@ pub async fn upload_linked() -> Result<bool, String> {
             match open_session_locked(&s.upload, &s.data, keys::system_store().as_ref(), false)
                 .map_err(|e| e.to_string())?
             {
-                Some(mut sess) => sess.me().map(|m| m.linked).map_err(|e| e.to_string())?,
+                Some(mut sess) => sess
+                    .me()
+                    .map(|m| !m.offers_link())
+                    .map_err(|e| e.to_string())?,
                 None => false,
             };
         if set_linked(linked) {
@@ -640,13 +643,13 @@ pub async fn upload_check() -> ConnectionStatus {
         match me {
             Ok(me) => {
                 let latency_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
-                if set_linked(me.linked) {
+                if set_linked(!me.offers_link()) {
                     publish_web(&s);
                 }
                 ConnectionStatus::Connected {
                     server,
                     encrypted,
-                    linked: me.linked,
+                    linked: !me.offers_link(),
                     characters: me.characters,
                     latency_ms,
                     checked_at: ustate::now(),
@@ -854,7 +857,7 @@ pub async fn upload_link() -> Result<LinkView, String> {
         let mut sess = open_session_locked(&s.upload, &s.data, keys::system_store().as_ref(), true)
             .map_err(|e| e.to_string())?
             .ok_or("This install is not set up for uploading yet.")?;
-        if sess.me().map_err(|e| e.to_string())?.linked {
+        if !sess.me().map_err(|e| e.to_string())?.offers_link() {
             if set_linked(true) {
                 publish_web(&s);
             }
