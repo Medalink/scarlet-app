@@ -8,7 +8,7 @@
 //! payloads are never rewritten.
 
 use crate::archive::{self, Event};
-use crate::fights::Fight;
+use crate::store::Fight;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 

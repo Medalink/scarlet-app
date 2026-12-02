@@ -13,6 +13,8 @@
 
 use crate::export::write_atomic;
 use crate::fights;
+use crate::logline::{Clock, split_fields, tenths};
+use crate::store::{Fight, Store};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
@@ -149,8 +151,8 @@ fn fights_path(out: &Path, name: &str) -> PathBuf {
     out.join(DIR).join(format!("{name}.{FIGHTS_EXT}"))
 }
 
-fn load_fight_store(out: &Path, name: &str) -> Option<fights::Store> {
-    fights::Store::parse(&fs::read_to_string(fights_path(out, name)).ok()?)
+fn load_fight_store(out: &Path, name: &str) -> Option<Store> {
+    Store::parse(&fs::read_to_string(fights_path(out, name)).ok()?)
 }
 
 fn load_record(out: &Path, name: &str) -> Option<Record> {
@@ -256,7 +258,6 @@ struct DeathScan<'a> {
 struct FightScan<'a> {
     from: u64,
     builder: &'a mut fights::Builder,
-    clock: fights::Clock,
 }
 
 /// Reads what is new in every combat log, once per log, and keeps it in the stores: the creature deaths with
@@ -291,7 +292,7 @@ pub fn refresh(wows: &[PathBuf], out: &Path) -> Changed {
         let before = deaths.len();
         let store = match kept {
             Some(s) if copy || s.scanned <= len => s,
-            _ => fights::Store::default(),
+            _ => Store::default(),
         };
         let fights_before = store.fights.len();
         let fight_from = store.resume;
@@ -309,10 +310,9 @@ pub fn refresh(wows: &[PathBuf], out: &Path) -> Changed {
                 found: &mut deaths,
                 seen: HashMap::new(),
             });
-            let mut f = (!fights_done).then(|| FightScan {
+            let mut f = (!fights_done).then_some(FightScan {
                 from: fight_from,
                 builder: &mut builder,
-                clock: fights::Clock::default(),
             });
             let aligned = !fights_done && begin == fight_from;
             if copy {
@@ -379,7 +379,7 @@ pub fn refresh(wows: &[PathBuf], out: &Path) -> Changed {
 }
 
 /// Every fight in every store under `<out>/combatlogs`, oldest first.
-pub fn load_fights(out: &Path) -> Vec<fights::Fight> {
+pub fn load_fights(out: &Path) -> Vec<Fight> {
     let mut all = Vec::new();
     for entry in fs::read_dir(out.join(DIR)).into_iter().flatten().flatten() {
         let path = entry.path();
@@ -388,7 +388,7 @@ pub fn load_fights(out: &Path) -> Vec<fights::Fight> {
         }
         if let Some(s) = fs::read_to_string(&path)
             .ok()
-            .and_then(|t| fights::Store::parse(&t))
+            .and_then(|t| Store::parse(&t))
         {
             all.extend(s.fights);
         }
@@ -458,6 +458,7 @@ fn scan(
 ) -> std::io::Result<u64> {
     let mut at = start;
     let mut buf = Vec::new();
+    let mut clock = Clock::default();
     loop {
         buf.clear();
         let n = reader.read_until(b'\n', &mut buf)?;
@@ -468,38 +469,47 @@ fn scan(
         at += n as u64;
         let text = String::from_utf8_lossy(&buf);
         let line = text.trim_end();
-        if let Some(d) = deaths.as_deref_mut()
-            && line_at >= d.from
+        let deaths_now = deaths.as_deref_mut().filter(|d| line_at >= d.from);
+        let fights_now = fights.as_deref_mut().filter(|f| line_at >= f.from);
+        let wants_deaths = deaths_now.is_some() && line.contains("Creature-");
+        if !wants_deaths && fights_now.is_none() {
+            continue;
+        }
+        let Some((stamp, rest)) = line.split_once("  ") else {
+            continue;
+        };
+        let fields = split_fields(rest);
+        if let Some(d) = deaths_now
+            && wants_deaths
         {
             if d.seen.len() > MAX_TRACKED {
                 d.seen.clear();
             }
-            note_line(line, line_at >= d.resume, &mut d.seen, d.found);
+            note_line(
+                stamp,
+                &fields,
+                line_at >= d.resume,
+                &mut clock,
+                &mut d.seen,
+                d.found,
+            );
         }
-        if let Some(f) = fights.as_deref_mut()
-            && line_at >= f.from
-            && let Some((stamp, rest)) = line.split_once("  ")
-            && let Some(ms) = f.clock.ms(stamp)
+        if let Some(f) = fights_now
+            && let Some(ms) = clock.ms(stamp)
         {
-            let fields = fights::split_fields(rest);
             f.builder.feed(line_at, ms, &fields);
         }
     }
 }
 
 fn note_line(
-    line: &str,
+    stamp: &str,
+    f: &[&str],
     record: bool,
+    clock: &mut Clock,
     seen: &mut HashMap<String, (i64, i64)>,
     found: &mut Vec<Death>,
 ) {
-    if !line.contains("Creature-") {
-        return;
-    }
-    let Some((stamp, rest)) = line.split_once("  ") else {
-        return;
-    };
-    let f = fields(rest);
     if f.first() == Some(&"UNIT_DIED") {
         let (Some(guid), Some(flags)) = (f.get(5), f.get(7)) else {
             return;
@@ -511,7 +521,7 @@ fn note_line(
         if let Some((x, y)) = place
             && record
             && hostile_npc(flags)
-            && let Some(ms) = epoch_ms(stamp)
+            && let Some(ms) = clock.ms(stamp)
         {
             found.push(Death {
                 ms,
@@ -544,23 +554,6 @@ fn note_line(
     }
 }
 
-fn fields(s: &str) -> Vec<&str> {
-    let mut out = Vec::with_capacity(48);
-    let (mut quoted, mut from) = (false, 0);
-    for (i, b) in s.bytes().enumerate() {
-        match b {
-            b'"' => quoted = !quoted,
-            b',' if !quoted => {
-                out.push(&s[from..i]);
-                from = i + 1;
-            }
-            _ => {}
-        }
-    }
-    out.push(&s[from..]);
-    out
-}
-
 fn creature(guid: &str) -> Option<(i64, i64)> {
     let mut p = guid.split('-');
     if p.next()? != "Creature" {
@@ -577,42 +570,4 @@ fn creature(guid: &str) -> Option<(i64, i64)> {
 fn hostile_npc(flags: &str) -> bool {
     i64::from_str_radix(flags.trim_start_matches("0x"), 16)
         .is_ok_and(|f| f & CONTROLLED_BY_SERVER != 0 && f & HOSTILE_OR_NEUTRAL != 0)
-}
-
-fn tenths(v: &str) -> Option<i64> {
-    if v.is_empty()
-        || !v
-            .bytes()
-            .all(|b| b.is_ascii_digit() || b == b'-' || b == b'.')
-    {
-        return None;
-    }
-    let yards: f64 = v.parse().ok()?;
-    (yards.is_finite() && yards.abs() < 1.0e6).then(|| (yards * 10.0).round() as i64)
-}
-
-fn epoch_ms(stamp: &str) -> Option<i64> {
-    let (date, time) = stamp.split_once(' ')?;
-    let mut d = date.split('/');
-    let (month, day, year) = (d.next()?, d.next()?, d.next()?);
-    let sign = time.find(['-', '+'])?;
-    let (clock, offset) = time.split_at(sign);
-    let mut c = clock.split(':');
-    let (hour, minute, second) = (c.next()?, c.next()?, c.next()?);
-    let (second, milli) = second.split_once('.')?;
-    let local = chrono::NaiveDate::from_ymd_opt(
-        year.parse().ok()?,
-        month.parse().ok()?,
-        day.parse().ok()?,
-    )?
-    .and_hms_milli_opt(
-        hour.parse().ok()?,
-        minute.parse().ok()?,
-        second.parse().ok()?,
-        milli.parse().ok()?,
-    )?
-    .and_utc()
-    .timestamp_millis();
-    let hours: f64 = offset.parse().ok()?;
-    Some(local - (hours * 3_600_000.0).round() as i64)
 }

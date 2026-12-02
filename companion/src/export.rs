@@ -9,7 +9,6 @@ use crate::dungeonjournal;
 use crate::events;
 use crate::featscore;
 use crate::fightlines;
-use crate::fights;
 use crate::fishing;
 use crate::foreverfishing;
 use crate::goals_lua;
@@ -30,6 +29,7 @@ use crate::renames::{self, Book};
 use crate::rxp;
 use crate::sales;
 use crate::site;
+use crate::store::Fight;
 use crate::tables;
 use crate::wdb;
 use crate::world_lua;
@@ -202,7 +202,7 @@ fn export_char(
     rows: Option<&Vec<AddonRow>>,
     creatures: &HashMap<String, String>,
     deaths: &[combatlog::Death],
-    fights: &[fights::Fight],
+    fights: &[Fight],
 ) -> Result<(), String> {
     let dir = out.join(name);
     let payloads = dir.join("payloads");
@@ -767,7 +767,7 @@ fn place_kills(dir: &Path, name: &str, deaths: &[combatlog::Death]) -> bool {
     }
 }
 
-fn place_fights(dir: &Path, name: &str, fights: &[fights::Fight]) -> bool {
+fn place_fights(dir: &Path, name: &str, fights: &[Fight]) -> bool {
     match fightlines::rebuild(dir, name, fights) {
         Ok(changed) => {
             if changed {
