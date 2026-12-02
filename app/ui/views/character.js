@@ -9,11 +9,7 @@ import * as talentsSection from "./talents-section.js";
 import { closestFor } from "./feats.js";
 import { linkPrompt } from "../link.js";
 
-const SECTIONS = [
-  ["overview", "Overview"],
-  ["class", "Class"],
-  ["talents", "Talents"],
-];
+const SECTIONS = new Set(["overview", "class", "talents"]);
 
 async function extras(name) {
   const [near, { cards }] = await Promise.all([closestFor(name), invoke("session_cards", { ch: name, limit: 1 })]);
@@ -51,19 +47,10 @@ async function drawOverview(page) {
 }
 
 export async function render(body, sub) {
-  const key = SECTIONS.some(([k]) => k === sub) ? sub : "overview";
+  const key = SECTIONS.has(sub) ? sub : "overview";
   body.innerHTML = "";
-  const tabs = el("div", "subnav");
-  tabs.setAttribute("role", "tablist");
-  for (const [k, name] of SECTIONS) {
-    const a = el("a", "", name);
-    a.href = k === "overview" ? "#character" : `#character/${k}`;
-    a.setAttribute("role", "tab");
-    a.setAttribute("aria-selected", String(k === key));
-    tabs.append(a);
-  }
   const page = el("div");
-  body.append(tabs, page);
+  body.append(page);
   if (key === "overview") return drawOverview(page);
   const name = await shownCharacter();
   const identity = await overview.identityHtml(name);

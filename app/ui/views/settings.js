@@ -6,34 +6,24 @@ import { renderUpload } from "./upload.js";
 import { renderUpdates, renderAddon, watchProblems, refreshProblems } from "./updates.js";
 import { hotkeyRow } from "../hotkey.js";
 
-const PAGES = [
-  ["general", "General", general],
-  ["map", "Map", mapArt],
-  ["updates", "Updates", renderUpdates],
-  ["addon", "Addon", renderAddon],
-  ["website", "Website", renderUpload],
-];
+const PAGES = {
+  general,
+  map: mapArt,
+  updates: renderUpdates,
+  addon: renderAddon,
+  website: renderUpload,
+};
 
 export async function render(body, sub) {
-  const key = PAGES.some(([k]) => k === sub) ? sub : "general";
+  const draw = Object.hasOwn(PAGES, sub) ? PAGES[sub] : general;
   body.innerHTML = "";
-  const tabs = el("div", "subnav");
-  tabs.setAttribute("role", "tablist");
-  for (const [k, name] of PAGES) {
-    const a = el("a", "", name);
-    a.href = k === "general" ? "#settings" : `#settings/${k}`;
-    a.setAttribute("role", "tab");
-    a.setAttribute("aria-selected", String(k === key));
-    tabs.appendChild(a);
-  }
-  // What is missing on this PC shows on every page, so a player who lands on one still sees it.
   const missing = el("div", "status err");
   missing.id = "missing";
   missing.hidden = true;
   const page = el("div");
-  body.append(tabs, missing, page);
+  body.append(missing, page);
   await refreshProblems();
-  await PAGES.find(([k]) => k === key)[2](page);
+  await draw(page);
 }
 
 async function general(body) {

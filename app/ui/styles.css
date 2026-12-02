@@ -209,7 +209,7 @@ select { max-width: 280px; appearance: none; padding-right: 30px; background-ima
 }
 
 #nav .nav-group {
-  padding: 12px 18px 4px;
+  padding: 16px 18px 6px;
   font: 500 10px/1 var(--mono);
   letter-spacing: 0.09em;
   text-transform: uppercase;
@@ -220,7 +220,7 @@ select { max-width: 280px; appearance: none; padding-right: 30px; background-ima
 
 #nav .item {
   width: 100%;
-  height: 33px;
+  height: 36px;
   flex: none;
   display: flex;
   align-items: center;
@@ -284,17 +284,15 @@ main {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: 18px 26px 0;
+  padding: 14px 26px 0;
 }
 
 #pagetitle {
-  font: 800 40px/1 var(--display);
+  font: 800 30px/1 var(--display);
   color: var(--fg);
-  margin-bottom: 14px;
+  margin-bottom: 8px;
   flex: none;
 }
-
-main:has(.ch-head) #pagetitle { display: none; }
 
 #body { flex: 1; min-height: 0; overflow: auto; position: relative; padding-bottom: 28px; }
 
@@ -797,9 +795,52 @@ ul, ol { list-style: none; }
   border-bottom: 2px solid transparent;
 }
 .subnav a:hover { color: var(--fg); border-bottom-color: var(--line2); }
-.subnav a[aria-current="true"], .subnav a[aria-selected="true"] { color: var(--fg); font-weight: 700; border-bottom-color: var(--accent); }
+.subnav a[aria-current="true"], .subnav a[aria-current="page"], .subnav a[aria-selected="true"] { color: var(--fg); font-weight: 700; border-bottom-color: var(--accent); }
 .subnav.sticky { position: sticky; top: 0; z-index: 3; background: var(--bg); padding-top: 4px; }
 .subnav a:focus-visible { outline-offset: 3px; }
+
+#viewtabs {
+  flex: none;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin-bottom: 14px;
+  border-bottom: 0;
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+#viewtabs[hidden] { display: none; }
+#viewtabs a { white-space: nowrap; margin-bottom: 0; }
+#viewtabs a:focus-visible { outline-offset: -2px; }
+
+#body .subnav:not(.dg-main .subnav) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-bottom: 0;
+  margin-bottom: 18px;
+}
+#body .subnav.sticky:not(.dg-main .subnav) {
+  display: flex;
+  border-bottom: 1px solid var(--line);
+  padding: 6px 0 10px;
+  margin-bottom: 16px;
+}
+#body .subnav:not(.dg-main .subnav) a {
+  padding: 6px 12px;
+  margin-bottom: 0;
+  border: 1px solid var(--line2);
+  border-radius: 3px;
+  font-size: 13.5px;
+  line-height: 1.2;
+}
+#body .subnav:not(.dg-main .subnav) a:hover { color: var(--fg); border-color: var(--soft); }
+#body .subnav:not(.dg-main .subnav) a[aria-current="true"],
+#body .subnav:not(.dg-main .subnav) a[aria-selected="true"] {
+  background: rgba(255, 45, 85, 0.12);
+  border-color: var(--accent);
+  color: var(--fg);
+  font-weight: 700;
+}
 #missing:not([hidden]) { margin: 0 0 18px; line-height: 1.5; }
 
 /* Max level: the strip has one more cell than This week, and Legacy and PvP is a plain list. */
@@ -998,7 +1039,6 @@ table.alts th.gap, table.alts td.gap { padding-left: 28px; }
 
 
 #nav .item[hidden] { display: none; }
-main:has(.cv-banner) #pagetitle { display: none; }
 
 .cv { --class: var(--accent); }
 .cv-banner {
@@ -1312,7 +1352,6 @@ a.sb:hover { border-color: var(--line2); }
 .recap-top { flex-direction: column; gap: 12px; }
 .recap-top .recap-actions { margin-left: 0; justify-content: flex-start; max-width: 100%; padding-top: 0; }
 .recap-sub { white-space: nowrap; }
-main:has(.recap) #pagetitle { display: none; }
 .recap-actions { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; padding-top: 4px; max-width: 70%; }
 .recap-actions select { height: 28px; padding: 0 26px 0 8px; background-position: right 9px center; font-size: 13px; max-width: 300px; }
 .recap-sub { margin-top: 8px; font-size: 14.5px; color: var(--text); }
@@ -1725,7 +1764,7 @@ button.feat-row:hover .feat-row-name { color: var(--soft); }
 .recap-lead.solo > .sc-empty { padding: 2px 0 0; }
 
 .dg { display: flex; gap: 28px; align-items: flex-start; }
-.dg-list { width: 252px; flex: none; display: flex; flex-direction: column; border-top: 1px solid var(--line2); position: sticky; top: 0; max-height: calc(100vh - 120px); overflow-y: auto; }
+.dg-list { width: 252px; flex: none; display: flex; flex-direction: column; border-top: 1px solid var(--line2); position: sticky; top: 0; max-height: calc(100vh - 156px); overflow-y: auto; }
 .dg-item { display: block; padding: 10px 12px 10px 14px; border-bottom: 1px solid var(--line); border-left: 2px solid transparent; color: var(--fg); text-decoration: none; }
 .dg-item:hover { border-left-color: var(--line2); }
 .dg-item.active { border-left-color: var(--accent); background: rgba(255, 45, 85, 0.1); }
@@ -1811,7 +1850,7 @@ button.feat-row:hover .feat-row-name { color: var(--soft); }
 .pf-prices { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--text); min-width: 0; flex-wrap: wrap; }
 .pf-prices b { color: var(--fg); font-weight: 650; }
 .pf-prices a, .pf-sec p.dim a { color: var(--fg); font-weight: 650; text-decoration: underline; cursor: pointer; }
-.pf-tabs { flex-wrap: wrap; gap: 4px 22px; margin-bottom: 0; }
+#body .pf .subnav.pf-tabs { margin-bottom: 0; }
 .pf-tab-fig { margin-left: 4px; font-weight: 400; color: var(--muted); font-size: 0.9em; }
 .pf-tabs a[aria-current="true"] .pf-tab-fig { color: var(--text); }
 .pf-notes { display: grid; gap: 2px; }

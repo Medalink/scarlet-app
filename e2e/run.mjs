@@ -118,7 +118,46 @@ const OLD_ADDRESSES = [
   ["heatmap", "activity"],
   ["compress", "data"],
   ["addons", "data"],
+  ["world", "map"],
+  ["roster", "characters"],
+  ["economy", "treasury"],
+  ["history", "ledger"],
+  ["settings/data", "data"],
 ];
+
+const NAV_SECTION = {
+  sessions: "sessions",
+  digest: "sessions",
+  activity: "sessions",
+  plan: "sessions",
+  character: "character",
+  legacy: "character",
+  impact: "character",
+  feats: "character",
+  stats: "character",
+  map: "world",
+  dungeons: "world",
+  characters: "roster",
+  race: "roster",
+  treasury: "economy",
+  items: "economy",
+  loot: "economy",
+  professions: "economy",
+  ledger: "history",
+  log: "history",
+  settings: "settings",
+  data: "settings",
+};
+
+const TAB_ROUTES = [
+  "sessions", "digest", "activity", "plan",
+  "character", "character/class", "character/talents", "legacy", "impact", "feats", "stats",
+  "map", "dungeons", "characters", "race", "treasury", "items", "loot", "professions",
+  "ledger", "log", "settings", "data", "settings/map", "settings/addon", "settings/website", "settings/updates",
+];
+
+const tabFor = (hash) =>
+  TAB_ROUTES.filter((r) => hash === r || hash.startsWith(r + "/")).sort((a, b) => b.length - a.length)[0];
 
 const mismatch = (what, want, saw) => new Error(`${what}\n  expected ${want}\n  saw      ${saw}`);
 const excerpt = (text) => JSON.stringify(String(text).slice(0, 300));
@@ -553,8 +592,9 @@ const patternExpression = (pattern) => `new RegExp(${JSON.stringify(pattern.sour
 async function open(app, key, shows, gone = null, hash = key) {
   await app.evaluate(`location.hash = ${JSON.stringify(hash)}`);
   const without = gone ? ` && !${patternExpression(gone)}.test(${BODY})` : "";
+  const section = NAV_SECTION[key] ?? key;
   await app.until(
-    `document.querySelector("#nav .item.active")?.dataset.key === ${JSON.stringify(key)} && document.querySelector("#body")?.dataset.ready === "1" && ${patternExpression(shows)}.test(${BODY})${without}`,
+    `document.querySelector("#nav .item.active")?.dataset.key === ${JSON.stringify(section)} && document.querySelector("#viewtabs a[aria-current='page']")?.dataset.tab === ${JSON.stringify(tabFor(hash))} && document.querySelector("#body")?.dataset.ready === "1" && ${patternExpression(shows)}.test(${BODY})${without}`,
     `${hash} shows ${shows}${gone ? ` and no longer ${gone}` : ""}`,
   );
 }
@@ -841,7 +881,7 @@ async function entrancePages(ctx, reducedMotion) {
     await booted(app);
     const first = await app.evaluate(`(async () => (await (await import("/bridge.js")).invoke("session_list", { ch: null })).sessions[0])()`);
     await app.evaluate(`location.hash = "data"`);
-    await app.until(`document.querySelector("#nav .item.active")?.dataset.key === "data" && document.querySelector("#body.play, #body .play") === null`, "the first page draw is over");
+    await app.until(`document.querySelector("#nav .item.active")?.dataset.key === "settings" && document.querySelector("#body.play, #body .play") === null`, "the first page draw is over");
     await app.evaluate(`window.__sawPlay = false; new MutationObserver(() => { if (document.querySelector("#body.play, #body .play")) window.__sawPlay = true; }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] })`);
     for (const [key, hash, shows] of ENTRANCE_PAGES) {
       await app.evaluate(`window.__sawPlay = false`);
@@ -2030,7 +2070,7 @@ const CHECKS = [
       const page = await ctx.app.evaluate(
         `({ items: document.querySelectorAll("#nav .item").length, title: document.querySelector("#pagetitle").textContent, ver: document.querySelector("#ver").textContent })`,
       );
-      expectEqual("items in the nav", page.items, new Set(VIEWS.map((v) => v.key)).size);
+      expectEqual("items in the nav", page.items, new Set(Object.values(NAV_SECTION)).size);
       expectNoMatch("the page title", page.title, /^boot:/);
       expectEqual("the version", page.ver, "dev");
     },
@@ -2322,7 +2362,7 @@ const CHECKS = [
       await app.screenshot(path.join(ctx.dir, "ledger-goals.png"));
 
       await app.evaluate(`location.hash = "stats"`);
-      await app.until(`document.querySelector("#nav .item.active")?.dataset.key === "stats" && document.querySelector("#body")?.dataset.ready === "1"`, "stats is open");
+      await app.until(`document.querySelector("#nav .item.active")?.dataset.key === "character" && document.querySelector("#body")?.dataset.ready === "1"`, "stats is open");
       await open(app, "ledger", /Slay forty/);
       await app.until(`document.querySelectorAll("#body .ld-goal").length === 1`, "the goal is still listed after a view change");
 
@@ -2556,6 +2596,19 @@ const CHECKS = [
       await app.evaluate(`location.hash = "overview"`);
       await app.until(`location.hash === "#characters"`, "overview with no character picked lands on characters");
       await selectCharacter(app, TESTA);
+    },
+  },
+  {
+    lane: "app",
+    name: "sidebar sections open their first tab and view tabs switch views",
+    async run(ctx) {
+      const app = running(ctx);
+      await app.evaluate(`document.querySelector("#nav .item[data-key='economy']").click()`);
+      await app.until(`location.hash === "#treasury" && document.querySelector("#viewtabs a[data-tab='loot']") !== null`, "the Economy section opens Treasury and shows its tabs");
+      await app.evaluate(`const tab = document.querySelector("#viewtabs a[data-tab='loot']"); tab.focus(); tab.click();`);
+      await app.until(`location.hash === "#loot" && document.querySelector("#nav .item.active")?.dataset.key === "economy" && document.querySelector("#viewtabs a[aria-current='page']")?.dataset.tab === "loot" && document.activeElement?.dataset.tab === "loot"`, "clicking a view tab opens its view and keeps focus");
+      await app.evaluate(`document.querySelector("#nav .item[data-key='history']").click()`);
+      await app.until(`location.hash === "#ledger" && document.querySelectorAll("#viewtabs a").length === 2`, "clicking History opens Ledger with two tabs");
     },
   },
   {
@@ -3410,7 +3463,7 @@ const CHECKS = [
         await booted(moving);
         await selectCharacter(moving, DELVE.name);
         await moving.evaluate(`location.hash = "data"`);
-        await moving.until(`document.querySelector("#nav .item.active")?.dataset.key === "data" && document.querySelector("#body.play, #body .play") === null`, "the page the app resumed on is left");
+        await moving.until(`document.querySelector("#nav .item.active")?.dataset.key === "settings" && document.querySelector("#body.play, #body .play") === null`, "the page the app resumed on is left");
         await moving.evaluate(`window.__sawPlay = false; window.__frames = new Set(); new MutationObserver(() => {
           if (document.querySelector("#body .dg.play")) window.__sawPlay = true;
           const counted = document.querySelector("#body .dg .sc-num[data-count]");
@@ -3533,7 +3586,7 @@ const CHECKS = [
         return { count: window.__drawn.length, main: last.at(-1), under: last.length > 1 ? last[0] : null, mainCovers: last.length ? covers(last.at(-1)) : null, underCovers: last.length > 1 ? covers(last[0]) : null };
       })()`;
       let seen = null;
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 15; i++) {
         await app.evaluate(`document.querySelector('#body .map-zoom button[aria-label="Zoom out"]').click()`);
         seen = await app.evaluate(frames);
         if (seen.mainCovers === false) break;
@@ -6395,7 +6448,7 @@ const CHECKS = [
       await openProfessions(app, "herb");
       await app.until(`document.querySelector("#body .pf-map canvas.pf-heat") && document.querySelector("#body .pf-open")`, "the zone's sheet with its link to the Map");
       await app.evaluate(`document.querySelector("#body .pf-open").click()`);
-      await app.until(`document.querySelector("#nav .item.active")?.dataset.key === "map" && document.querySelector("#body[data-ready='1'] .map-best:not([hidden])")`, "the Map view opened on the zone");
+      await app.until(`document.querySelector("#nav .item.active")?.dataset.key === "world" && document.querySelector("#body[data-ready='1'] .map-best:not([hidden])")`, "the Map view opened on the zone");
       expectEqual("the route", await app.evaluate(`location.hash`), `#map/${herb.places[0].map}`);
       expectEqual("the open zone, marked in the list of maps", await text(app, "#body .map-item.active"), [herb.places[0].zone]);
       expectEqual("the best places layer", (await app.evaluate(layerButtons)).find(([name]) => name === "Best places")[1], "true");
@@ -6603,7 +6656,7 @@ const planPage = async (app, goal = null) => {
   if (goal) {
     await app.evaluate(`location.hash = ${JSON.stringify(`plan/${goal}`)}`);
     await app.until(
-      `document.querySelector("#nav .item.active")?.dataset.key === "plan" && document.querySelector("#body")?.dataset.ready === "1" && document.querySelector("#body .plan-chips .chip.active")?.dataset.goal === ${JSON.stringify(goal)} && !document.querySelector("#body .loading")`,
+      `document.querySelector("#nav .item.active")?.dataset.key === "sessions" && document.querySelector("#body")?.dataset.ready === "1" && document.querySelector("#body .plan-chips .chip.active")?.dataset.goal === ${JSON.stringify(goal)} && !document.querySelector("#body .loading")`,
       `the ${goal} goal of next hour`,
     );
   }
