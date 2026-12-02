@@ -39,7 +39,7 @@ function ledgerSite(ctx) {
   return s;
 }
 
-const OTHER_CHARACTER_ONLY = new Set(["character", "sessions", "log", "ledger", "map", "loot", "data"]);
+const OTHER_CHARACTER_ONLY = new Set(["character", "sessions", "log", "ledger", "map", "loot", "storage"]);
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -98,9 +98,9 @@ const VIEWS = [
   },
   { key: "treasury", shows: /Net worth 13g7s Testa Fixture, \d{4}-\d\d-\d\d Carried gold 38s43c \d+ days charted Items carried 4s50c 2 kinds held Warband bank 12g64s Gold and items/, never: /NaN|undefined|Select a character/ },
   {
-    key: "data",
-    shows: /^(?=.*Export now .* 2 files .* Payloads .* [1-9]\d* events loaded)(?=.*Lines from other addons .* GatherMate2 1 .* GatherMate2 Testa Fixture \(2447\) map 1429 at 43\.9, 67\.0)/,
-    never: /Data folder .* · 0 events loaded|No lines from other addons/,
+    key: "storage",
+    shows: /^(?=.*Scarlet data folder .* Game folder .* Recordings .* Recordings .* SavedVariables .* 2 files .* Export now)(?=.*Lines from other addons .* GatherMate2 1 .* GatherMate2 Testa Fixture \(2447\) map 1429 at 43\.9, 67\.0)/,
+    never: /Compress combat logs|No lines from other addons/,
   },
   {
     key: "race",
@@ -117,13 +117,14 @@ const OLD_ADDRESSES = [
   ["charts", "stats"],
   ["timeline", "log"],
   ["heatmap", "activity"],
-  ["compress", "data"],
-  ["addons", "data"],
+  ["compress", "storage"],
+  ["addons", "storage"],
+  ["data", "storage"],
   ["world", "map"],
   ["roster", "characters"],
   ["economy", "treasury"],
   ["history", "ledger"],
-  ["settings/data", "data"],
+  ["settings/data", "storage"],
 ];
 
 const NAV_SECTION = {
@@ -147,14 +148,14 @@ const NAV_SECTION = {
   ledger: "history",
   log: "history",
   settings: "settings",
-  data: "settings",
+  storage: "settings",
 };
 
 const TAB_ROUTES = [
   "sessions", "digest", "activity", "plan",
   "character", "character/class", "character/talents", "legacy", "impact", "feats", "stats",
   "map", "dungeons", "characters", "race", "treasury", "items", "loot", "professions",
-  "ledger", "log", "settings", "data", "settings/map", "settings/addon", "settings/website", "settings/updates",
+  "ledger", "log", "settings", "storage", "settings/map", "settings/addon", "settings/website", "settings/updates",
 ];
 
 const tabFor = (hash) =>
@@ -919,7 +920,7 @@ async function entrancePages(ctx, reducedMotion) {
   try {
     await booted(app);
     const first = await app.evaluate(`(async () => (await (await import("/bridge.js")).invoke("session_list", { ch: null })).sessions[0])()`);
-    await app.evaluate(`location.hash = "data"`);
+    await app.evaluate(`location.hash = "storage"`);
     await app.until(`document.querySelector("#nav .item.active")?.dataset.key === "settings" && document.querySelector("#body.play, #body .play") === null`, "the first page draw is over");
     await app.evaluate(`window.__sawPlay = false; new MutationObserver(() => { if (document.querySelector("#body.play, #body .play")) window.__sawPlay = true; }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] })`);
     for (const [key, hash, shows] of ENTRANCE_PAGES) {
@@ -2744,7 +2745,7 @@ const CHECKS = [
       const app = running(ctx);
       await selectCharacter(app, "");
       await app.evaluate(`location.hash = "overview"`);
-      await open(app, "data", /Data health .*Testa Fixture .*Probe Lane|Data health .*Probe Lane .*Testa Fixture/);
+      await open(app, "storage", /Data health .*Testa Fixture .*Probe Lane|Data health .*Probe Lane .*Testa Fixture/);
       const call = (command, args = {}) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${js(command)}, ${js(args)}))()`);
       const health = await call("data_health");
       expectEqual("rows in data_health", health.map((r) => r.character).sort(), CHARACTERS.map((c) => c.name).sort());
@@ -2791,7 +2792,7 @@ const CHECKS = [
       fs.writeFileSync(unrelated, "mine");
 
       await app.evaluate(`location.hash = "overview"`);
-      await open(app, "data", /Backups .*Back up now .*No backups in this folder yet/);
+      await open(app, "storage", /Backups .*Back up now .*No backups in this folder yet/);
       await app.evaluate(`[...document.querySelectorAll("#body button")].find((b) => b.textContent === "Back up now").click()`);
       await app.until(`document.querySelectorAll("#body [data-backup]").length === 1`, "the backup list shows the new backup");
       expectEqual("a backup removes the stale part files it left and only those", [fs.existsSync(stale), fs.existsSync(unrelated)], [false, true]);
@@ -2892,11 +2893,11 @@ const CHECKS = [
         for (const account of accounts) expectEqual(`${name} in the diagnostic file does not hold the account name ${account.length} characters long`, bytes.toString("latin1").toLowerCase().includes(account), false);
       }
       expectEqual("paths under the user profile are written with %USERPROFILE%", [report.settings.more_wow[0], report.settings.backup.folder], ["%USERPROFILE%\\Games\\Wow", "%USERPROFILE%\\Backups"]);
-      expectEqual("folder sizes name only the folders the app makes", Object.keys(report.sizes.data_subfolders).every((k) => ["maps", "openmap", "openmap-dungeons", "character folders"].includes(k)), true);
+      expectEqual("folder sizes name only the folders the app makes", Object.keys(report.sizes.data_subfolders).every((k) => ["combatlogs", "maps", "openmap", "openmap-dungeons", "shots", "site", "character folders"].includes(k)), true);
       expectNoMatch("folder sizes hold no character folder name", JSON.stringify(report.sizes), new RegExp(CHARACTERS.map((c) => c.name).join("|")));
 
       await app.evaluate(`location.hash = "overview"`);
-      await open(app, "data", /Backups/);
+      await open(app, "storage", /Backups/);
       expectEqual("exceptions, console errors and failed requests", app.problems, []);
     },
   },
@@ -4182,7 +4183,7 @@ const CHECKS = [
       try {
         await booted(moving);
         await selectCharacter(moving, DELVE.name);
-        await moving.evaluate(`location.hash = "data"`);
+        await moving.evaluate(`location.hash = "storage"`);
         await moving.until(`document.querySelector("#nav .item.active")?.dataset.key === "settings" && document.querySelector("#body.play, #body .play") === null`, "the page the app resumed on is left");
         await moving.evaluate(`window.__sawPlay = false; window.__frames = new Set(); new MutationObserver(() => {
           if (document.querySelector("#body .dg.play")) window.__sawPlay = true;
@@ -6377,13 +6378,105 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the Storage page sizes what Scarlet keeps, clears thumbnails, and deletes only the game logs that have a full copy",
+    async run(ctx) {
+      const s = ctx.site.storage;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeCombat(s.wow);
+      writeCombatLog(s.wow, "all");
+      const logs = path.join(s.wow, "_forever_", "Logs");
+      ageFile(path.join(logs, COMBAT_LOGS.advanced), 1);
+      expectEqual("exporting the combat log fixture", exportSite(ctx, s).code, 0);
+      writeCombatLog(s.wow, "plain");
+      ageFile(path.join(logs, COMBAT_LOGS.plain), 1);
+      const shots = path.join(s.out, "shots");
+      fs.mkdirSync(shots, { recursive: true });
+      fs.writeFileSync(path.join(shots, "a.jpg"), Buffer.alloc(2048, 1));
+      fs.writeFileSync(path.join(shots, "b.jpg"), Buffer.alloc(1024, 2));
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const tree = (dir) => {
+        const total = { bytes: 0, files: 0 };
+        for (const entry of fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []) {
+          const one = entry.isDirectory() ? tree(path.join(dir, entry.name)) : { bytes: fs.statSync(path.join(dir, entry.name)).size, files: 1 };
+          total.bytes += one.bytes;
+          total.files += one.files;
+        }
+        return total;
+      };
+      const size = (n) => {
+        const units = ["bytes", "KB", "MB", "GB"];
+        let v = n;
+        let i = 0;
+        while (v >= 1024 && i < units.length - 1) {
+          v /= 1024;
+          i++;
+        }
+        return i === 0 ? `${v} ${v === 1 ? "byte" : "bytes"}` : `${v.toFixed(1)} ${units[i]}`;
+      };
+      const files = (n) => `${n} ${n === 1 ? "file" : "files"}`;
+      const copy = path.join(s.out, "combatlogs", `${COMBAT_LOGS.advanced}.zst`);
+      const advanced = fs.statSync(path.join(logs, COMBAT_LOGS.advanced)).size;
+      const plain = fs.statSync(path.join(logs, COMBAT_LOGS.plain)).size;
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        await open(app, "storage", /Scarlet data folder .* Game folder/);
+        const rows = () =>
+          app.evaluate(`Object.fromEntries([...document.querySelectorAll("#body .st-item")].map((i) => [i.dataset.key, { size: i.querySelector(".st-size").textContent, files: i.querySelector(".st-files").textContent, clear: i.querySelector(".st-act button")?.textContent ?? null }]))`);
+        const view = () => app.evaluate(`(async () => (await import("/bridge.js")).invoke("storage"))()`);
+        const before = await rows();
+        expectEqual("the thumbnails row", before.shots, { size: "3.0 KB", files: "2 files", clear: "Delete thumbnails" });
+        const payloads = tree(path.join(s.out, COMBAT.name, "payloads"));
+        expectEqual("the recordings row", [before.payloads.size, before.payloads.files, before.payloads.clear], [size(payloads.bytes), files(payloads.files), null]);
+        expectEqual("the combat log copies row", [before.copies.size, before.copies.files, before.copies.clear], [size(fs.statSync(copy).size), "1 file", "Delete copies"]);
+        expectEqual("the combat logs row", before.logs, { size: size(advanced + plain), files: "2 files", clear: "Delete copied logs" });
+        expectMatch("the SavedVariables row", before.variables.files, /^[1-9]\d* files?$/);
+        expectEqual("SavedVariables cannot be cleared", before.variables.clear, null);
+        const wholeView = await view();
+        expectEqual("the data folder total", wholeView.data_folder.bytes, tree(s.out).bytes);
+        expectEqual("the game folder total", wholeView.game_folder.bytes, wholeView.rows.filter((r) => r.group === "game").reduce((n, r) => n + r.bytes, 0));
+        const segments = await app.evaluate(`[...document.querySelectorAll("#body .st-seg")].map((x) => x.title)`);
+        expectEqual("the thumbnails segment of the bar", segments.includes("Screenshot thumbnails: 3.0 KB"), true);
+        await app.screenshot(path.join(ctx.dir, "storage.png"), { full: true });
+
+        const clear = async (key, label, then) => {
+          await app.evaluate(`document.querySelector('#body .st-item[data-key="${key}"] .st-act button').click()`);
+          const asked = await app.until(`document.querySelector('#body .st-item[data-key="${key}"] .st-confirm')?.textContent ?? null`, `the confirm for ${key}`);
+          expectMatch(`the confirm for ${key} names what is deleted and what it frees`, asked, new RegExp(`^Delete .*Frees ${then}`));
+          await app.evaluate(`document.querySelector('#body .st-item[data-key="${key}"] .st-confirm .danger').click()`);
+          await app.until(`(() => { const t = document.querySelector("#body .status")?.textContent ?? ""; return t !== "Deleting…" && t !== "" ? t : null; })()`, `${label} finishes`, 20000);
+          expectMatch(`the status after ${label}`, await app.evaluate(`document.querySelector("#body .status").textContent`), /^Freed /);
+        };
+        await clear("shots", "clearing thumbnails", "3\\.0 KB");
+        expectEqual("thumbnails left on disk", fs.readdirSync(shots), []);
+        const afterShots = await rows();
+        expectEqual("the thumbnails row after the clear", afterShots.shots, { size: "0 bytes", files: "0 files", clear: null });
+        expectEqual("the status after the clear", await app.evaluate(`document.querySelector("#body .status").textContent`), "Freed 3.0 KB.");
+        expectEqual("the recordings are kept", afterShots.payloads, before.payloads);
+
+        await clear("logs", "clearing game logs", size(advanced).replace(".", "\\."));
+        expectEqual("the copied log is deleted and the one without a copy stays", [fs.existsSync(path.join(logs, COMBAT_LOGS.advanced)), fs.existsSync(path.join(logs, COMBAT_LOGS.plain)), fs.existsSync(copy)], [false, true, true]);
+        const afterLogs = await rows();
+        expectEqual("the combat logs row after the clear", afterLogs.logs, { size: size(plain), files: "1 file", clear: null });
+        expectEqual("the copies row after the clear", afterLogs.copies, before.copies);
+
+        await app.evaluate(`location.hash = "data"`);
+        await app.until(`document.querySelector("#body .st-folders") && location.hash.includes("storage")`, "the old data address lands on Storage");
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "an export from inside the app refreshes it",
     async run(ctx) {
       const app = running(ctx);
       await selectCharacter(app, "");
       const before = await headEvents(app);
       writeWow(ctx.site.app.wow, { later: true });
-      await open(app, "data", /Export now/);
+      await open(app, "storage", /Export now/);
       await app.evaluate(`[...document.querySelectorAll("#body button")].find((b) => b.textContent === "Export now").click()`);
       await app.until(`/^Exported in/.test(document.querySelector("#body .status")?.textContent ?? "")`, "the export reports success", 30000);
       await app.until(`(async () => (await import("/bridge.js")).invoke("app_state"))().then((s) => s.sessions === 4)`, "app_state reports 4 sessions after Export now", 5000);
@@ -6397,7 +6490,7 @@ const CHECKS = [
   },
   {
     lane: "app",
-    name: "the Data page says the game's store started over and how many recordings could not be read",
+    name: "the Storage page says the game's store started over and how many recordings could not be read",
     async run(ctx) {
       const s = ctx.site.restart;
       fs.mkdirSync(s.home, { recursive: true });
@@ -6405,12 +6498,12 @@ const CHECKS = [
       expectEqual("exporting the first store", exportSite(ctx, s).code, 0);
       writeReset(s.wow, "after", { unreadable: true });
       expectEqual("exporting the store that started over", exportSite(ctx, s).code, 0);
-      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "data", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "storage", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
       const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
       try {
         await booted(app);
-        await open(app, "data", /Export now/);
-        const notes = await app.until(`(() => { const n = [...document.querySelectorAll("#body .store-notes .status")].map((x) => x.textContent); return n.length === 3 ? n : null; })()`, "the Data page lists the store's notes");
+        await open(app, "storage", /Export now/);
+        const notes = await app.until(`(() => { const n = [...document.querySelectorAll("#body .store-notes .status")].map((x) => x.textContent); return n.length === 3 ? n : null; })()`, "the Storage page lists the store's notes");
         expectMatch("the note for the store", notes[0], new RegExp(`^${RESTARTED.source}$`));
         expectMatch("the note for the addon store", notes[1], new RegExp(`^${ADDONS_RESTARTED.source}$`));
         expectEqual("the note for the chunk that did not decode", notes[2], "1 recording in SavedVariables could not be read.");
@@ -6424,17 +6517,17 @@ const CHECKS = [
   },
   {
     lane: "app",
-    name: "the Data page shows other addons' recent lines 25 to a page",
+    name: "the Storage page shows other addons' recent lines 25 to a page",
     async run(ctx) {
       const s = ctx.site.pager;
       fs.mkdirSync(s.home, { recursive: true });
       writeReset(s.wow, "before", { moreAddonLines: 59 });
       expectEqual("exporting 60 addon lines", exportSite(ctx, s).code, 0);
-      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "data", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "storage", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
       const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
       try {
         await booted(app);
-        await open(app, "data", /Recent lines/);
+        await open(app, "storage", /Recent lines/);
         const panel = `[...document.querySelectorAll("#body .panel")].find((p) => p.querySelector("h3")?.textContent === "Recent lines")`;
         const seen = () => app.evaluate(`(() => { const p = ${panel}; const pager = p.querySelector(".recent-pager"); const [newer, older] = pager.querySelectorAll("button");
           return JSON.stringify({ rows: p.querySelectorAll("tbody tr").length, first: p.querySelector("tbody tr td:last-child")?.textContent, range: pager.querySelector("span").textContent, shown: getComputedStyle(pager).display !== "none", newer: !newer.disabled, older: !older.disabled }); })()`).then(JSON.parse);
@@ -6694,7 +6787,7 @@ const CHECKS = [
       expectMatch("the title bar's range", await app.evaluate(`document.querySelector("#head-stats").textContent`), /^[\d,]+ events · [A-Z][a-z]{2} \d{1,2}(?: \d{4})? to [A-Z][a-z]{2} \d{1,2}(?: \d{4})?$/);
       let seen = 0;
       let axes = 0;
-      for (const [key, hash, shows] of [["characters", "characters", /Last session/], ["data", "data", /Addons recorded|Export now/], ["items", "items", /Warband and guild banks/], ["character", "character/talents", /Points spent|Order points were taken/], ["legacy", "legacy", /Earned/], ["sessions", "sessions", /Elwynn Forest/], ["log", "log", /Stonetusk Boar/], ["activity", "activity", /Records/], ["stats", "stats", /Experience over time/]]) {
+      for (const [key, hash, shows] of [["characters", "characters", /Last session/], ["storage", "storage", /Storage|Export now/], ["items", "items", /Warband and guild banks/], ["character", "character/talents", /Points spent|Order points were taken/], ["legacy", "legacy", /Earned/], ["sessions", "sessions", /Elwynn Forest/], ["log", "log", /Stonetusk Boar/], ["activity", "activity", /Records/], ["stats", "stats", /Experience over time/]]) {
         await open(app, key, shows, null, hash);
         expectNoMatch(`${hash}: a date in an old shape`, await app.evaluate(BODY), OLD_DATE_SHAPE);
         const stamps = await app.evaluate(`[...document.querySelectorAll("#body time[data-ago]")].map((t) => ({ ago: Number(t.dataset.ago), text: t.textContent, hover: t.title || t.dataset.tip || t.closest("[data-tip]")?.dataset.tip || "" }))`);
@@ -7820,7 +7913,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), addon: site(path.join(dir, "addon")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), webtab: site(path.join(dir, "webtab")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), strangers: site(path.join(dir, "strangers")), cached: site(path.join(dir, "cached")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), plans: site(path.join(dir, "plans")), combat: site(path.join(dir, "combat")), combatCopy: site(path.join(dir, "combatcopy")), combatUp: site(path.join(dir, "combatup")), fights: site(path.join(dir, "fights")), rulesCold: site(path.join(dir, "rulescold")), rulesHeld: site(path.join(dir, "rulesheld")), rulesWatch: site(path.join(dir, "ruleswatch")), combatApp: site(path.join(dir, "combatapp")), masks: site(path.join(dir, "masks")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), addon: site(path.join(dir, "addon")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), webtab: site(path.join(dir, "webtab")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), strangers: site(path.join(dir, "strangers")), cached: site(path.join(dir, "cached")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), plans: site(path.join(dir, "plans")), combat: site(path.join(dir, "combat")), combatCopy: site(path.join(dir, "combatcopy")), combatUp: site(path.join(dir, "combatup")), fights: site(path.join(dir, "fights")), rulesCold: site(path.join(dir, "rulescold")), rulesHeld: site(path.join(dir, "rulesheld")), rulesWatch: site(path.join(dir, "ruleswatch")), combatApp: site(path.join(dir, "combatapp")), masks: site(path.join(dir, "masks")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), storage: site(path.join(dir, "storage")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

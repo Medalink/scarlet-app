@@ -55,6 +55,7 @@ mod settings;
 mod share;
 mod shots;
 mod spotlight;
+mod storage;
 mod store;
 mod talents;
 mod treasury;
@@ -194,10 +195,10 @@ fn main() {
             treasury::treasury_banks,
             lifetime::lifetime,
             ops::compress_export,
-            ops::compress_logs,
             ops::toggle_watch,
             ops::set_setup_done,
-            ops::sizes,
+            storage::storage,
+            storage::storage_clear,
             ops::wow_clients,
             ops::live_status,
             ops::wow_folders,

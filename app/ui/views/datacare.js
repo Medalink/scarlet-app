@@ -1,4 +1,4 @@
-// Data health, backups and the diagnostic file, below the other sections of the Data view.
+// Data health, backups and the diagnostic file, below the storage section of the Storage view.
 
 import { invoke, listen, el, elText, esc, num, dur, bytes, state, displayName, exactStamp, dayTime, makeSwitch, setSwitch } from "../lib.js";
 

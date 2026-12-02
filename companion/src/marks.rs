@@ -199,7 +199,7 @@ pub struct Restart {
     pub read_since: u64,
 }
 
-/// What the last exports saw of the game's saved store, for the Data page.
+/// What the last exports saw of the game's saved store, for the Storage page.
 #[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct StoreNotes {
     pub restarts: Vec<Restart>,

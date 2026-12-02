@@ -40,7 +40,7 @@ const VIEWS = {
   activity: ["Activity", () => import("./views/activity.js")],
   log: ["Log", () => import("./views/log.js")],
   ledger: ["Ledger", () => import("./views/ledger.js")],
-  data: ["Data", () => import("./views/data.js")],
+  storage: ["Storage", () => import("./views/storage.js")],
   settings: ["Settings", () => import("./views/settings.js")],
   system: ["Components", () => import("./views/system.js")],
 };
@@ -132,7 +132,7 @@ const NAV_GROUPS = [
         label: "Settings",
         tabs: [
           { route: "settings", label: "General" },
-          { route: "data", label: "Data" },
+          { route: "storage", label: "Storage" },
           { route: "settings/map", label: "Map" },
           { route: "settings/addon", label: "Addon" },
           { route: "settings/website", label: "Scarletweb.io" },
@@ -181,8 +181,9 @@ const REDIRECTS = {
   charts: () => "stats",
   timeline: () => "log",
   heatmap: () => "activity",
-  compress: () => "data",
-  addons: () => "data",
+  data: () => "storage",
+  compress: () => "storage",
+  addons: () => "storage",
   world: () => "map",
   roster: () => "characters",
   economy: () => "treasury",
@@ -190,7 +191,7 @@ const REDIRECTS = {
 };
 
 function resolveRoute(route) {
-  if (route === "settings/data") return "data";
+  if (route === "settings/data") return "storage";
   const [key, ...rest] = route.split("/");
   const to = Object.hasOwn(REDIRECTS, key) ? REDIRECTS[key]() : null;
   return to ? [to, ...rest].join("/") : route;

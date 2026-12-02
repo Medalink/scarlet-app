@@ -1,4 +1,4 @@
-//! Compress actions: export, logs, sizes, watch thread, settings I/O.
+//! Export, the watch switch and settings I/O.
 
 use crate::commands::{blocking, reload, state};
 use crate::session_groups::{Mark, SessionMode};
@@ -8,57 +8,6 @@ use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use tauri::AppHandle;
-
-#[derive(Serialize)]
-pub struct Sizes {
-    sv_files: u64,
-    sv_bytes: u64,
-    payload_bytes: u64,
-    ratio: f64,
-    watch: bool,
-    notes: scarlet::marks::StoreNotes,
-}
-
-#[tauri::command]
-pub async fn sizes(app: AppHandle) -> Sizes {
-    blocking(move || {
-        let s = state(&app);
-        let (wows, dir) = {
-            let st = s.settings.lock().unwrap_or_else(|e| e.into_inner());
-            (st.folders(), st.data.clone())
-        };
-        let sv = scarlet::export::find_sv_all(&wows).unwrap_or_default();
-        let mut sv_bytes = 0u64;
-        for p in &sv {
-            sv_bytes += std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-        }
-        let mut payload_bytes = 0u64;
-        if let Ok(entries) = std::fs::read_dir(&dir) {
-            for e in entries.filter_map(|e| e.ok()) {
-                let pl = e.path().join("payloads");
-                if let Ok(files) = std::fs::read_dir(&pl) {
-                    for f in files.filter_map(|f| f.ok()) {
-                        payload_bytes += f.metadata().map(|m| m.len()).unwrap_or(0);
-                    }
-                }
-            }
-        }
-        let ratio = if payload_bytes > 0 {
-            sv_bytes as f64 / payload_bytes as f64
-        } else {
-            0.0
-        };
-        Sizes {
-            sv_files: sv.len() as u64,
-            sv_bytes,
-            payload_bytes,
-            ratio,
-            watch: WATCH_ON.load(Ordering::Relaxed),
-            notes: scarlet::export::store_notes(&dir),
-        }
-    })
-    .await
-}
 
 fn run_export(app: &AppHandle) -> String {
     let s = state(app);
@@ -82,22 +31,6 @@ fn run_export(app: &AppHandle) -> String {
 #[tauri::command]
 pub async fn compress_export(app: AppHandle) -> String {
     blocking(move || run_export(&app)).await
-}
-
-#[tauri::command]
-pub async fn compress_logs(app: AppHandle) -> String {
-    blocking(move || {
-        let s = state(&app);
-        let (wows, out) = {
-            let st = s.settings.lock().unwrap_or_else(|e| e.into_inner());
-            (st.folders(), st.data.clone())
-        };
-        match scarlet::combatlog::keep(&wows, &out) {
-            0 => "No new combat logs.".into(),
-            n => format!("Kept {n} combat logs."),
-        }
-    })
-    .await
 }
 
 /// Turn "Watch SavedVariables" on or off: the switch and the `watch` setting, so a player

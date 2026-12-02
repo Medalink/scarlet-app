@@ -14,7 +14,7 @@ records what your character does.
   answer, and rewrite the two files when the cache changes. An export never makes a request. Another player's name is
   never written into either file.
 - `app`: the Windows app (Tauri). It shows a character overview (with the quests, titles and zone maps of the character's whole life and its current instance locks), an activity heatmap, the event log, sessions, the paths
-  you travelled on each map, the feats the website counts for a character (with a toast for each new or upgraded one), charts, loot tables, dungeon runs with their bosses, creatures, drops and kill places on floor maps, Legacy talents with what each rank measurably did, and how well the recordings compress. When the player quits WoW Forever it comes to
+  you travelled on each map, the feats the website counts for a character (with a toast for each new or upgraded one), charts, loot tables, dungeon runs with their bosses, creatures, drops and kill places on floor maps, Legacy talents with what each rank measurably did, and what Scarlet keeps on disk by kind (Settings > Storage), with a clear for each kind that loses nothing the player did not choose. When the player quits WoW Forever it comes to
   the front with a summary of the whole run: the time played, the characters, the levels, quests, achievements and deaths, the zones visited and the stats. It can open itself when WoW Forever starts.
 
 Lines Scarlet records from other installed addons come from their own table, `ScarletAddonsDB`, and are kept apart
