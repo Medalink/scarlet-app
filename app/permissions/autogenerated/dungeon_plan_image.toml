@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dungeon-plan-image"
+description = "Enables the dungeon_plan_image command without any pre-configured scope."
+commands.allow = ["dungeon_plan_image"]
+
+[[permission]]
+identifier = "deny-dungeon-plan-image"
+description = "Denies the dungeon_plan_image command without any pre-configured scope."
+commands.deny = ["dungeon_plan_image"]

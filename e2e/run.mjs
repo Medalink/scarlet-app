@@ -15,7 +15,7 @@ import { launch } from "./cdp.mjs";
 import { impactChecks } from "./impact-checks.mjs";
 import { FEATURES, featuresOf, inventedDetail } from "./map-detail-fixture.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, writeIntel, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariables, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots, DIGEST, writeDigest, SHARE, CLEARED, writeShare, JOURNEY, NO_PATH, writeJourney, LONG, writeLong } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, writeIntel, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariables, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, GNOMEREGAN, PLANS, PLAN_SPOTS, writePlans, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots, DIGEST, writeDigest, SHARE, CLEARED, writeShare, JOURNEY, NO_PATH, writeJourney, LONG, writeLong } from "./scenario.mjs";
 import { ROUTE, writeRoute } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
@@ -3407,6 +3407,71 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the Dungeons view draws floor plans with kill places and boss pins without OpenMap, and a dungeon without plans still asks for OpenMap",
+    async run(ctx) {
+      const s = ctx.site.plans;
+      fs.mkdirSync(s.home, { recursive: true });
+      writePlans(s.wow);
+      expectEqual("exporting the floor plans fixture", exportSite(ctx, s).code, 0);
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        await selectCharacter(app, PLANS.name);
+        await open(app, "dungeons", /Gnomeregan/, null, `dungeons/${GNOMEREGAN}/map`);
+        await app.until(`document.querySelectorAll(".dg-floors button").length === 5`, "the five levels of Gnomeregan are offered");
+        const level = (index) =>
+          app.evaluate(`(async () => {
+            const canvas = document.querySelector(".dg-stage canvas");
+            canvas._hits = undefined;
+            document.querySelectorAll(".dg-floors button")[${index}].click();
+            const status = () => document.querySelector(".dg-stage > p")?.textContent ?? "";
+            for (const end = Date.now() + 10000; (canvas._hits === undefined || !/ of 7 kill places on this floor\\.$/.test(status())) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 100));
+            const px = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+            let lit = 0;
+            for (let i = 0; i < px.length; i += 16) if (px[i] > 60 || px[i + 1] > 60 || px[i + 2] > 60) lit++;
+            return {
+              lit,
+              status: status(),
+              credit: document.querySelector(".dg-credit").hidden ? "" : document.querySelector(".dg-credit").textContent,
+              hits: (canvas._hits ?? []).map((h) => h.text).sort(),
+              pins: [...document.querySelectorAll(".dg-pins li")].map((li) => ({ name: li.querySelector(".dg-pinname").textContent, pin: li.querySelector(".dg-pin")?.textContent ?? null, here: !li.classList.contains("dg-dim"), kills: li.querySelector("b").textContent })),
+              plot: document.querySelector(".dg-plot")?.closest("[hidden]") !== null,
+              names: [...document.querySelectorAll(".dg-floors button")].map((b) => b.textContent),
+              body: document.querySelector("#body").innerText,
+            };
+          })()`);
+        const spots = Object.values(PLAN_SPOTS);
+        const levels = ["l1", "l2", "l3", "l4", "l5"];
+        const here = (key) => spots.filter((p) => p.levels.includes(key));
+        const dots = (key) => here(key).map((p) => `${p.name}|${p.kills} ${p.kills === 1 ? "kill" : "kills"} here`);
+        const pinned = (key) => here(key).filter((p) => p.boss).map((p) => `${p.name}|${p.kills} ${p.kills === 1 ? "kill" : "kills"}`);
+        for (const [index, key] of levels.entries()) {
+          const got = await level(index);
+          expectEqual(`the level names on the picker`, got.names, ["Level 1", "Level 2", "Level 3", "Level 4", "Tinkers' Court"]);
+          if (got.lit < 500) throw mismatch(`lit pixels on the plan of ${key}`, "500 or more", String(got.lit));
+          expectEqual(`the credit under ${key}`, got.credit, "Terrain © Blizzard Entertainment. Drawn by Scarlet.");
+          expectEqual(`the status of ${key}`, got.status, `${here(key).length} of ${spots.length} kill places on this floor.`);
+          expectEqual(`the kill places and pins drawn on ${key}`, got.hits, [...dots(key), ...pinned(key)].sort());
+          expectEqual(`the Kill places plot is hidden on ${key}`, got.plot, true);
+          expectNoMatch(`the Map tab on ${key}`, got.body, /OpenMap|undefined|NaN/);
+          const rows = got.pins.map((p, i) => ({ name: p.name, pin: p.name === "Electrocutioner 6000" ? null : String(i + 1), here: pinned(key).some((t) => t.startsWith(`${p.name}|`)), kills: "1 kill" }));
+          expectEqual(`the boss list beside ${key}`, got.pins, rows);
+          expectEqual(`the bosses listed`, got.pins.map((p) => p.name).sort(), ["Electrocutioner 6000", "Grubbis", "Mekgineer Thermaplugg"]);
+          await app.screenshot(path.join(ctx.dir, `dungeons-plan-${key}.png`));
+        }
+        await open(app, "dungeons", /The Deadmines/, null, "dungeons/36/map");
+        await app.until(`/OpenMap is not installed/.test(document.querySelector("#body").innerText)`, "a dungeon without plans says OpenMap is missing");
+        expectEqual("a dungeon without plans draws no floor", await app.evaluate(`document.querySelector(".dg-stage")`), null);
+        await app.screenshot(path.join(ctx.dir, "dungeons-no-plans.png"));
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "the Map view draws the map's art behind the paths",
     async run(ctx) {
       const app = running(ctx);
@@ -6629,7 +6694,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), plans: site(path.join(dir, "plans")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

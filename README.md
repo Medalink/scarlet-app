@@ -103,15 +103,20 @@ cuts every map into a folder with no window and writes `cut.log` there.
 
 The Dungeons view (`#dungeons/<instance>/<overview|bosses|creatures|loot|map>`) folds a character's events into
 runs, bosses, creatures, boss drops and kill places for every party or raid instance. `scarlet export` writes the runs to
-`tables/dungeon_runs.csv`. The app reads the dungeon list, the bosses in the game's order, the floors and the boss pins from
-the player's OpenMap tables (`Places.lua`, `DungeonMaps.lua`, `DungeonDrawn.lua`, `DungeonMinimap.lua`,
-`DungeonBosses.lua`). Its `dungeons` command returns the catalog and the character's book, and `dungeon_floor_image`
+`tables/dungeon_runs.csv`. The app carries Survey floor plans of 18 dungeons and raids (`app/maps-dark/instances/`, bundled
+as `dark/instances/`); the `dungeons` command returns each instance's plans from `plans.json` with the character's book, and
+`dungeon_plan_image` returns one plan's WebP by instance and key, only for a plan `plans.json` names. For any other instance
+the app reads the dungeon list, the bosses in the game's order, the floors and the boss pins from the player's OpenMap tables
+(`Places.lua`, `DungeonMaps.lua`, `DungeonDrawn.lua`, `DungeonMinimap.lua`, `DungeonBosses.lua`), and `dungeon_floor_image`
 returns one floor as a WebP, cut from OpenMap's tiles into `<data folder>\openmap-dungeons\<OpenMap version>-<cut version>`
 and darkened. Nothing of OpenMap's is copied into this repository.
 
-Kill places come from `KP` lines (the player's position when a creature died, inside an instance). On a floor with
-`yards` they are drawn on the picture; on a floor without, they are drawn in a Kill places plot in yards. Without `KP`
-lines every tab still shows its runs, bosses and drops, and the map says no kill places are recorded.
+Kill places come from `KP` lines (the player's position when a creature died, inside an instance). On a plan, a kill place
+goes on the plan with the lowest cut above its height whose frame holds it, or, above every cut, on the highest of the
+plans whose frame holds it (a place with no height goes on every plan whose frame holds it), and a boss is pinned at the kill place with the most kills of a creature of its name. On an OpenMap floor
+with `yards` they are drawn on the picture; on a floor without, they are drawn in a Kill places plot in yards. Without `KP`
+lines every tab still shows its runs, bosses and drops, and the map says no kill places are recorded. An instance with plans
+shows its Map tab without OpenMap; any other still asks for it.
 
 ## Map place names
 

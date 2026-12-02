@@ -177,6 +177,7 @@ fn main() {
             loot::loot,
             dungeons::dungeons,
             dungeons::dungeon_floor_image,
+            dungeons::dungeon_plan_image,
             talents::talents,
             legacy::legacy,
             impact::impact,

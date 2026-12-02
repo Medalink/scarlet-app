@@ -40,7 +40,8 @@ yards, width and height). A plan is drawn like the Ironforge and Undercity sheet
 from above with everything above the cut height left out, floors in greys shaded by height, steps and walls as edge
 lines, lava, water and slime as muted fills. A level drawn with a lower bound shows its own floor only; one drawn
 without shows the highest floor under its cut, so it also holds the open rooms below it. A point at height z belongs to
-the plan with the lowest cut above z whose frame holds it.
+the plan with the lowest cut above z whose frame holds it, and a point above every cut to the highest of the plans whose
+frame holds it.
 `tools/terrain/instances.mjs` is the table of what is drawn: per map, each plan's frame, cut height, lower bound and, when
 needed, the buildings it draws and the groups it leaves out. It is a reviewed table, not a rule: a draft comes from
 `node tools/terrain/instances-draft.mjs <files dir> <map id>`, and a map is in the table only when every one of its plans

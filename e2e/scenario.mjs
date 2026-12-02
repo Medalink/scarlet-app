@@ -586,6 +586,76 @@ export function writeDungeons(wow) {
   return wow;
 }
 
+export const GNOMEREGAN = 90;
+
+/**
+ * Kill places in Gnomeregan (map 90, five levels in `app/maps-dark/instances/plans.json`), in world yards and
+ * the level each belongs to: the lowest cut above its height whose frame holds it, or above every cut the highest
+ * level whose frame holds it. `z` is absent for a place
+ * recorded without a height, which belongs to every level whose frame holds it.
+ */
+export const PLAN_SPOTS = {
+  slime: { npc: 3001, name: "Irradiated Slime", x: -500, y: 300, z: -160, kills: 3, levels: ["l1"] },
+  leper: { npc: 3002, name: "Leper Gnome", x: -500, y: 300, z: -250, kills: 2, levels: ["l3"] },
+  agent: { npc: 3003, name: "Dark Iron Agent", x: -400, y: 200, kills: 2, levels: ["l1", "l2"] },
+  above: { npc: 3001, name: "Irradiated Slime", x: -450, y: 250, z: -100, kills: 1, levels: ["l1"] },
+  outside: { npc: 3001, name: "Irradiated Slime", x: 0, y: 0, z: -160, kills: 1, levels: [] },
+  grubbis: { npc: 4001, name: "Grubbis", x: -600, y: 200, z: -195, kills: 1, levels: ["l2"], boss: true },
+  thermaplugg: { npc: 4002, name: "Mekgineer Thermaplugg", x: -700, y: 600, z: -330, kills: 1, levels: ["l5"], boss: true },
+};
+
+const PLAN_START = 1795700000 + 6 * 86400;
+
+const plansSession = () => {
+  const kill = (s, key) => [["K", s.npc, 1, key], ["KP", s.npc, GNOMEREGAN, s.x * 10, s.y * 10, ...(s.z == null ? [] : [s.z * 10])]];
+  const kills = (s) => Array.from({ length: s.kills }, (_, i) => kill(s, `${s.npc}-${s.x}-${i}`)).flat();
+  const boss = (s) => [["E", 1, s.npc, 1, 5, s.name], ...kills(s), ["E", 0, s.npc, 1, 95], ["B", s.npc, s.name]];
+  const { slime, leper, agent, above, outside, grubbis, thermaplugg } = PLAN_SPOTS;
+  const named = Object.values(PLAN_SPOTS).map((s) => ["N", s.npc, s.name]);
+  const inside = [
+    ...named,
+    ...kills(slime),
+    ...kills(leper),
+    ...kills(agent),
+    ...kills(above),
+    ...kills(outside),
+    ...boss(grubbis),
+    ...boss(thermaplugg),
+    ["E", 1, 4003, 1, 5, "Electrocutioner 6000"],
+    ["K", 4003, 1, "e1"],
+    ["E", 0, 4003, 1, 95],
+    ["B", 4003, "Electrocutioner 6000"],
+  ];
+  let at = 100;
+  return session(PLAN_START, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [60, "Z", 1581, DEADMINES, "party", 1, "The Deadmines", "The Deadmines"],
+    [61, "GP", 1, 5],
+    [62, "N", 1000, "Defias Pillager"],
+    [63, "K", 1000, 1, "m1"],
+    [64, "KP", 1000, DEADMINES, 10000, 8000, 1500],
+    [90, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [95, "Z", 1581, GNOMEREGAN, "party", 1, "Gnomeregan", "Gnomeregan"],
+    [96, "GP", 1, 5],
+    ...inside.map((row) => [at++, ...row]),
+    [at + 20, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [at + 30, "ES"],
+  ]);
+};
+
+/** A character with kills in Gnomeregan, which the app carries floor plans for, and in the Deadmines, which it does not. */
+export const PLANS = { name: "Plans-Lane", account: "E2EPLANS", sessions: [plansSession()] };
+
+/** Writes a World of Warcraft folder that holds `PLANS` and no OpenMap. */
+export function writePlans(wow) {
+  const file = savedVariablesPath(wow, PLANS);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(PLANS, null));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
 const noonDaysAgo = (now, days) => {
   const d = new Date(now);
   return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate() - days, 12).getTime() / 1000);

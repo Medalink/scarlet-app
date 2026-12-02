@@ -1,15 +1,62 @@
-//! The Dungeons view: what each character did in every dungeon and raid, and the dungeon catalog and
-//! floor pictures from the player's OpenMap install when there is one.
+//! The Dungeons view: what each character did in every dungeon and raid, the floor plans the app
+//! carries for most of them, and the dungeon catalog and floor pictures from the player's OpenMap
+//! install when there is one.
 
 use crate::commands::{blocking, state, with_store};
 use crate::dungeon_maps::{self, CatDungeon};
 use crate::openmap::Install;
 use scarlet::dungeons::{self, DungeonBook};
 use scarlet::overview::Ev;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Frame {
+    x_north: f64,
+    x_south: f64,
+    y_west: f64,
+    y_east: f64,
+}
+
+/// One floor plan of an instance, from `dark/instances/plans.json` in the app's resources: its `frame`
+/// in world yards and the `cut` height in yards it is drawn at. A point at height z belongs to the plan
+/// with the lowest `cut` above z whose `frame` holds it. A missing or unreadable `plans.json` means
+/// no plans.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Plan {
+    key: String,
+    name: String,
+    #[serde(skip_serializing)]
+    file: String,
+    frame: Frame,
+    cut: f64,
+    low: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct PlanRow {
+    plans: Vec<Plan>,
+}
+
+fn plans_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .resource_dir()
+        .ok()
+        .map(|d| d.join("dark").join("instances"))
+}
+
+fn load_plans(app: &AppHandle) -> HashMap<i64, Vec<Plan>> {
+    let Some(raw) = plans_dir(app).and_then(|d| std::fs::read(d.join("plans.json")).ok()) else {
+        return HashMap::new();
+    };
+    let rows: HashMap<String, PlanRow> = serde_json::from_slice(&raw).unwrap_or_default();
+    rows.into_iter()
+        .filter_map(|(id, row)| Some((id.parse().ok()?, row.plans)))
+        .collect()
+}
 
 #[derive(Serialize)]
 pub struct DungeonsView {
@@ -19,6 +66,8 @@ pub struct DungeonsView {
     version: Option<String>,
     dungeons: Vec<CatDungeon>,
     book: DungeonBook,
+    /// The floor plans of each instance by map id, in the order they are listed.
+    plans: HashMap<i64, Vec<Plan>>,
 }
 
 /// How many bosses OpenMap's catalog gives each instance.
@@ -78,9 +127,25 @@ pub async fn dungeons(app: AppHandle, ch: Option<String>) -> DungeonsView {
             version: found.ok().map(|i| i.version),
             dungeons: loaded.map(|c| c.dungeons).unwrap_or_default(),
             book,
+            plans: load_plans(&app),
         }
     })
     .await
+}
+
+/// One floor plan's picture as WebP; empty when `plans.json` has no plan `key` for `instance` or the
+/// file is not there. Only a file `plans.json` names is read.
+#[tauri::command(async)]
+pub fn dungeon_plan_image(app: AppHandle, instance: i64, key: String) -> tauri::ipc::Response {
+    let bytes = plans_dir(&app).and_then(|dir| {
+        let plan = load_plans(&app)
+            .remove(&instance)?
+            .into_iter()
+            .find(|p| p.key == key)?;
+        let plain = Path::new(&plan.file).file_name()? == plan.file.as_str();
+        plain.then(|| std::fs::read(dir.join(&plan.file)).ok())?
+    });
+    tauri::ipc::Response::new(bytes.unwrap_or_default())
 }
 
 /// A floor's picture as WebP, empty when OpenMap or the floor is not there.

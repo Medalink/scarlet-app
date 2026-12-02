@@ -23,7 +23,7 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
-    "resources": { "maps-dark/*.webp": "dark/" },
+    "resources": { "maps-dark/*.webp": "dark/", "maps-dark/instances/*": "dark/instances/" },
     "windows": {
       "nsis": {
         "installMode": "currentUser",

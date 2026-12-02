@@ -45,6 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "loot",
             "dungeons",
             "dungeon_floor_image",
+            "dungeon_plan_image",
             "talents",
             "legacy",
             "impact",

@@ -17,7 +17,8 @@
 //   buildings a whitelist of placed-building unique ids, for a map that places other buildings beside the real rooms.
 //             Absent, the plan draws every building the map places.
 //   without   the ids of groups left out: a stand-in shell the model carries around its rooms.
-// A point at height z belongs to the plan with the lowest cut above z whose frame holds it.
+// A point at height z belongs to the plan with the lowest cut above z whose frame holds it. A point above every cut
+// belongs to the highest of the plans whose frame holds it.
 // The rows start as the output of tools/terrain/instances-draft.mjs and are changed after a look at each drawn plan. A
 // map that is not here has no plan that was right by eye: it is outdoor ground, a shell, or outlines only. plans.mjs
 // draws no guesses.

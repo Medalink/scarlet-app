@@ -1,6 +1,8 @@
 // Dungeons: a list of every dungeon and raid, and for the one picked its runs, bosses, creatures, loot and a
-// floor map. The catalog, boss order, floor pictures and boss pins come from the player's OpenMap install;
-// the runs, kills and kill places come from the recorded lines, so every page also reads without OpenMap.
+// floor map. An instance the app carries floor plans for (app/maps-dark/instances) is drawn on those plans, with
+// kill places on the plan and level that hold them and boss pins from recorded kills, with or without OpenMap.
+// Any other instance takes its catalog, boss order, floor pictures and boss pins from the player's OpenMap
+// install; the runs, kills and kill places come from the recorded lines, so every page also reads without OpenMap.
 
 import { invoke, el, elText, state, esc, num, dur, tile, tiles, fillRow, spark, tip, wireTips, openmapMissing, niceTicks, dayTime, shortDay } from "../lib.js";
 import { counted, play } from "../motion.js";
@@ -29,6 +31,7 @@ const SCALE = 2;
 const WORLD_ORIGIN = 17066.67;
 const TENTH = 10;
 const NO_CREATURE = "";
+const SURVEY_CREDIT = "Terrain © Blizzard Entertainment. Drawn by Scarlet.";
 
 const CLASSIFICATION = { elite: "Elite", rare: "Rare", rareelite: "Rare elite", worldboss: "World boss", boss: "Boss" };
 
@@ -392,7 +395,42 @@ function placeOnFloor(floor, k) {
   return px >= 0 && px <= 1 && py >= 0 && py <= 1 ? [px, py] : null;
 }
 
+function planFloors(plans, e) {
+  const places = e.rec?.kill_places ?? [];
+  const floors = plans.map((p) => ({
+    plan: p.key,
+    name: p.name,
+    credit: SURVEY_CREDIT,
+    cut: p.cut,
+    yards: [WORLD_ORIGIN - p.frame.yWest, WORLD_ORIGIN - p.frame.xNorth, p.frame.yWest - p.frame.yEast],
+    mine: new Set(),
+    pins: [],
+  }));
+  const holding = (k) => {
+    const z = k.z == null ? null : k.z / TENTH;
+    const held = floors.filter((f) => placeOnFloor(f, k));
+    if (z == null) return held;
+    const byCut = held.sort((a, b) => a.cut - b.cut);
+    const level = byCut.find((f) => f.cut >= z) ?? byCut.at(-1);
+    return level ? [level] : [];
+  };
+  for (const k of places) for (const f of holding(k)) f.mine.add(k);
+  const npcsOf = new Map();
+  for (const c of e.rec?.creatures ?? []) npcsOf.set(norm(c.name), [...(npcsOf.get(norm(c.name)) ?? []), c.npc]);
+  bossRows(e).forEach(({ name, stat }, i) => {
+    const npcs = npcsOf.get(norm(name)) ?? [];
+    let best = null;
+    for (const k of places) if (npcs.includes(k.npc) && (!best || k.n > best.n) && holding(k).length) best = k;
+    if (!best) return;
+    const floor = holding(best)[0];
+    const [x, y] = placeOnFloor(floor, best);
+    floor.pins.push({ n: i + 1, name, x, y, stat });
+  });
+  return floors;
+}
+
 function bossPins(e, floor) {
+  if (floor.plan) return floor.pins;
   const names = (e.cat?.bosses ?? []).map(norm);
   const killed = new Map((e.rec?.bosses ?? []).map((b) => [norm(b.name), b]));
   return floor.bosses.map((p, i) => {
@@ -411,6 +449,7 @@ function drawFloor(canvas, bitmap, e, floor, filter, order) {
     const names = new Map((e.rec?.creatures ?? []).map((c) => [c.npc, c.name]));
     for (const k of places) {
       if (filter !== NO_CREATURE && k.npc !== filter) continue;
+      if (floor.mine && !floor.mine.has(k)) continue;
       const at = placeOnFloor(floor, k);
       if (!at) continue;
       placed += 1;
@@ -485,9 +524,9 @@ function drawPlot(canvas, places, names, filter, order) {
   canvas._hits = hits;
 }
 
-async function loadBitmap(instance, floor) {
+async function loadBitmap(instance, floor, at) {
   try {
-    const raw = await invoke("dungeon_floor_image", { instance, floor });
+    const raw = floor.plan ? await invoke("dungeon_plan_image", { instance, key: floor.plan }) : await invoke("dungeon_floor_image", { instance, floor: at });
     if (!raw?.byteLength) return null;
     return await createImageBitmap(new Blob([raw]));
   } catch {
@@ -497,7 +536,8 @@ async function loadBitmap(instance, floor) {
 
 function mapTab(e, data, token) {
   const out = [];
-  const floors = data.catalog ? (e.cat?.floors ?? []) : [];
+  const plans = data.plans?.[e.instance] ?? [];
+  const floors = plans.length ? planFloors(plans, e) : data.catalog ? (e.cat?.floors ?? []) : [];
   const places = e.rec?.kill_places ?? [];
   const names = new Map((e.rec?.creatures ?? []).map((c) => [c.npc, c.name]));
   const order = [...new Set(places.map((k) => k.npc))];
@@ -551,14 +591,14 @@ function mapTab(e, data, token) {
     const at = floorIndex;
     const floor = floors[at] ?? null;
     if (floor) {
-      if (!bitmaps.has(at)) bitmaps.set(at, await loadBitmap(e.instance, at));
+      if (!bitmaps.has(at)) bitmaps.set(at, await loadBitmap(e.instance, floor, at));
       if (token.stale || at !== floorIndex) return;
       const bit = bitmaps.get(at);
       const placed = drawFloor(canvas, bit, e, floor, filter, order);
       const total = places.filter((k) => filter === NO_CREATURE || k.npc === filter).length;
       credit.textContent = bit && floor.credit ? floor.credit : "";
       credit.hidden = !credit.textContent;
-      if (!bit) status.textContent = "This floor has no picture in OpenMap.";
+      if (!bit) status.textContent = floor.plan ? "This floor has no picture." : "This floor has no picture in OpenMap.";
       else if (!places.length) status.textContent = "No kill places recorded yet.";
       else if (!floor.yards) status.textContent = "This floor has no coordinates, so kill places are in the plot below.";
       else status.textContent = `${num(placed)} of ${plural(total, "kill place", "kill places")} on this floor.`;
@@ -592,6 +632,19 @@ function mapTab(e, data, token) {
   const renderPins = () => {
     pinList.replaceChildren();
     const floor = floors[floorIndex];
+    if (floor?.plan) {
+      bossRows(e).forEach(({ name, stat }, i) => {
+        const here = floor.pins.find((p) => p.n === i + 1);
+        const other = here ? null : floors.find((f) => f.pins.some((p) => p.n === i + 1));
+        const li = el("li", here ? "" : "dg-dim");
+        const label = elText("span", "dg-pinname", name);
+        if (other) label.title = other.name;
+        li.append(elText("span", here || other ? "dg-pin" : "", here || other ? String(i + 1) : ""), label, elText("b", "", stat ? plural(stat.kills, "kill", "kills") : "Not killed"));
+        pinList.append(li);
+      });
+      if (!pinList.children.length) pinList.append(elText("li", "dim", "No bosses recorded yet"));
+      return;
+    }
     const pins = floor ? bossPins(e, floor).sort((a, b) => a.n - b.n) : [];
     for (const p of pins) {
       const li = el("li", p.stat ? "" : "dg-dim");
@@ -601,14 +654,7 @@ function mapTab(e, data, token) {
     if (floor && !pins.length) pinList.append(elText("li", "dim", "No bosses on this floor"));
   };
 
-  if (!data.catalog) {
-    const why = el("div", "empty");
-    if (data.reason === "no-dungeons") why.append("OpenMap has no dungeon maps.");
-    else openmapMissing(why, { reason: data.reason });
-    out.push(why);
-  } else if (!floors.length) {
-    out.push(line("OpenMap has no floor maps for this dungeon"));
-  } else {
+  if (floors.length) {
     view.append(canvas, credit);
     const bar = el("div", "dg-bar");
     if (floors.length > 1) bar.append(picker);
@@ -618,10 +664,17 @@ function mapTab(e, data, token) {
     stage.append(bar, wrap, status, legend);
     out.push(stage);
     renderPins();
+  } else if (!data.catalog) {
+    const why = el("div", "empty");
+    if (data.reason === "no-dungeons") why.append("OpenMap has no dungeon maps.");
+    else openmapMissing(why, { reason: data.reason });
+    out.push(why);
+  } else {
+    out.push(line("OpenMap has no floor maps for this dungeon"));
   }
 
   if (!places.length) {
-    if (!(data.catalog && floors.length)) out.push(line("No kill places recorded yet"));
+    if (!floors.length) out.push(line("No kill places recorded yet"));
   } else {
     if (!floors.length) {
       const bar = el("div", "dg-bar");
