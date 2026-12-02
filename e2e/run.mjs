@@ -5965,7 +5965,7 @@ const CHECKS = [
       const events = await app.until(`(() => { const n = Number(/([\\d,]+) events/.exec(document.querySelector("#head-stats").textContent)?.[1].replace(/,/g, "")); return n > ${before} ? n : 0; })()`, `the events in the header rise above ${before}`, 5000);
       expectEqual("events the header gained", events - before, LATER.lines.length);
       const data = path.join(ctx.site.app.wow, "_forever_", "Interface", "AddOns", "ScarletData");
-      const host = ctx.website.url.replace(/^https?:\/\//, "").replace(/\./g, "\\.");
+      const host = escapeRegExp(ctx.website.url.replace(/^https?:\/\//, ""));
       expectMatch("Digest.lua says uploading is off and no character has a page", read(path.join(data, "Digest.lua")), new RegExp(`^  web = \\{ upload = false, linked = false, host = "${host}", sync = 0 \\},$`, "m"));
       expectNoMatch("Digest.lua gives no character a web page while uploading is off", read(path.join(data, "Digest.lua")), /page = /);
     },
