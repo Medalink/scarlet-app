@@ -16,7 +16,7 @@
 //! the app manages it from then on. They write the same way and ignore the "keep current" switch.
 //!
 //! An update writes the zip's files and removes only files the previous marker listed and the
-//! zip no longer has. `Digest.lua`, which the companion once wrote here, is in neither, so it
+//! zip no longer has, and code files (`.lua`, `.toc`, `.xml`) the zip does not have. `Digest.lua`, which the companion once wrote here, is in neither, so it
 //! stays until the companion removes it. The zip is checked against the updater key (minisign)
 //! before a byte of it is written.
 //!
@@ -42,7 +42,7 @@ use tauri::{AppHandle, Emitter};
 pub const MARKER: &str = ".scarlet-app.json";
 const MANAGER: &str = "scarlet-app";
 /// The folder the zip carries today; more come from the feed's `addon.folders`.
-const MAIN: &str = "Scarlet";
+pub(crate) const MAIN: &str = "Scarlet";
 const DATA: &str = "ScarletData";
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 const MAX_ZIP: u64 = 16 << 20;
@@ -51,7 +51,7 @@ const MAX_ENTRIES: usize = 4000;
 const MAX_WALK: usize = 20_000;
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
-struct Marker {
+pub(crate) struct Marker {
     managed_by: String,
     version: String,
     /// Files written by the app, relative to the folder, with `/` separators.
@@ -62,7 +62,7 @@ struct Marker {
 
 /// Who looks after a folder.
 #[derive(Debug, PartialEq, Eq)]
-enum Class {
+pub(crate) enum Class {
     Missing,
     /// Installed by this app.
     Ours(Marker),
@@ -141,7 +141,7 @@ fn tocs(dir: &Path) -> Vec<String> {
         .collect()
 }
 
-fn marker_file(dir: &Path, canon_dir: &Path, rel: &str) -> Option<PathBuf> {
+pub(crate) fn marker_file(dir: &Path, canon_dir: &Path, rel: &str) -> Option<PathBuf> {
     if rel.contains('\\') || rel.contains(':') {
         return None;
     }
@@ -172,7 +172,7 @@ fn read_marker(dir: &Path) -> Option<Marker> {
     Some(m)
 }
 
-fn classify(dir: &Path) -> Class {
+pub(crate) fn classify(dir: &Path) -> Class {
     let Ok(meta) = fs::symlink_metadata(dir) else {
         return Class::Missing;
     };
@@ -210,7 +210,7 @@ fn classify(dir: &Path) -> Class {
 }
 
 /// The version a folder reports: what the app recorded, else its TOC's `## Version:`.
-fn installed_version(dir: &Path, class: &Class) -> Option<String> {
+pub(crate) fn installed_version(dir: &Path, class: &Class) -> Option<String> {
     if let Class::Ours(m) = class
         && m.version != "0.0.0"
     {
@@ -221,7 +221,7 @@ fn installed_version(dir: &Path, class: &Class) -> Option<String> {
     toc_value(&toc, "Version").filter(|v| !v.is_empty())
 }
 
-fn addons_dir(wow: &Path) -> PathBuf {
+pub(crate) fn addons_dir(wow: &Path) -> PathBuf {
     scarlet::gamedir::game_dir(wow)
         .join("Interface")
         .join("AddOns")
@@ -229,9 +229,9 @@ fn addons_dir(wow: &Path) -> PathBuf {
 
 // ---- the zip -----------------------------------------------------------------------------------
 
-struct Packed {
+pub(crate) struct Packed {
     /// (folder, path inside it with `/`, bytes)
-    files: Vec<(String, String, Vec<u8>)>,
+    pub(crate) files: Vec<(String, String, Vec<u8>)>,
 }
 
 fn pubkey(app: &AppHandle) -> Result<String, String> {
@@ -254,7 +254,7 @@ fn unbase64(text: &str) -> Result<String, String> {
 
 /// Checks the zip against the updater key, and that the signature is for this very file name
 /// (its trusted comment is signed, so a feed cannot pair an old zip with a new version).
-fn verify(app: &AppHandle, zip: &[u8], offer: &AddonOffer) -> Result<(), String> {
+pub(crate) fn verify(app: &AppHandle, zip: &[u8], offer: &AddonOffer) -> Result<(), String> {
     let key = minisign_verify::PublicKey::decode(&unbase64(&pubkey(app)?)?)
         .map_err(|e| format!("The update key is not readable: {e}"))?;
     let sig = minisign_verify::Signature::decode(&unbase64(&offer.signature)?)
@@ -283,7 +283,7 @@ fn folder_ok(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-fn unpack(zip: &[u8]) -> Result<Packed, String> {
+pub(crate) fn unpack(zip: &[u8]) -> Result<Packed, String> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip))
         .map_err(|e| format!("The addon zip is not readable: {e}"))?;
     if archive.len() > MAX_ENTRIES {
@@ -337,7 +337,7 @@ fn unpack(zip: &[u8]) -> Result<Packed, String> {
     Ok(Packed { files })
 }
 
-fn download(
+pub(crate) fn download(
     offer: &AddonOffer,
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<Vec<u8>, String> {
@@ -363,7 +363,7 @@ fn download(
 
 // ---- writing -----------------------------------------------------------------------------------
 
-fn file_hash(bytes: &[u8]) -> String {
+pub(crate) fn file_hash(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -429,10 +429,8 @@ fn apply(
     for (rel, bytes) in files {
         write_file(dir, rel, bytes)?;
     }
-    if let Some(m) = old
-        && let Ok(canon_dir) = fs::canonicalize(dir)
-    {
-        for rel in &m.files {
+    if let Ok(canon_dir) = fs::canonicalize(dir) {
+        for rel in old.iter().flat_map(|m| &m.files) {
             if new_rel.contains(rel) || rel.eq_ignore_ascii_case("Digest.lua") {
                 continue;
             }
@@ -469,7 +467,7 @@ fn remove_and_prune(path: &Path, canon_dir: &Path) {
 // ---- running -----------------------------------------------------------------------------------
 
 static LAST: Mutex<Option<Last>> = Mutex::new(None);
-static RUNNING: Mutex<()> = Mutex::new(());
+pub(crate) static RUNNING: Mutex<()> = Mutex::new(());
 
 #[derive(Clone)]
 struct Last {
@@ -486,7 +484,7 @@ fn say(text: String, error: bool) {
     });
 }
 
-fn offered_folders(offer: &AddonOffer) -> Vec<String> {
+pub(crate) fn offered_folders(offer: &AddonOffer) -> Vec<String> {
     let mut v = vec![MAIN.to_string()];
     for f in &offer.folders {
         if folder_ok(f) && !f.eq_ignore_ascii_case(DATA) && !v.contains(f) {
@@ -519,7 +517,7 @@ fn is_modified(dir: &Path, marker: &Marker) -> bool {
     collect_extra_code(dir, "", 0, &mut seen, &marker.hashes, &mut extras) || !extras.is_empty()
 }
 
-fn collect_extra_code(
+pub(crate) fn collect_extra_code(
     dir: &Path,
     prefix: &str,
     depth: usize,
@@ -633,7 +631,9 @@ pub fn run(app: &AppHandle) {
     }
     let packed = match download(&offer, |_, _| {}).and_then(|zip| {
         verify(app, &zip, &offer)?;
-        unpack(&zip)
+        let packed = unpack(&zip)?;
+        crate::addon_check::save_signed(&offer.version, &packed);
+        Ok(packed)
     }) {
         Ok(p) => p,
         Err(e) => {
@@ -925,6 +925,7 @@ pub fn addon_install(app: AppHandle, folder: String, takeover: bool) -> Result<S
     emit("write", 0, None);
     verify(&app, &zip, &offer)?;
     let packed = unpack(&zip)?;
+    crate::addon_check::save_signed(&offer.version, &packed);
     let files: Vec<(&str, &[u8])> = packed
         .files
         .iter()

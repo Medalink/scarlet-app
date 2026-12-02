@@ -2894,6 +2894,43 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "Settings > Addon lists the checks of an addon folder with a missing file, a character with it off and the addon's own errors",
+    async run(ctx) {
+      const s = ctx.site.addon;
+      writeFaulted(s.wow, ctx.now);
+      expectEqual("exporting the addon fixture", exportSite(ctx, s).code, 0);
+      const game = path.join(s.wow, "_forever_");
+      const folder = path.join(game, "Interface", "AddOns", "Scarlet");
+      const account = path.join(game, "WTF", "Account", "E2EADDON");
+      const put = (file, text) => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, text);
+      };
+      put(path.join(folder, "Scarlet.toc"), "## Interface: 16001\n## Title: Scarlet\n## Version: 0.0.0-dev\nCore.lua\nGone.lua\n");
+      put(path.join(folder, "Core.lua"), "local _, Scarlet = ...\n");
+      put(path.join(account, "Realm", "Name-Surname", "AddOns.txt"), "Scarlet: disabled\n");
+      put(path.join(account, "Realm", "Other-Surname", "AddOns.txt"), "Scarlet: enabled\n");
+      put(path.join(account, "SavedVariables", "Scarlet.lua"), "ScarletDB = {}\n");
+      fs.mkdirSync(s.out, { recursive: true });
+      fs.mkdirSync(s.home, { recursive: true });
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        await open(app, "settings", /Checks Ran/, null, "settings/addon");
+        await app.until(`document.querySelectorAll("#body .check").length === 5`, "the five checks are listed");
+        const page = await app.evaluate(BODY);
+        expectMatch("the checks of the Scarlet folder", page, /Checks Ran .*Files Not compared.*Load list 1 file the TOC loads is missing Gone\.lua.*Enabled Off for 1 of 2 characters Name-Surname.*Recording Saved.*Lua errors 3 in the last 7 days ×2 Gather\.lua:621 UNKNOWN\(\) ×1 Gather\.lua:621 attempt to index field 'hud' \(a nil value\)/);
+        expectMatch("the button that runs them again", page, /Run checks/);
+        expectNoMatch("the checks", page, /undefined|NaN/);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "a goal saved in the ledger reaches goals.json and Goals.lua with its title escaped, and removing it empties both",
     async run(ctx) {
       const s = ledgerSite(ctx);
@@ -7450,7 +7487,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), strangers: site(path.join(dir, "strangers")), cached: site(path.join(dir, "cached")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), plans: site(path.join(dir, "plans")), combat: site(path.join(dir, "combat")), combatCopy: site(path.join(dir, "combatcopy")), combatUp: site(path.join(dir, "combatup")), fights: site(path.join(dir, "fights")), rulesCold: site(path.join(dir, "rulescold")), rulesHeld: site(path.join(dir, "rulesheld")), rulesWatch: site(path.join(dir, "ruleswatch")), combatApp: site(path.join(dir, "combatapp")), masks: site(path.join(dir, "masks")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), addon: site(path.join(dir, "addon")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), strangers: site(path.join(dir, "strangers")), cached: site(path.join(dir, "cached")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), plans: site(path.join(dir, "plans")), combat: site(path.join(dir, "combat")), combatCopy: site(path.join(dir, "combatcopy")), combatUp: site(path.join(dir, "combatup")), fights: site(path.join(dir, "fights")), rulesCold: site(path.join(dir, "rulescold")), rulesHeld: site(path.join(dir, "rulesheld")), rulesWatch: site(path.join(dir, "ruleswatch")), combatApp: site(path.join(dir, "combatapp")), masks: site(path.join(dir, "masks")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

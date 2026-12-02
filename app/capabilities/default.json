@@ -95,6 +95,7 @@
     "allow-set-track",
     "allow-release-notes",
     "allow-addon-status",
+    "allow-addon-checks",
     "allow-set-keep-addon",
     "allow-addon-install",
     "allow-upload-get",

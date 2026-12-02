@@ -2,6 +2,7 @@
 //! into memory and serves aggregates to the static UI in ui/.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod addon_check;
 mod addon_sync;
 mod addons;
 mod agg;
@@ -219,6 +220,7 @@ fn main() {
             updater::set_track,
             updater::release_notes,
             addon_sync::addon_status,
+            addon_check::addon_checks,
             addon_sync::set_keep_addon,
             addon_sync::addon_install,
             upload::upload_get,

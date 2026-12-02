@@ -99,6 +99,7 @@ struct Shared {
     notes: String,
     date: Option<String>,
     checked_ms: Option<i64>,
+    ok_ms: Option<i64>,
     error: Option<String>,
     checking: bool,
     installing: bool,
@@ -111,6 +112,7 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
     notes: String::new(),
     date: None,
     checked_ms: None,
+    ok_ms: None,
     error: None,
     checking: false,
     installing: false,
@@ -184,6 +186,7 @@ pub async fn refresh(app: &AppHandle) {
                 s.checked_ms = Some(now_ms());
                 match result {
                     Ok(f) => {
+                        s.ok_ms = s.checked_ms;
                         s.error = None;
                         s.update = f.update;
                         s.feed = f.feed;
@@ -287,6 +290,7 @@ pub struct Info {
     checking: bool,
     installing: bool,
     checked_ms: Option<i64>,
+    ok_ms: Option<i64>,
     error: Option<String>,
     /// The newest version on the chosen track, when it has one.
     latest: Option<String>,
@@ -310,6 +314,7 @@ pub fn info(app: &AppHandle) -> Info {
         checking: s.checking,
         installing: s.installing,
         checked_ms: s.checked_ms,
+        ok_ms: s.ok_ms,
         error: s.error.clone(),
         latest: s.feed.as_ref().map(|f| f.version.to_string()),
         offered: s.update.as_ref().map(|u| Offered {

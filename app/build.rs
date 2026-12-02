@@ -83,6 +83,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "set_track",
             "release_notes",
             "addon_status",
+            "addon_checks",
             "set_keep_addon",
             "addon_install",
             "upload_get",

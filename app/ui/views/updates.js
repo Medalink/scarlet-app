@@ -117,7 +117,35 @@ const progressLabel = (p) =>
       ? `Downloading… ${kb(p.done)}${p.total ? ` of ${kb(p.total)}` : ""}`
       : "Downloading…";
 
-function folderRow(f, track, onChange) {
+function feedNote(info) {
+  const note = text("span", "when", "");
+  if (info.checking) {
+    note.textContent = " · Checking…";
+  } else if (info.error && info.checked_ms) {
+    note.append(" · Check failed ", stamp(info.checked_ms));
+    if (info.ok_ms) note.append(", last good ", stamp(info.ok_ms));
+  } else if (info.checked_ms) {
+    note.append(" · ", stamp(info.checked_ms, "Checked "));
+  }
+  return note;
+}
+
+function checksBlock(row, report) {
+  const head = el("div", "checks-head");
+  head.append(text("b", "", "Checks"), text("span", "when", ""));
+  head.lastChild.appendChild(stamp(report.ran_ms, "Ran "));
+  row.appendChild(head);
+  for (const c of report.checks) {
+    const one = el("div", "check");
+    const value = text("span", "", c.text);
+    if (c.ms) value.appendChild(stamp(c.ms));
+    one.append(el("span", `dot ${c.level}`), text("span", "when", c.name), value);
+    for (const item of c.items) one.appendChild(text("div", "check-item", item));
+    row.appendChild(one);
+  }
+}
+
+function folderRow(f, track, onChange, info, report, checking) {
   const trackName = track === "beta" ? "Beta" : "Release";
   const row = el("div", "addon-row");
   const head = el("div", "addon-head");
@@ -127,8 +155,12 @@ function folderRow(f, track, onChange) {
   row.appendChild(head);
   line(row, "Installed", f.installed ? f.installed : f.manager === "missing" ? "Not installed" : "Unknown");
   line(row, `Latest ${trackName}`, f.latest || "Unknown");
+  row.lastChild.lastChild.appendChild(feedNote(info));
   if (f.kept_by) line(row, "Managed by", f.kept_by);
-  if (f.modified) line(row, "Files", "Modified since the install");
+  if (f.modified && !report) line(row, "Files", "Modified since the install");
+  if (info.error) row.appendChild(text("div", "status err", info.error));
+  const filesBad = report?.checks.some((c) => c.name === "Files" && c.level === "bad");
+  if (report) checksBlock(row, report);
   const err = el("div", "status err");
   err.textContent = failures.get(f.name) || "";
   row.appendChild(err);
@@ -179,15 +211,20 @@ function folderRow(f, track, onChange) {
       return;
     }
     const go = f.takeover ? () => drawActions(true) : () => run(false);
+    if (f.manager !== "missing") {
+      const check = button(checking ? "Checking…" : "Run checks", false, onChange);
+      check.disabled = checking;
+      actions.appendChild(check);
+    }
     if (f.can_install) actions.appendChild(button("Install", true, go));
     if (f.can_update) actions.appendChild(button(`Update to ${f.latest}`, true, go));
-    if (f.can_reinstall) actions.appendChild(button("Reinstall", !f.can_update, go));
+    if (f.can_reinstall) actions.appendChild(button(filesBad && !f.can_update ? "Restore files" : "Reinstall", !f.can_update, go));
   };
   drawActions();
   return row;
 }
 
-function addonBlock(parent, a, onChange) {
+function addonBlock(parent, a, onChange, info, reports, checking) {
   const sw = makeSwitch("Keep the addon up to date", a.keep);
   sw.onclick = async () => {
     await invoke("set_keep_addon", { on: !sw.classList.contains("on") });
@@ -198,7 +235,10 @@ function addonBlock(parent, a, onChange) {
   if (a.problem) {
     list.appendChild(text("div", "status", a.problem));
   } else {
-    for (const f of a.folders) list.appendChild(folderRow(f, a.track, onChange));
+    for (const f of a.folders) {
+      const report = reports.find((r) => r.folder === f.name);
+      list.appendChild(folderRow(f, a.track, onChange, info, report, checking));
+    }
   }
   parent.appendChild(list);
   if (a.last) {
@@ -319,15 +359,26 @@ export async function renderAddon(body) {
   body.appendChild(box);
   await listenOnce();
 
+  let seq = 0;
+  let reports = [];
+  const paint = (addon, info, checking) => {
+    box.textContent = "";
+    addonBlock(box, addon, draw, info, reports, checking);
+  };
   const draw = async () => {
-    const addon = await invoke("addon_status");
+    const n = ++seq;
+    const [addon, info] = await Promise.all([invoke("addon_status"), invoke("update_info")]);
     if (!box.isConnected) {
       if (redraw === draw) redraw = null;
       return;
     }
+    if (n !== seq) return;
     refreshProblems();
-    box.textContent = "";
-    addonBlock(box, addon, draw);
+    paint(addon, info, true);
+    const checked = await invoke("addon_checks");
+    if (n !== seq || !box.isConnected) return;
+    reports = checked;
+    paint(addon, info, false);
   };
   redraw = draw;
   await draw();

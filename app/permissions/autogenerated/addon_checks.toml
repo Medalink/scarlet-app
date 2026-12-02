@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-addon-checks"
+description = "Enables the addon_checks command without any pre-configured scope."
+commands.allow = ["addon_checks"]
+
+[[permission]]
+identifier = "deny-addon-checks"
+description = "Denies the addon_checks command without any pre-configured scope."
+commands.deny = ["addon_checks"]
