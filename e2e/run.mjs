@@ -6190,7 +6190,14 @@ const CHECKS = [
         expectEqual("the tab's worth at the time and at current prices", thenView.figs.worth, { chosen: worthOf(2447, true) + worthOf(2450, true), other: worthOf(2447, false) + worthOf(2450, false) });
         expectEqual("a haul on an earlier day is not worth what it is today", worthOf(2447, true) !== worthOf(2447, false), true);
         const todayDay = thenView.days.list[thenView.days.list.length - 1];
-        expectEqual("today's haul is worth the same on both bases", [todayDay.value.chosen, todayDay.value.other, todayDay.value.chosen > 0], [Math.max(250, 300) * 4 + 120 * 4, Math.max(250, 300) * 4 + 120 * 4, true]);
+        const localDayLabel = (at) => {
+          const d = new Date(at);
+          return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        };
+        const gatheredOnLastDay = (first) =>
+          [0, 1, 2, 3].filter((n) => localDayLabel((who.sessions[2].start + first + 3 + n * 25) * 1000) === todayDay.day).length;
+        const todayUnits = [120 * gatheredOnLastDay(10), 300 * gatheredOnLastDay(400)];
+        expectEqual("today's haul is worth the same on both bases", [todayDay.value.chosen, todayDay.value.other, todayDay.value.chosen > 0], [todayUnits[0] + todayUnits[1], todayUnits[0] + todayUnits[1], true]);
         const detail = await professionItemPairs(app, ctx, "herb", 2447, false, "all", "then", who.name);
         expectEqual("the 8 herbs before the first price on record take the first price on record", detail.fallback, { units: 8, before: utcDay(Date.now() - FIRST_AGO * DAY_MS) });
         expectEqual("the average at the time is the worth of the lots over their units", detail.average_then, Math.round(worthOf(2447, true) / 18));
