@@ -2084,6 +2084,30 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the title bar shows the app's CPU, memory and FPS between the character list and the window buttons, with the details on hover",
+    async run(ctx) {
+      const app = running(ctx);
+      await app.viewport(1280, 840);
+      await selectCharacter(app, "");
+      const order = await app.evaluate(`[...document.querySelector("header").children].map((el) => el.id || el.className)`);
+      expectEqual("character list, counter, window buttons", order.slice(order.indexOf("char"), order.indexOf("char") + 3), ["char", "telemetry", "winctl"]);
+      await app.until(`/^\\d+%$/.test(document.querySelector('#telemetry [data-t="cpu"]').textContent) && /^\\d+[MG]$/.test(document.querySelector('#telemetry [data-t="mem"]').textContent)`, "CPU and memory in the title bar", 10000);
+      const stats = await app.evaluate(`(async () => (await import("/bridge.js")).invoke("runtime_stats"))()`);
+      expectEqual("the app reads its own memory, threads and uptime", stats.resident_bytes > 0 && stats.virtual_bytes > 0 && stats.threads > 0 && stats.uptime_secs >= 0, true);
+      await app.until(`/^\\d+$/.test(document.querySelector('#telemetry [data-t="fps"]').textContent)`, "FPS in the title bar", 10000);
+      console.log(`  title bar: ${await app.evaluate(`document.querySelector("#telemetry").innerText.replace(/\\s+/g, " ")`)}`);
+      const rows = await app.evaluate(`[...document.querySelectorAll("#telemetry-card dt")].map((dt) => dt.textContent)`);
+      expectEqual("hover card rows", rows, ["CPU", "Resident Memory", "Virtual Memory", "FPS Average", "FPS Low", "Threads", "Uptime", "Read I/O", "Write I/O"]);
+      await app.screenshot(path.join(ctx.dir, "title-bar.png"));
+      await app.evaluate(`document.querySelector("#telemetry").focus()`);
+      await app.until(`getComputedStyle(document.querySelector("#telemetry-card")).opacity === "1"`, "the hover card", 3000);
+      await app.screenshot(path.join(ctx.dir, "title-bar-card.png"));
+      await app.evaluate(`document.activeElement.blur()`);
+      expectEqual("exceptions, console errors and failed requests", app.problems, []);
+    },
+  },
+  {
+    lane: "app",
     name: "data health shows a row per character with the overview's recorded time and unrecorded stretches",
     async run(ctx) {
       const app = running(ctx);

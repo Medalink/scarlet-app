@@ -58,6 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "lifetime",
             "compress_export",
             "compress_logs",
+            "runtime_stats",
             "toggle_watch",
             "set_setup_done",
             "sizes",

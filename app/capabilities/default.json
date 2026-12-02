@@ -136,6 +136,7 @@
     "allow-share-route",
     "allow-share-card-copy",
     "allow-share-card-save",
-    "allow-journey"
+    "allow-journey",
+    "allow-runtime-stats"
   ]
 }

@@ -47,6 +47,7 @@ mod recap;
 mod replay;
 mod roster;
 mod run;
+mod runtime;
 mod session_groups;
 mod settings;
 mod share;
@@ -136,6 +137,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::app_state,
+            runtime::runtime_stats,
             addons::addons,
             commands::overview,
             roster::roster,

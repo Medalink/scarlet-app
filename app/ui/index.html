@@ -16,6 +16,24 @@
     <div class="spacer"></div>
     <div id="head-stats" class="head-stats"></div>
     <select id="char" title="Character" aria-label="Character"><option value="">All characters</option></select>
+    <div class="telemetry">
+      <button type="button" id="telemetry" aria-label="Runtime telemetry" aria-describedby="telemetry-card">
+        <span class="metric">CPU: <b data-t="cpu">0%</b></span>
+        <span class="metric">MEM: <b data-t="mem">--</b></span>
+        <span class="metric">FPS: <b data-t="fps">--</b></span>
+      </button>
+      <dl class="telemetry-card" id="telemetry-card" role="tooltip">
+        <dt>CPU</dt><dd data-t="cpu">0%</dd>
+        <dt>Resident Memory</dt><dd data-t="resident">Unavailable</dd>
+        <dt>Virtual Memory</dt><dd data-t="virtual">Unavailable</dd>
+        <dt>FPS Average</dt><dd data-t="fpsAvg">Unavailable</dd>
+        <dt>FPS Low</dt><dd data-t="fpsLow">Unavailable</dd>
+        <dt>Threads</dt><dd data-t="threads">Unavailable</dd>
+        <dt>Uptime</dt><dd data-t="uptime">Unavailable</dd>
+        <dt>Read I/O</dt><dd data-t="read">Unavailable</dd>
+        <dt>Write I/O</dt><dd data-t="write">Unavailable</dd>
+      </dl>
+    </div>
     <div class="winctl">
       <button id="win-min" type="button" aria-label="Minimize" title="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"/></svg></button>
       <button id="win-max" type="button" aria-label="Maximize" title="Maximize"><svg class="i-max" viewBox="0 0 10 10" aria-hidden="true"><path d="M.5.5h9v9h-9z"/></svg><svg class="i-restore" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5V.5h7v7h-2M.5 2.5h7v7h-7z"/></svg></button>
@@ -30,6 +48,7 @@
     </main>
   </div>
   <script type="module" src="titlebar.js"></script>
+  <script type="module" src="telemetry.js"></script>
   <script type="module" src="main.js"></script>
 </body>
 </html>
