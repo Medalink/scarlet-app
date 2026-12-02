@@ -1807,6 +1807,50 @@ const CHECKS = [
   },
   {
     lane: "cli",
+    name: "an export keeps a .zst copy of each settled combat log, in Logs or in a folder inside it, writes none of a log still being written, and writes a copy again only when the log grew",
+    async run(ctx) {
+      const s = site(path.join(ctx.dir, "combatkept"));
+      writeCombat(s.wow);
+      writeCombatLog(s.wow, "all");
+      writeCombatLog(s.wow, "plain");
+      const logs = path.join(s.wow, "_forever_", "Logs");
+      const inside = "WoWCombatLog-120126_211500.txt";
+      fs.mkdirSync(path.join(logs, "moved"), { recursive: true });
+      fs.writeFileSync(path.join(logs, "moved", `Archive-${inside}`), fs.readFileSync(path.join(logs, COMBAT_LOGS.advanced)));
+      ageFile(path.join(logs, COMBAT_LOGS.advanced), 1);
+      ageFile(path.join(logs, "moved", `Archive-${inside}`), 1);
+      const copies = path.join(s.out, "combatlogs");
+      const copyOf = (name) => path.join(copies, `${name}.zst`);
+      const listed = () => fs.readdirSync(copies).filter((file) => file.includes(".zst")).sort();
+      const stamp = (name) => `${crypto.createHash("sha256").update(fs.readFileSync(copyOf(name))).digest("hex")} ${fs.statSync(copyOf(name)).mtimeMs}`;
+      const run = (what, seconds) => {
+        const said = seconds ? exportSiteSettling(ctx, s, seconds) : exportSite(ctx, s);
+        expectEqual(`exit code of the export ${what} (${said.err})`, said.code, 0);
+        return said;
+      };
+
+      run("with two settled logs and one still being written");
+      expectEqual("copies of two settled logs, none of the log still being written", listed(), [`${COMBAT_LOGS.advanced}.zst`, `${inside}.zst`].sort());
+      expectEqual("the copy of a log in Logs", zlib.zstdDecompressSync(fs.readFileSync(copyOf(COMBAT_LOGS.advanced))).equals(fs.readFileSync(path.join(logs, COMBAT_LOGS.advanced))), true);
+      expectEqual("the copy of a log in a folder inside Logs, named from WoWCombatLog on", zlib.zstdDecompressSync(fs.readFileSync(copyOf(inside))).equals(fs.readFileSync(path.join(logs, "moved", `Archive-${inside}`))), true);
+      const first = [stamp(COMBAT_LOGS.advanced), stamp(inside)];
+      run("with nothing new");
+      expectEqual("the copies after an export with nothing new, by hash and time", [stamp(COMBAT_LOGS.advanced), stamp(inside)], first);
+
+      const grown = path.join(logs, COMBAT_LOGS.advanced);
+      fs.appendFileSync(grown, "12/1/2026 20:40:00.000  COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,1,BUILD_VERSION,1.15.8,PROJECT_ID,5\n");
+      ageFile(grown, 1);
+      run("with a log that grew");
+      expectEqual("the copy of the log that grew", zlib.zstdDecompressSync(fs.readFileSync(copyOf(COMBAT_LOGS.advanced))).equals(fs.readFileSync(grown)), true);
+      expectEqual("the copy of the log that did not grow is not written again", stamp(inside), first[1]);
+
+      await sleep(1500);
+      run("after the log still being written was quiet for the settle time", 1);
+      expectEqual("the copy of the log that settled", zlib.zstdDecompressSync(fs.readFileSync(copyOf(COMBAT_LOGS.plain))).equals(fs.readFileSync(path.join(logs, COMBAT_LOGS.plain))), true);
+    },
+  },
+  {
+    lane: "cli",
     needs: "the Windows credential store",
     name: "a combat log's fights become fight lines of the character that logged them, are rewritten only when they change, and upload in a combatlog part",
     async run(ctx) {
@@ -1841,7 +1885,7 @@ const CHECKS = [
       expectEqual("the player who died and where", [death[3] === players[FIGHTS.ally][3], death[5], death[6], death[7]], [true, String(FIGHTS_SPOT.x * 10), String(FIGHTS_SPOT.y * 10), String(FIGHTS_SPOT.map)]);
       expectEqual("the interrupt", code("FI")[0].slice(3, 8), ["i", players[FIGHTS.ally][3], "15487", "5116", "1"]);
       expectEqual("no line names the stranger who logged the other log", all.filter((f) => f.some((x) => x.includes(FIGHTS.stranger))), []);
-      expectEqual("combat log stores of the two logs", fs.readdirSync(path.join(s.out, "combatlogs")).sort(), [`${FIGHTS_LOGS.first}.deaths`, `${FIGHTS_LOGS.first}.fights`, `${FIGHTS_LOGS.stranger}.deaths`, `${FIGHTS_LOGS.stranger}.fights`].sort());
+      expectEqual("combat log stores and copies of the two logs", fs.readdirSync(path.join(s.out, "combatlogs")).sort(), [`${FIGHTS_LOGS.first}.deaths`, `${FIGHTS_LOGS.first}.fights`, `${FIGHTS_LOGS.first}.zst`, `${FIGHTS_LOGS.stranger}.deaths`, `${FIGHTS_LOGS.stranger}.fights`, `${FIGHTS_LOGS.stranger}.zst`].sort());
 
       const file = path.join(payloads, derived()[0]);
       const before = [fs.readFileSync(file), fs.statSync(file).mtimeMs];
@@ -2552,7 +2596,7 @@ const CHECKS = [
     run(ctx) {
       const unknown = scarlet(ctx, "bogus", "--wow", ctx.site.cli.wow, "--out", ctx.site.cli.out);
       if (unknown.code === 0) throw mismatch("exit code of an unknown command", "not 0", "0");
-      expectMatch("the message for an unknown command", unknown.err, /unknown command 'bogus' \(use export, watch, logs, sales or upload\)/);
+      expectMatch("the message for an unknown command", unknown.err, /unknown command 'bogus' \(use export, watch, sales or upload\)/);
       const bare = scarlet(ctx);
       expectEqual("exit code with no command", bare.code, 2);
       expectMatch("the usage line", bare.err, /usage: scarlet <export\|watch\|logs\|sales\|upload>/);

@@ -1,4 +1,4 @@
-//! The three commands: export, watch, logs. Plus SavedVariables discovery
+//! The commands export and watch. Plus SavedVariables discovery
 //! and state.json bookkeeping.
 
 use crate::addons;
@@ -37,10 +37,9 @@ use flate2::read::{DeflateDecoder, ZlibDecoder};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::error::Error;
-use std::ffi::OsStr;
-use std::fs::{self, File};
+use std::fs;
 use std::hash::BuildHasherDefault;
-use std::io::{BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
@@ -521,6 +520,7 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
         }
     }
     let log_changed = combatlog::refresh(wows, out);
+    combatlog::keep(wows, out);
     let (deaths, fights) = if runs.is_empty() && !log_changed.deaths && !log_changed.fights {
         (Vec::new(), Default::default())
     } else {
@@ -2033,67 +2033,6 @@ pub fn watch_all(wows: &[PathBuf], out: &Path) -> Result<(), Box<dyn Error>> {
         }
         std::thread::sleep(Duration::from_secs(5));
     }
-}
-
-/// zstd-compress finished WoWCombatLog txt files; originals untouched.
-///
-/// Each running client writes its own `WoWCombatLog-<date>_<time>.txt` in `Logs`, so two
-/// clients never share a file. A log does not say which character wrote it, so the files are
-/// kept whole and not split by character. A file a client
-/// still has open is under ten minutes old and waits; one that cannot be read is skipped and
-/// the others go on.
-pub fn logs_all(wows: &[PathBuf], out: &Path) -> Result<(), Box<dyn Error>> {
-    let dest = out.join("combatlogs");
-    fs::create_dir_all(&dest)?;
-    let mut done = 0;
-    for wow in wows {
-        let src_dir = crate::gamedir::game_dir(wow).join("Logs");
-        let Ok(entries) = fs::read_dir(&src_dir) else {
-            out!("no Logs folder at {}", src_dir.display());
-            continue;
-        };
-        for entry in entries {
-            let entry = entry?;
-            let path = entry.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if !name.starts_with("WoWCombatLog") || path.extension() != Some(OsStr::new("txt")) {
-                continue;
-            }
-            let md = entry.metadata()?;
-            if md.len() == 0 {
-                continue;
-            }
-            let age = SystemTime::now().duration_since(md.modified()?)?;
-            if age < Duration::from_secs(600) {
-                continue;
-            }
-            let target = dest.join(format!("{name}.zst"));
-            if target.exists() {
-                continue;
-            }
-            let src = match File::open(&path) {
-                Ok(f) => f,
-                Err(e) => {
-                    out!("{name}: skipped, {e}");
-                    continue;
-                }
-            };
-            // Through a temp name, so a stop halfway never leaves a short .zst that counts as done.
-            let tmp = dest.join(format!("{name}.zst.tmp"));
-            let mut dst = File::create(&tmp)?;
-            zstd::stream::copy_encode(&mut BufReader::new(src), &mut dst, 3)?;
-            drop(dst);
-            fs::rename(&tmp, &target)?;
-            done += 1;
-            out!("{name} -> {}", target.display());
-        }
-    }
-    if done == 0 {
-        out!("no new combat logs");
-    }
-    Ok(())
 }
 
 /// One game account folder (`WTF\Account\<name>`, such as `1570195#1`): when it last saved

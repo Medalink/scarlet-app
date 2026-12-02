@@ -8,8 +8,9 @@
 //! deaths found, and `<log name>.fights` holds the fight builder's state and the fights it finished. A growing
 //! log is read on from where its stores stopped, a log that has not changed is not opened, and both stores stay
 //! after the game's own log is deleted. The last fight of a log is final once the log stopped growing for the settle time.
-//! A log whose `.txt` is gone but whose `.zst` copy (`export::logs_all`) is kept is read from the copy once,
-//! from where the reading of the `.txt` stopped. A log another program moved into a folder inside `Logs` under a
+//! Every export also keeps `<log name>.zst`, a copy of each log that has settled ([`keep`]); the content size in
+//! its frame header says which length of the log it holds. A log whose `.txt` is gone but whose copy is kept is
+//! read from the copy once, from where the reading of the `.txt` stopped. A log another program moved into a folder inside `Logs` under a
 //! prefixed name (`<folder>/<prefix>WoWCombatLog-*.txt`) keeps the name it had in `Logs` and is read before its
 //! `.zst` copy, so its stores carry on from where the log or the copy was read.
 
@@ -19,7 +20,7 @@ use crate::logline::{Clock, split_fields, tenths};
 use crate::store::{Fight, Store};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -52,7 +53,13 @@ const HOSTILE_OR_NEUTRAL: i64 = 0x60;
 const POSITION_AFTER_INFO_GUID: usize = 14;
 const FIRST_INFO_FIELD: usize = 9;
 
+const COPY_EXT: &str = "zst";
+const COPY_LEVEL: i32 = 3;
+const COPY_CHUNK: usize = 1 << 20;
+const FRAME_HEADER_MAX: usize = 18;
+
 static FAILED: Mutex<Vec<(PathBuf, u64)>> = Mutex::new(Vec::new());
+static COPY_FAILED: Mutex<Vec<(PathBuf, u64)>> = Mutex::new(Vec::new());
 static GROWTH: Mutex<Vec<(PathBuf, u64, SystemTime)>> = Mutex::new(Vec::new());
 type FightStamp = (PathBuf, u64, Option<SystemTime>);
 type LoadedFights = Option<(Vec<FightStamp>, Arc<Vec<Fight>>)>;
@@ -331,21 +338,158 @@ fn fail(path: &Path, len: u64) {
         .push((path.to_path_buf(), len));
 }
 
+fn copy_path(out: &Path, name: &str) -> PathBuf {
+    out.join(DIR).join(format!("{name}.{COPY_EXT}"))
+}
+
+fn copy_failed_at(path: &Path, len: u64) -> bool {
+    COPY_FAILED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|(p, l)| p == path && *l == len)
+}
+
+fn copy_len(out: &Path, name: &str) -> Option<u64> {
+    let mut file = File::open(copy_path(out, name)).ok()?;
+    let mut head = [0u8; FRAME_HEADER_MAX];
+    let mut n = 0;
+    while n < head.len() {
+        match file.read(&mut head[n..]).ok()? {
+            0 => break,
+            k => n += k,
+        }
+    }
+    zstd::zstd_safe::get_frame_content_size(&head[..n])
+        .ok()
+        .flatten()
+}
+
+fn wants_copy(out: &Path, source: &Source, now: SystemTime) -> bool {
+    let Source::Log {
+        name, path, len, ..
+    } = source
+    else {
+        return false;
+    };
+    source.settled(now)
+        && !copy_failed_at(path, *len)
+        && copy_len(out, name).is_none_or(|kept| kept < *len)
+}
+
 /// True when [`refresh`] would read something: a combat log, or the `.zst` copy of one whose `.txt` is gone,
 /// whose stores do not hold its present length, or whose last fight is still open though the log went quiet
 /// for the settle time. Both use the same rule, read from the first bytes of the two stores. A log that could
 /// not be read, or whose store could not be written, at its present length is not asked about again until it
-/// changes or the program starts again.
+/// changes or the program starts again. A log that is settled and has no complete copy also counts.
 pub fn stale(wows: &[PathBuf], out: &Path) -> bool {
     let now = SystemTime::now();
     sources(wows, out).iter().any(|s| {
         let (_, path, len) = s.parts();
-        if failed_at(path, len) {
-            return false;
+        if !failed_at(path, len) {
+            let d = done(out, s, now);
+            if !(d.deaths && d.fights) {
+                return true;
+            }
         }
-        let d = done(out, s, now);
-        !(d.deaths && d.fights)
+        wants_copy(out, s, now)
     })
+}
+
+/// One combat log in the game folder, with what is kept of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub path: PathBuf,
+    /// The name it has from `WoWCombatLog` on, also the name of its stores and its copy.
+    pub name: String,
+    pub len: u64,
+    /// True when the log has been quiet for the settle time.
+    pub settled: bool,
+    /// True when `<out>/combatlogs/<name>.zst` holds all `len` bytes of the log.
+    pub copied: bool,
+}
+
+/// Every combat log in the game folders (in `Logs`, and in folders inside it) with its length, whether it
+/// has settled and whether a complete copy of it is kept.
+pub fn kept(wows: &[PathBuf], out: &Path) -> Vec<Kept> {
+    let now = SystemTime::now();
+    sources(wows, out)
+        .into_iter()
+        .filter_map(|s| {
+            let settled = s.settled(now);
+            match s {
+                Source::Log {
+                    name, path, len, ..
+                } => Some(Kept {
+                    copied: copy_len(out, &name) == Some(len),
+                    path,
+                    name,
+                    len,
+                    settled,
+                }),
+                Source::Copy { .. } => None,
+            }
+        })
+        .collect()
+}
+
+fn write_copy(log: &Path, len: u64, dest: &Path) -> std::io::Result<()> {
+    let mut tmp = dest.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let written = (|| {
+        let mut encoder = zstd::stream::write::Encoder::new(File::create(&tmp)?, COPY_LEVEL)?;
+        encoder.set_pledged_src_size(Some(len))?;
+        let mut file = File::open(log)?.take(len);
+        let mut buf = vec![0u8; COPY_CHUNK];
+        let mut total = 0u64;
+        loop {
+            let n = file.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            encoder.write_all(&buf[..n])?;
+            total += n as u64;
+        }
+        if total != len {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        encoder.finish()?;
+        fs::rename(&tmp, dest)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written
+}
+
+/// Writes `<out>/combatlogs/<name>.zst` for every combat log that has settled and has no complete copy: a
+/// missing one, one of a shorter length (the log grew since), or one that does not say its length. A copy is
+/// compressed from the first `len` bytes into a `.zst.tmp` and renamed, with the length in its frame header,
+/// so a second call with nothing new writes nothing. Returns the number of copies written.
+pub fn keep(wows: &[PathBuf], out: &Path) -> usize {
+    let now = SystemTime::now();
+    let mut written = 0;
+    for source in sources(wows, out) {
+        if !wants_copy(out, &source, now) {
+            continue;
+        }
+        let (name, path, len) = source.parts();
+        let dest = copy_path(out, name);
+        if let Err(e) =
+            fs::create_dir_all(out.join(DIR)).and_then(|()| write_copy(path, len, &dest))
+        {
+            crate::err!("scarlet: combat log copy {name}: {e}");
+            COPY_FAILED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((path.to_path_buf(), len));
+            continue;
+        }
+        written += 1;
+        crate::out!("{name}: kept as {}", dest.display());
+    }
+    written
 }
 
 /// How long until the open last fight of a log that is not growing becomes final, the soonest of them, or

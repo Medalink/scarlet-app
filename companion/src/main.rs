@@ -39,7 +39,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
     }
     let Some(cmd) = words.first().cloned() else {
-        err!("usage: scarlet <export|watch|logs|sales|upload> [--wow <dir>]... [--out <dir>]");
+        err!("usage: scarlet <export|watch|sales|upload> [--wow <dir>]... [--out <dir>]");
         std::process::exit(2);
     };
     let out = out
@@ -99,11 +99,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     match cmd.as_str() {
         "export" => export::export_all(&wows, &out),
         "watch" => export::watch_all(&wows, &out),
-        "logs" => export::logs_all(&wows, &out),
-        other => Err(format!(
-            "unknown command '{other}' (use export, watch, logs, sales or upload)"
-        )
-        .into()),
+        other => {
+            Err(format!("unknown command '{other}' (use export, watch, sales or upload)").into())
+        }
     }
 }
 

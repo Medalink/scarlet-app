@@ -92,9 +92,9 @@ pub async fn compress_logs(app: AppHandle) -> String {
             let st = s.settings.lock().unwrap_or_else(|e| e.into_inner());
             (st.folders(), st.data.clone())
         };
-        match scarlet::export::logs_all(&wows, &out) {
-            Ok(()) => "Combat logs compressed.".into(),
-            Err(e) => format!("Could not compress combat logs: {e}"),
+        match scarlet::combatlog::keep(&wows, &out) {
+            0 => "No new combat logs.".into(),
+            n => format!("Kept {n} combat logs."),
         }
     })
     .await
