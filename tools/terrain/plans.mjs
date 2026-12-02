@@ -110,9 +110,9 @@ async function main() {
   fs.writeFileSync(path.join(outDir, "plans.json"), `${JSON.stringify(list, null, 1)}\n`);
   if (which === "all" && !failed) {
     const named = new Set(Object.values(list).flatMap((entry) => entry.plans.map((plan) => plan.file)));
-    const picture = new RegExp(`^\\d+\\.[\\w-]+\\.${format}$`);
+    const picture = (file) => file.endsWith(`.${format}`) && /^\d+\.[\w-]+\.[a-z]+$/.test(file);
     for (const file of fs.readdirSync(outDir)) {
-      if (picture.test(file) && !named.has(file)) fs.rmSync(path.join(outDir, file));
+      if (picture(file) && !named.has(file)) fs.rmSync(path.join(outDir, file));
     }
   }
   console.log(`${ids.length} instances, ${plans} plans, ${failed} failed, ${bytes} bytes, ${((Date.now() - start) / 1000).toFixed(1)}s`);
