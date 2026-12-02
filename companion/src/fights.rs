@@ -424,6 +424,7 @@ impl Builder {
             commit_end: self.commit_end,
             settled,
             copy,
+            rev: crate::combatlog::PARSER_REV,
             segs: self.segs,
             owners,
             auras: self

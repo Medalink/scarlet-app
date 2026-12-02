@@ -1851,6 +1851,57 @@ const CHECKS = [
   },
   {
     lane: "cli",
+    name: "a combat log store written by another parser revision, or by none, is read again once from its log, and one whose log and copy are gone is left as it is",
+    run(ctx) {
+      const s = site(path.join(ctx.dir, "combatrev"));
+      writeCombat(s.wow);
+      writeCombatLog(s.wow, "all");
+      const logs = path.join(s.wow, "_forever_", "Logs");
+      ageFile(path.join(logs, COMBAT_LOGS.advanced), 1);
+      const payloads = path.join(s.out, COMBAT.name, "payloads");
+      const places = () => fs.readdirSync(payloads).filter((file) => file.startsWith("kp-")).flatMap((file) => readScl(path.join(payloads, file)).split("\n").slice(1).filter(Boolean));
+      const wanted = COMBAT_KILLS.filter((k) => k.place).map((k) => k.place);
+      const stores = [path.join(s.out, "combatlogs", `${COMBAT_LOGS.advanced}.deaths`), path.join(s.out, "combatlogs", `${COMBAT_LOGS.advanced}.fights`)];
+      const stamp = () => stores.map((file) => `${crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex")} ${fs.statSync(file).mtimeMs}`);
+      const forget = (revision) => {
+        const [deaths, fights] = stores;
+        const kept = fs.readFileSync(deaths, "utf8").split("\n");
+        kept[1] = kept[1].replace(/\trev=\d+/, revision === null ? "" : `\trev=${revision}`);
+        fs.writeFileSync(deaths, [...kept.slice(0, 2), "1\t4242\t9999\t10\t10", ...kept.slice(2)].join("\n"));
+        const text = fs.readFileSync(fights, "utf8").split("\n");
+        const state = text[1].split("\t");
+        text[1] = (revision === null ? state.slice(0, 8) : [...state.slice(0, 8), String(revision)]).join("\t");
+        fs.writeFileSync(fights, text.join("\n"));
+      };
+
+      expectEqual("exit code of the first export", exportSite(ctx, s).code, 0);
+      expectEqual("kill places of the first export", places(), wanted);
+      const current = stores.map((file) => fs.readFileSync(file, "utf8"));
+      expectMatch("the head of the death store names the parser revision", current[0].split("\n")[1], /\trev=1$/);
+      expectEqual("the revision at the end of the fight store's state line", current[1].split("\n")[1].split("\t").length, 9);
+
+      for (const revision of [null, 0]) {
+        forget(revision);
+        expectEqual(`exit code of the export that finds a store of revision ${revision ?? "none"}`, exportSite(ctx, s).code, 0);
+        expectEqual("the stores read again are the stores of the first export", stores.map((file) => fs.readFileSync(file, "utf8")), current);
+        expectEqual("kill places after the stores were read again", places(), wanted);
+        const read = stamp();
+        expectEqual("exit code of the export with nothing new", exportSite(ctx, s).code, 0);
+        expectEqual("the stores are not written again, by hash and time", stamp(), read);
+      }
+
+      fs.rmSync(logs, { recursive: true });
+      fs.rmSync(path.join(s.out, "combatlogs", `${COMBAT_LOGS.advanced}.zst`));
+      forget(null);
+      const old = stores.map((file) => fs.readFileSync(file, "utf8"));
+      const kept = stamp();
+      expectEqual("exit code of the export of a store with no log and no copy", exportSite(ctx, s).code, 0);
+      expectEqual("a store with no log and no copy is left as it is, by hash and time", [stores.map((file) => fs.readFileSync(file, "utf8")), stamp()], [old, kept]);
+      expectEqual("kill places with the old store left in place", places(), wanted);
+    },
+  },
+  {
+    lane: "cli",
     needs: "the Windows credential store",
     name: "a combat log's fights become fight lines of the character that logged them, are rewritten only when they change, and upload in a combatlog part",
     async run(ctx) {
@@ -2599,7 +2650,7 @@ const CHECKS = [
       expectMatch("the message for an unknown command", unknown.err, /unknown command 'bogus' \(use export, watch, sales or upload\)/);
       const bare = scarlet(ctx);
       expectEqual("exit code with no command", bare.code, 2);
-      expectMatch("the usage line", bare.err, /usage: scarlet <export\|watch\|logs\|sales\|upload>/);
+      expectMatch("the usage line", bare.err, /usage: scarlet <export\|watch\|sales\|upload>/);
     },
   },
   {

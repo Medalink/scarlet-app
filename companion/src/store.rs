@@ -32,6 +32,8 @@ pub struct Head {
     pub len: u64,
     pub settled: bool,
     pub copy: bool,
+    /// The parser revision that wrote the store; 0 for a store that records none.
+    pub rev: u32,
 }
 
 /// What is kept of one combat log between scans.
@@ -49,6 +51,8 @@ pub struct Store {
     pub settled: bool,
     /// True when the read was of the `.zst` copy.
     pub copy: bool,
+    /// The parser revision that wrote the store; 0 for a store that records none.
+    pub rev: u32,
     pub(crate) segs: Vec<SegState>,
     pub(crate) owners: Vec<Owned>,
     pub(crate) auras: Vec<(String, u32, i64)>,
@@ -61,14 +65,15 @@ impl Store {
     /// The text kept on disk.
     pub fn render(&self) -> String {
         let mut t = format!(
-            "{MAGIC}\nstate\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{MAGIC}\nstate\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             self.len,
             self.scanned,
             self.resume,
             self.commit_ms.map_or(String::new(), |v| v.to_string()),
             self.commit_end.map_or(String::new(), |v| v.to_string()),
             u8::from(self.settled),
-            u8::from(self.copy)
+            u8::from(self.copy),
+            self.rev
         );
         for s in &self.segs {
             t.push_str(&format!(
@@ -182,10 +187,12 @@ impl Store {
         s.commit_end = state.next()?.parse().ok();
         s.settled = state.next()? == "1";
         s.copy = state.next()? == "1";
+        s.rev = state.next().and_then(|v| v.parse().ok()).unwrap_or(0);
         Some(Head {
             len: s.len,
             settled: s.settled,
             copy: s.copy,
+            rev: s.rev,
         })
     }
 }

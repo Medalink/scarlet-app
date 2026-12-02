@@ -151,7 +151,9 @@ unreadable log or a half-written last line is skipped without failing the export
   starts one. Every export also keeps `out/combatlogs/<log name>.zst`, a zstd copy (level 3, about 11 times smaller, written at
   about 650 MB/s) of each log that has settled, in `Logs` or in a folder inside it. The frame header holds the log's length: a
   copy is complete when that length is the `.txt`'s, and a log that grew gets its copy written again. A log whose `.txt` is
-  gone is read from its copy once.
+  gone is read from its copy once. Both stores name the parser revision (`PARSER_REV` in `combatlog.rs`) that wrote them, 0 when
+  they name none. A store of another revision is read again from byte 0 when its log or its copy still exists, and replaces
+  the old one; a store with no log and no copy left stays as it is.
 - `out/combatlogs/<log name>.fights` is the fight store of the same log, with its own offset: the builder's state at the
   last read, resume marks every second of log time, and the fights finished so far. The last fight of a growing log is
   held back until the log has been quiet for 120 s, and a read in steps stores the bytes of one read of the whole log.

@@ -76,14 +76,21 @@ fn settle() -> Duration {
     })
 }
 
+/// The revision of the parsing that both stores record. A store written by another revision is read again from
+/// the start of its log (or its copy), so a change to the parser reaches the logs already read. A store that
+/// records no revision is revision 0.
+pub const PARSER_REV: u32 = 1;
+
 struct Record {
     offset: u64,
     len: u64,
     copy_read: bool,
+    rev: u32,
     deaths: Vec<Death>,
 }
 
 const COPY_READ: &str = "copy";
+const REV_KEY: &str = "rev=";
 
 impl Record {
     fn parse(text: &str) -> Option<Record> {
@@ -107,11 +114,20 @@ impl Record {
         }
         let offset = head.next()?.parse().ok()?;
         let len = head.next()?.parse().ok()?;
-        let copy_read = head.next() == Some(COPY_READ);
+        let mut copy_read = false;
+        let mut rev = 0;
+        for field in head {
+            if field == COPY_READ {
+                copy_read = true;
+            } else if let Some(n) = field.strip_prefix(REV_KEY) {
+                rev = n.parse().ok()?;
+            }
+        }
         Some(Record {
             offset,
             len,
             copy_read,
+            rev,
             deaths: Vec::new(),
         })
     }
@@ -122,6 +138,7 @@ impl Record {
             text.push('\t');
             text.push_str(COPY_READ);
         }
+        text.push_str(&format!("\t{REV_KEY}{}", self.rev));
         text.push('\n');
         for d in &self.deaths {
             text.push_str(&format!(
@@ -215,25 +232,34 @@ fn read_head(path: &Path) -> Option<String> {
 struct Done {
     deaths: bool,
     fights: bool,
+    deaths_old: bool,
+    fights_old: bool,
 }
 
 fn done(out: &Path, source: &Source, now: SystemTime) -> Done {
     let (name, _, len) = source.parts();
     let copy = matches!(source, Source::Copy { .. });
     let settled = source.settled(now);
-    let deaths = read_head(&store_path(out, name))
-        .and_then(|t| Record::head(&t))
-        .is_some_and(|r| if copy { r.copy_read } else { r.len == len });
-    let fights = read_head(&fights_path(out, name))
-        .and_then(|t| Store::head(&t))
-        .is_some_and(|h| {
+    let record = read_head(&store_path(out, name)).and_then(|t| Record::head(&t));
+    let head = read_head(&fights_path(out, name)).and_then(|t| Store::head(&t));
+    let deaths_old = record.as_ref().is_some_and(|r| r.rev != PARSER_REV);
+    let fights_old = head.is_some_and(|h| h.rev != PARSER_REV);
+    let deaths =
+        !deaths_old && record.is_some_and(|r| if copy { r.copy_read } else { r.len == len });
+    let fights = !fights_old
+        && head.is_some_and(|h| {
             if copy {
                 h.copy
             } else {
                 h.len == len && (h.settled || !settled)
             }
         });
-    Done { deaths, fights }
+    Done {
+        deaths,
+        fights,
+        deaths_old,
+        fights_old,
+    }
 }
 
 fn store_path(out: &Path, name: &str) -> PathBuf {
@@ -504,6 +530,18 @@ pub fn settle_due(wows: &[PathBuf], out: &Path) -> Option<Duration> {
         .map(|d| d.max(MIN_DUE))
 }
 
+fn copy_shorter_than_stores(
+    out: &Path,
+    name: &str,
+    held: Option<&Record>,
+    kept: Option<&Store>,
+) -> bool {
+    let Some(have) = copy_len(out, name) else {
+        return false;
+    };
+    held.is_some_and(|r| r.offset > have) || kept.is_some_and(|s| s.scanned > have)
+}
+
 /// What a refresh changed.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Changed {
@@ -536,22 +574,33 @@ pub fn refresh(wows: &[PathBuf], out: &Path) -> Changed {
         let Done {
             deaths: deaths_done,
             fights: fights_done,
+            deaths_old,
+            fights_old,
         } = done(out, &source, now);
         if failed_at(path, len) || (deaths_done && fights_done) {
             continue;
         }
         let held = load_record(out, name);
         let kept = load_fight_store(out, name);
+        if copy
+            && (deaths_old || fights_old)
+            && copy_shorter_than_stores(out, name, held.as_ref(), kept.as_ref())
+        {
+            fail(path, len);
+            continue;
+        }
         let (mut deaths, resume) = match held {
-            Some(r) if copy || r.offset <= len => (r.deaths, r.offset),
+            Some(r) if !deaths_old && (copy || r.offset <= len) => (r.deaths, r.offset),
             _ => (Vec::new(), 0),
         };
-        let before = deaths.len();
+        let before = if deaths_old { 0 } else { deaths.len() };
         let store = match kept {
-            Some(s) if copy || s.scanned <= len => s,
+            Some(s) if !fights_old && (copy || s.scanned <= len) => s,
             _ => Store::default(),
         };
-        let fights_before = store.fights.len();
+        let fights_before = if fights_old { 0 } else { store.fights.len() };
+        changed.deaths |= deaths_old;
+        changed.fights |= fights_old;
         let fight_from = store.resume;
         let mut builder = fights::Builder::resume(store);
         let death_from = resume.saturating_sub(OVERLAP_BYTES);
@@ -599,6 +648,7 @@ pub fn refresh(wows: &[PathBuf], out: &Path) -> Changed {
                 offset: scanned.max(resume),
                 len,
                 copy_read: copy,
+                rev: PARSER_REV,
                 deaths,
             };
             let dest = store_path(out, name);
