@@ -192,22 +192,26 @@ fn local_entries(scored: Vec<(String, Scored)>, only: Option<&str>) -> Vec<Local
         .collect()
 }
 
-pub(crate) fn registered_session() -> Result<Option<Session>, String> {
-    let s = settings::load();
+pub(crate) fn is_registered(s: &settings::Settings) -> Result<bool, String> {
     let cfg = &s.upload;
     if !cfg.enabled {
-        return Ok(None);
+        return Ok(false);
     }
     if let Some(p) = cfg.server_problem() {
         return Err(p);
     }
-    let registered = ustate::load(&s.data)
+    Ok(ustate::load(&s.data)
         .installs
-        .contains_key(&config::site(&cfg.server));
-    if !registered {
+        .contains_key(&config::site(&cfg.server)))
+}
+
+pub(crate) fn registered_session() -> Result<Option<Session>, String> {
+    let s = settings::load();
+    if !is_registered(&s)? {
         return Ok(None);
     }
-    Session::open(cfg, &s.data, keys::system_store().as_ref(), false).map_err(|e| e.to_string())
+    Session::open(&s.upload, &s.data, keys::system_store().as_ref(), false)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

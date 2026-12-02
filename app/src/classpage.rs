@@ -3,7 +3,7 @@
 //! here makes a network request.
 
 use crate::commands::blocking;
-use crate::feats::registered_session;
+use crate::feats::{is_registered, registered_session};
 use crate::settings;
 use crate::updater;
 use crate::upload::open_url;
@@ -78,21 +78,38 @@ pub async fn class_icon(url: String) -> Result<String, String> {
         let path = path_without_host(&url)
             .filter(|p| ICON_FOLDERS.iter().any(|f| p.starts_with(f)) && !p.contains(".."))
             .ok_or("That is not an icon address.")?;
-        let mut resp = updater::http_agent()
-            .get(&format!("{}{path}", site()))
-            .call()
-            .map_err(|e| e.to_string())?;
-        let mut bytes = Vec::new();
-        resp.body_mut()
-            .with_config()
-            .limit(MAX_ICON)
-            .reader()
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        Ok(format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(bytes)
-        ))
+        fetch_icon(path)
+    })
+    .await
+}
+
+fn fetch_icon(path: &str) -> Result<String, String> {
+    let mut resp = updater::http_agent()
+        .get(&format!("{}{path}", site()))
+        .call()
+        .map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    resp.body_mut()
+        .with_config()
+        .limit(MAX_ICON)
+        .reader()
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
+/// The icon of an item a character wears, as a `data:` address, or nothing when uploading is off,
+/// this install has not registered, or the website has no icon for the item.
+#[tauri::command]
+pub async fn gear_icon(item_id: u32) -> Option<String> {
+    blocking(move || {
+        if !is_registered(&settings::load()).unwrap_or(false) {
+            return None;
+        }
+        fetch_icon(&format!("/item-icons/item/{item_id}.png")).ok()
     })
     .await
 }

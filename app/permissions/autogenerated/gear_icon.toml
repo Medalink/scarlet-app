@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-gear-icon"
+description = "Enables the gear_icon command without any pre-configured scope."
+commands.allow = ["gear_icon"]
+
+[[permission]]
+identifier = "deny-gear-icon"
+description = "Denies the gear_icon command without any pre-configured scope."
+commands.deny = ["gear_icon"]

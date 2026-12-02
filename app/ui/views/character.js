@@ -3,6 +3,7 @@
 import { invoke, el, elText, state, sessionCard, shownCharacter } from "../lib.js";
 import { cardList } from "../featcard.js";
 import * as overview from "./overview.js";
+import * as gear from "./gear.js";
 import { openFromOverview, takeReturn } from "./journey.js";
 import * as classSection from "./class-section.js";
 import * as talentsSection from "./talents-section.js";
@@ -27,7 +28,8 @@ async function extras(name) {
 }
 
 async function drawOverview(page) {
-  await overview.render(page, state.ch);
+  gear.forget();
+  await overview.render(page, state.ch, gear.place);
   const name = overview.shownName();
   if (!name || !page.isConnected) return;
   if (overview.hasJourney()) {

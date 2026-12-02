@@ -199,6 +199,7 @@ pub fn word(code: &str) -> &str {
         "IQ" => "itemquality",
         "II" => "iteminfo",
         "IT" => "itemtip",
+        "GT" => "geartip",
         "TN" => "flightpoint",
         "TF" => "flightpick",
         "MO" => "mount",
@@ -2936,6 +2937,7 @@ fn details(code: &str, f: &[String], names: &HashMap<String, String>) -> String 
             s
         }
         "IT" => format!("{}: {}", item(0), g(1)),
+        "GT" => format!("slot {}: {}: {}", g(0), item(1), g(2)),
         "Q" => {
             let quest = label('q', g(1), names, "quest");
             match g(0) {

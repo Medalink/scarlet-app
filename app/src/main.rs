@@ -19,6 +19,7 @@ mod dungeons;
 mod farm;
 mod feats;
 mod feats_catalog;
+mod gear;
 mod goals_sync;
 mod health;
 mod hotkey;
@@ -182,6 +183,7 @@ fn main() {
             dungeons::dungeon_plan_image,
             talents::talents,
             legacy::legacy,
+            gear::gear,
             impact::impact,
             impact::impact_levels,
             impact::impact_moment,
@@ -232,6 +234,7 @@ fn main() {
             upload::session_on_web,
             upload::open_session_on_web,
             classpage::class_icon,
+            classpage::gear_icon,
             classpage::class_page_get,
             classpage::class_page_open,
             prices::item_value_days,

@@ -2,11 +2,12 @@
 //! character wore and had at each level it reached.
 
 use crate::commands::with_store;
+use crate::gear::{Put, Replay, field, number};
 use crate::store::Store;
 use scarlet::events::name_key;
 use scarlet::talents::{self, Build, Line};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use tauri::AppHandle;
 
 const MERGE_MS: i64 = 120_000;
@@ -42,14 +43,6 @@ fn slot_name(slot: u32) -> String {
         1..=19 => SLOTS[slot as usize - 1].to_string(),
         n => format!("Slot {n}"),
     }
-}
-
-fn field(fields: &[String], at: usize) -> &str {
-    fields.get(at).map_or("", String::as_str)
-}
-
-fn number<T: std::str::FromStr>(fields: &[String], at: usize) -> Option<T> {
-    field(fields, at).parse().ok()
 }
 
 fn name_of(st: &Store, kind: char, id: &str, fallback: &str) -> String {
@@ -129,13 +122,6 @@ struct Raw {
     change: Change,
 }
 
-#[derive(Default)]
-struct Worn {
-    item: u32,
-    enchant: String,
-    gems: String,
-}
-
 struct Pass {
     fights: Vec<Fight>,
     raw: Vec<Raw>,
@@ -148,7 +134,7 @@ fn walk(st: &Store, character: u32) -> Pass {
     let mut session_ms = i64::MIN;
     let mut open: Option<(i64, u32, bool)> = None;
     let mut broken = true;
-    let mut worn: HashMap<u32, Worn> = HashMap::new();
+    let mut worn = Replay::default();
     let mut displaced: Vec<(i64, u32)> = Vec::new();
     for r in st.events.iter().filter(|r| r.ch == character) {
         let f = r.fields.as_slice();
@@ -204,44 +190,38 @@ fn walk(st: &Store, character: u32) -> Pass {
             "G" => {
                 let slot: u32 = number(f, 0).unwrap_or(0);
                 let item: u32 = number(f, 1).unwrap_or(0);
-                if item == 0 {
-                    if let Some(old) = worn.remove(&slot) {
-                        displaced.retain(|(at, _)| r.ms - at <= SWAP_MS);
-                        displaced.push((r.ms, old.item));
+                match worn.put(f) {
+                    Put::Same => {}
+                    Put::Emptied { old } => {
+                        if let Some(old) = old {
+                            displaced.retain(|(at, _)| r.ms - at <= SWAP_MS);
+                            displaced.push((r.ms, old));
+                        }
                     }
-                    continue;
-                }
-                if worn.get(&slot).is_some_and(|w| w.item == item) {
-                    continue;
-                }
-                let swapped = worn.iter().any(|(s, w)| *s != slot && w.item == item)
-                    || displaced
-                        .iter()
-                        .any(|(at, i)| *i == item && r.ms - at <= SWAP_MS);
-                if let Some(old) = worn.get(&slot) {
-                    displaced.retain(|(at, _)| r.ms - at <= SWAP_MS);
-                    displaced.push((r.ms, old.item));
-                }
-                worn.insert(
-                    slot,
-                    Worn {
-                        item,
-                        ..Worn::default()
-                    },
-                );
-                if !baseline && !swapped {
-                    raw.push(Raw {
-                        level,
-                        change: Change {
-                            ms: r.ms,
-                            kind: Kind::Gear,
-                            label: format!(
-                                "{}: {}",
-                                slot_name(slot),
-                                name_of(st, 'i', &item.to_string(), "item")
-                            ),
-                        },
-                    });
+                    Put::Placed { old, elsewhere } => {
+                        let swapped = elsewhere
+                            || displaced
+                                .iter()
+                                .any(|(at, i)| *i == item && r.ms - at <= SWAP_MS);
+                        if let Some(old) = old {
+                            displaced.retain(|(at, _)| r.ms - at <= SWAP_MS);
+                            displaced.push((r.ms, old));
+                        }
+                        if !baseline && !swapped {
+                            raw.push(Raw {
+                                level,
+                                change: Change {
+                                    ms: r.ms,
+                                    kind: Kind::Gear,
+                                    label: format!(
+                                        "{}: {}",
+                                        slot_name(slot),
+                                        name_of(st, 'i', &item.to_string(), "item")
+                                    ),
+                                },
+                            });
+                        }
+                    }
                 }
             }
             "EN" => {
@@ -249,10 +229,7 @@ fn walk(st: &Store, character: u32) -> Pass {
                 let (enchant, gems) = (field(f, 2), field(f, 3));
                 let changed_enchant = enchant != field(f, 4);
                 let changed_gems = gems != field(f, 5);
-                let entry = worn.entry(slot).or_default();
-                entry.item = number(f, 1).unwrap_or(entry.item);
-                entry.enchant = enchant.to_string();
-                entry.gems = gems.to_string();
+                worn.enchant(f);
                 if baseline || !(changed_enchant || changed_gems) {
                     continue;
                 }
@@ -525,7 +502,7 @@ fn moment(st: &Store, character: u32, level: u32) -> Option<Moment> {
         .get(index + 1)
         .map_or(i64::MAX, |next| next.ms - 1)
         .min(stop.ms + BASELINE_MS);
-    let mut worn: BTreeMap<u32, Worn> = BTreeMap::new();
+    let mut worn = Replay::default();
     let mut snapshot: Option<Snapshot> = None;
     let mut stats: BTreeMap<String, f64> = BTreeMap::new();
     let mut ranks: BTreeMap<(String, String), LegacyRank> = BTreeMap::new();
@@ -562,29 +539,9 @@ fn moment(st: &Store, character: u32, level: u32) -> Option<Moment> {
         }
         match code {
             "G" => {
-                let slot: u32 = number(f, 0).unwrap_or(0);
-                match number::<u32>(f, 1).unwrap_or(0) {
-                    0 => {
-                        worn.remove(&slot);
-                    }
-                    item if worn.get(&slot).is_none_or(|w| w.item != item) => {
-                        worn.insert(
-                            slot,
-                            Worn {
-                                item,
-                                ..Worn::default()
-                            },
-                        );
-                    }
-                    _ => {}
-                }
+                worn.put(f);
             }
-            "EN" => {
-                let entry = worn.entry(number(f, 0).unwrap_or(0)).or_default();
-                entry.item = number(f, 1).unwrap_or(entry.item);
-                entry.enchant = field(f, 2).to_string();
-                entry.gems = field(f, 3).to_string();
-            }
+            "EN" => worn.enchant(f),
             "SC" => {
                 if let Some(v) = number(f, 2) {
                     stats.insert(field(f, 1).to_string(), v);
@@ -620,6 +577,7 @@ fn moment(st: &Store, character: u32, level: u32) -> Option<Moment> {
         level: stop.level,
         ms: stop.ms,
         gear: worn
+            .into_slots()
             .into_iter()
             .map(|(slot, w)| Slot {
                 slot,

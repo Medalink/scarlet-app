@@ -749,6 +749,7 @@ function draw(body, refocus = null) {
     row.append(shareButton(() => levelSpec(name, ov, lv, ov.levels[lv], playTime(ov.levels[lv].p || 0))));
   });
   if (goals) body.querySelector(".ch-head").after(goalsSheet(goals, ov, eta, { atCap: atLevelCap(ov), onOpen: selectShownCharacter }));
+  afterDraw?.(body, name);
   countMarked(body, { num, money: moneyHtml });
   wireLevels(body, ov);
   wireGold(body, ov);
@@ -801,7 +802,11 @@ async function load(ch) {
   return { overview, lifetime, listed, reached };
 }
 
-export async function render(body, ch = state.ch) {
+let afterDraw = null;
+
+/** `after(body, name)` runs each time the page is drawn, so a section placed by the caller outlives a redraw. */
+export async function render(body, ch = state.ch, after = null) {
+  afterDraw = after;
   wireTips();
   const mine = ++renders;
   const { overview, lifetime, listed, reached } = await load(ch);

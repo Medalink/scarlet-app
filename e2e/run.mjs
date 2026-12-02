@@ -13,6 +13,7 @@ import { parseArgs } from "node:util";
 import { AROUND } from "../app/ui/around.js";
 import { launch } from "./cdp.mjs";
 import { impactChecks } from "./impact-checks.mjs";
+import { gearChecks } from "./gear-checks.mjs";
 import { FEATURES, featuresOf, inventedDetail } from "./map-detail-fixture.mjs";
 import zlib from "node:zlib";
 import { AHEAD, ALT, BLANK, CACHED, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, cached, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, writeIntel, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariables, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeCached, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, GNOMEREGAN, PLANS, PLAN_SPOTS, writePlans, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots, DIGEST, writeDigest, SHARE, CLEARED, writeShare, JOURNEY, NO_PATH, writeJourney, LONG, writeLong } from "./scenario.mjs";
@@ -231,12 +232,13 @@ const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 const evenIdsRoseOddIdsFellPrice = (item, now, ago) => Math.max(1, Math.round(now * (item % 2 === 0 ? 1 - 0.04 * ago : 1 + 0.04 * ago)));
 
-const listenUploads = ({ market = null, intel = null, scannedAt = null, credit = "https://fixture-ledger.example", firstDaysAgo = 20, recordedDaysAgo = 20 } = {}) =>
+const listenUploads = ({ market = null, intel = null, itemIcons = null, scannedAt = null, credit = "https://fixture-ledger.example", firstDaysAgo = 20, recordedDaysAgo = 20 } = {}) =>
   new Promise((resolve) => {
     const parts = [];
     const stored = [];
     const storedTexts = new Set();
     const priceCalls = [];
+    const iconCalls = [];
     const keys = new Map();
     const bodyOf = (request) =>
       new Promise((done) => {
@@ -346,10 +348,18 @@ const listenUploads = ({ market = null, intel = null, scannedAt = null, credit =
         parts.push(...here);
         return reply({ stored: here.map((_, i) => i) });
       }
+      const icon = itemIcons && /^\/item-icons\/item\/(\d+)\.png$/.exec(url.pathname);
+      if (icon) {
+        iconCalls.push(url.pathname);
+        const png = itemIcons.get(Number(icon[1]));
+        answer.statusCode = png ? 200 : 404;
+        answer.setHeader("content-type", "image/png");
+        return answer.end(png);
+      }
       answer.statusCode = 404;
       return answer.end("{}");
     });
-    server.listen(0, "127.0.0.1", () => resolve({ server, parts, storedStream, priceCalls, intel, url: `http://127.0.0.1:${server.address().port}` }));
+    server.listen(0, "127.0.0.1", () => resolve({ server, parts, storedStream, priceCalls, iconCalls, intel, url: `http://127.0.0.1:${server.address().port}` }));
   });
 
 const intelAnswers = () => ({
@@ -4802,6 +4812,7 @@ const CHECKS = [
     },
   },
   ...impactChecks({ booted, selectCharacter, open, expectEqual, exportSite, site }),
+  ...gearChecks({ booted, selectCharacter, open, expectEqual, exportSite, site, listenUploads, sleep }),
   {
     lane: "app",
     name: "the Talents page draws each tab as the in-game frame: untaken talents, ranks, arrows and a timeline by level",
