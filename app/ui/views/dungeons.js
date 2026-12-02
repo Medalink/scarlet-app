@@ -32,6 +32,10 @@ const SCALE = 2;
 const WORLD_ORIGIN = 17066.67;
 const TENTH = 10;
 const NO_CREATURE = "";
+const MAX_ZOOM = 6;
+const WHEEL_STEP = 1.15;
+const BUTTON_STEP = 1.3;
+const DRAG_SLOP = 3;
 const SURVEY_CREDIT = "Terrain © Blizzard Entertainment. Drawn by Scarlet.";
 
 const CLASSIFICATION = { elite: "Elite", rare: "Rare", rareelite: "Rare elite", worldboss: "World boss", boss: "Boss" };
@@ -329,8 +333,8 @@ const CREATURE_COLORS = ["#2f9ec4", "#9a7df2", "#e0a33a", "#4fbf8a", "#d46fb0", 
 const colorOf = (order, npc) => CREATURE_COLORS[Math.max(0, order.indexOf(npc)) % CREATURE_COLORS.length];
 
 function prepare(canvas) {
-  canvas.width = FLOOR_W * SCALE;
-  canvas.height = FLOOR_H * SCALE;
+  if (canvas.width !== FLOOR_W * SCALE) canvas.width = FLOOR_W * SCALE;
+  if (canvas.height !== FLOOR_H * SCALE) canvas.height = FLOOR_H * SCALE;
   const ctx = canvas.getContext("2d");
   ctx.fillStyle = `rgb(${C.bg.join(",")})`;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -353,7 +357,7 @@ function wireHits(canvas) {
     }
     return best;
   };
-  canvas.onmousemove = (ev) => tip(ev, find(ev)?.text ?? "");
+  canvas.onmousemove = (ev) => tip(ev, canvas._panning ? "" : (find(ev)?.text ?? ""));
   canvas.onmouseleave = () => tip();
 }
 
@@ -470,9 +474,11 @@ function bossPins(e, floor) {
   });
 }
 
-function drawFloor(canvas, bitmap, e, floor, filter, order) {
+function drawFloor(canvas, bitmap, e, floor, filter, order, zoom) {
   const ctx = prepare(canvas);
-  if (bitmap) ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  const sx = canvas.width * zoom.k;
+  const sy = canvas.height * zoom.k;
+  if (bitmap) ctx.drawImage(bitmap, zoom.x, zoom.y, sx, sy);
   const hits = [];
   let placed = 0;
   const places = e.rec?.kill_places ?? [];
@@ -483,15 +489,15 @@ function drawFloor(canvas, bitmap, e, floor, filter, order) {
       const at = placeOnFloor(floor, k);
       if (!at) continue;
       placed += 1;
-      const x = at[0] * canvas.width;
-      const y = at[1] * canvas.height;
+      const x = at[0] * sx + zoom.x;
+      const y = at[1] * sy + zoom.y;
       const r = drawDot(ctx, x, y, k.n, colorOf(order, k.npc));
       hits.push({ x, y, r, text: `${creatureLabel(k)}|${plural(k.n, "kill", "kills")} here` });
     }
   }
   for (const p of bossPins(e, floor)) {
-    const x = p.x * canvas.width;
-    const y = p.y * canvas.height;
+    const x = p.x * sx + zoom.x;
+    const y = p.y * sy + zoom.y;
     const r = drawPin(ctx, x, y, p.n);
     hits.push({ x, y, r, text: `${p.name}|${p.stat ? plural(p.stat.kills, "kill", "kills") : "Not killed"}` });
   }
@@ -585,6 +591,22 @@ function mapTab(e, data, token) {
   picker.setAttribute("aria-label", "Floor");
   const canvas = el("canvas", "dg-canvas");
   wireHits(canvas);
+  const frame = el("div", "dg-frame");
+  const zoomCtl = el("div", "map-zoom");
+  zoomCtl.setAttribute("role", "group");
+  zoomCtl.setAttribute("aria-label", "Map zoom");
+  const zoomButton = (text, label) => {
+    const b = el("button", "", text);
+    b.type = "button";
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    return b;
+  };
+  const zIn = zoomButton("+", "Zoom in");
+  const zOut = zoomButton("−", "Zoom out");
+  const zFit = zoomButton("Fit", "Reset zoom");
+  zoomCtl.append(zIn, zOut, zFit);
+  frame.append(canvas, zoomCtl);
   const credit = el("div", "dg-credit");
   const status = el("p", "dim");
 
@@ -617,6 +639,73 @@ function mapTab(e, data, token) {
   };
 
   const bitmaps = new Map();
+  let zoom = { k: 1, x: 0, y: 0 };
+  let pending = 0;
+  const redraw = () => {
+    if (pending) return;
+    pending = requestAnimationFrame(() => {
+      pending = 0;
+      const floor = floors[floorIndex];
+      if (!token.stale && floor && bitmaps.has(floorIndex)) drawFloor(canvas, bitmaps.get(floorIndex), e, floor, filter, order, zoom);
+    });
+  };
+  const showView = () => {
+    const w = FLOOR_W * SCALE;
+    const h = FLOOR_H * SCALE;
+    zoom.k = Math.min(MAX_ZOOM, Math.max(1, zoom.k));
+    zoom.x = Math.min(0, Math.max(w - w * zoom.k, zoom.x));
+    zoom.y = Math.min(0, Math.max(h - h * zoom.k, zoom.y));
+    zIn.disabled = zoom.k >= MAX_ZOOM;
+    zOut.disabled = zFit.disabled = zoom.k <= 1;
+    canvas.style.cursor = canvas._panning ? "grabbing" : zoom.k > 1 ? "grab" : "";
+    redraw();
+  };
+  const zoomBy = (step, fx = 0.5, fy = 0.5) => {
+    const px = fx * FLOOR_W * SCALE;
+    const py = fy * FLOOR_H * SCALE;
+    const k = Math.min(MAX_ZOOM, Math.max(1, zoom.k * step));
+    zoom = { k, x: px - ((px - zoom.x) / zoom.k) * k, y: py - ((py - zoom.y) / zoom.k) * k };
+    showView();
+  };
+  const resetView = () => {
+    zoom = { k: 1, x: 0, y: 0 };
+    showView();
+  };
+  zIn.onclick = () => zoomBy(BUTTON_STEP);
+  zOut.onclick = () => zoomBy(1 / BUTTON_STEP);
+  zFit.onclick = resetView;
+  canvas.ondblclick = resetView;
+  canvas.onwheel = (ev) => {
+    ev.preventDefault();
+    const r = canvas.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    zoomBy(ev.deltaY < 0 ? WHEEL_STEP : 1 / WHEEL_STEP, (ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height);
+  };
+  let grab = null;
+  canvas.onpointerdown = (ev) => {
+    if (ev.button !== 0 || zoom.k <= 1) return;
+    grab = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, from: { ...zoom } };
+  };
+  canvas.onpointermove = (ev) => {
+    if (!grab || ev.pointerId !== grab.id) return;
+    const dx = ev.clientX - grab.x;
+    const dy = ev.clientY - grab.y;
+    if (!canvas._panning) {
+      if (Math.hypot(dx, dy) < DRAG_SLOP) return;
+      canvas._panning = true;
+      canvas.setPointerCapture(ev.pointerId);
+      tip();
+    }
+    const r = canvas.getBoundingClientRect();
+    zoom = { k: grab.from.k, x: grab.from.x + (dx / r.width) * canvas.width, y: grab.from.y + (dy / r.height) * canvas.height };
+    showView();
+  };
+  canvas.onpointerup = canvas.onpointercancel = () => {
+    grab = null;
+    canvas._panning = false;
+    showView();
+  };
+
   const drawAll = async () => {
     const at = floorIndex;
     const floor = floors[at] ?? null;
@@ -624,7 +713,7 @@ function mapTab(e, data, token) {
       if (!bitmaps.has(at)) bitmaps.set(at, await loadBitmap(e.instance, floor, at));
       if (token.stale || at !== floorIndex) return;
       const bit = bitmaps.get(at);
-      const placed = drawFloor(canvas, bit, e, floor, filter, order);
+      const placed = drawFloor(canvas, bit, e, floor, filter, order, zoom);
       const total = places.filter((k) => filter === NO_CREATURE || k.npc === filter).length;
       credit.textContent = bit && floor.credit ? floor.credit : "";
       credit.hidden = !credit.textContent;
@@ -650,6 +739,7 @@ function mapTab(e, data, token) {
       b.setAttribute("aria-pressed", String(i === floorIndex));
       b.onclick = () => {
         floorIndex = i;
+        resetView();
         picker.querySelectorAll("button").forEach((x, j) => x.setAttribute("aria-pressed", String(j === i)));
         renderPins();
         drawAll();
@@ -685,7 +775,8 @@ function mapTab(e, data, token) {
   };
 
   if (floors.length) {
-    view.append(canvas, credit);
+    view.append(frame, credit);
+    showView();
     const bar = el("div", "dg-bar");
     if (floors.length > 1) bar.append(picker);
     if (order.length) bar.append(select);
