@@ -3460,7 +3460,7 @@ const CHECKS = [
           expectEqual(`the bosses listed`, got.pins.map((p) => p.name).sort(), ["Electrocutioner 6000", "Grubbis", "Mekgineer Thermaplugg"]);
           await app.screenshot(path.join(ctx.dir, `dungeons-plan-${key}.png`));
         }
-        await open(app, "dungeons", /The Deadmines/, null, "dungeons/36/map");
+        await open(app, "dungeons", /The Deadmines/, null, `dungeons/${DEADMINES}/map`);
         await app.until(`/OpenMap is not installed/.test(document.querySelector("#body").innerText)`, "a dungeon without plans says OpenMap is missing");
         expectEqual("a dungeon without plans draws no floor", await app.evaluate(`document.querySelector(".dg-stage")`), null);
         await app.screenshot(path.join(ctx.dir, "dungeons-no-plans.png"));

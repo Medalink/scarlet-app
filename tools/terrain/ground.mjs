@@ -21,6 +21,7 @@ import path from "node:path";
 
 import { BILINEAR, blur, box, fillNan, open, resample } from "./grid.mjs";
 import { HALF, NO_GROUND, TILE, TILE_GRID, buildingTriangles, forgetModels, mapDir, readBuildings, readTile, zoneAreas } from "./files.mjs";
+import { forgetFiller, fillerChunks } from "./filler.mjs";
 import { PROP_FLOOR, forgetProps, frameProps, propTriangles } from "./objects.mjs";
 
 export const FAR_FROM = 8;
@@ -40,11 +41,15 @@ export const BARE_BASE = new Map([[2991, 50]]);
 
 export const isFar = (ground) => ground.cell >= FAR_FROM;
 
-/** @param opts { buildings: boolean, props: boolean } `props` adds the built props to a ground that has buildings. */
+/**
+ * @param opts { buildings: boolean, props: boolean, filler: boolean } `props` adds the built props to a ground that has
+ * buildings. `filler` draws the map's filler ground (tools/terrain/filler.mjs) as open sea (water already on the ground stays), so only real ground,
+ * buildings and water show; it applies to ground read tile by tile, under FAR_FROM yards per pixel.
+ */
 export function sampleGround(dir, frame, width, height, opts = {}) {
   const cell = (frame.yWest - frame.yEast) / width;
   const areas = new Map();
-  const ground = cell < FAR_FROM ? fromTiles(dir, frame, width, height, opts.buildings !== false, areas, Boolean(opts.props)) : fromCoarseTiles(dir, frame, width, height, areas);
+  const ground = cell < FAR_FROM ? fromTiles(dir, frame, width, height, opts.buildings !== false, areas, Boolean(opts.props), Boolean(opts.filler)) : fromCoarseTiles(dir, frame, width, height, areas);
   ground.own = frame.zone ? ownShare(frame, ground, areas, zoneAreas(dir, frame.zone)) : null;
   return ground;
 }
@@ -198,7 +203,28 @@ function mosaic(dir, map, win, areas) {
   return out;
 }
 
-function fromTiles(dir, frame, width, height, withBuildings, areas, withProps) {
+function clearFiller(dir, frame, ground) {
+  const { width, height, heights, water, depth } = ground;
+  const filler = fillerChunks(dir, frame.map);
+  ground.empty = new Uint8Array(width * height);
+  const cellX = (frame.xNorth - frame.xSouth) / height;
+  for (let j = 0; j < height; j++) {
+    const iy = Math.floor((HALF - (frame.xNorth - (j + 0.5) * cellX)) / CHUNK);
+    for (let i = 0; i < width; i++) {
+      const ix = Math.floor((HALF - (frame.yWest - (i + 0.5) * ground.cell)) / CHUNK);
+      if (!onMap(ix) || !onMap(iy) || !filler[iy * CHUNKS_ACROSS_MAP + ix]) continue;
+      const at = j * width + i;
+      if (water[at]) continue;
+      heights[at] = NO_GROUND;
+      water[at] = 1;
+      depth[at] = -NO_GROUND;
+      ground.empty[at] = 1;
+    }
+  }
+  forgetFiller(dir, frame.map);
+}
+
+function fromTiles(dir, frame, width, height, withBuildings, areas, withProps, withoutFiller) {
   const win = tileWindow(frame, width, height);
   const m = mosaic(dir, frame.map, win, areas);
   const [x0, y0, x1, y1] = win.box;
@@ -222,6 +248,7 @@ function fromTiles(dir, frame, width, height, withBuildings, areas, withProps) {
     depth[i] = water[i] ? lvl[i] - heights[i] : 0;
   }
   const ground = spreadSea({ width, height, cell: (frame.yWest - frame.yEast) / width, heights, water, depth, built: new Float32Array(width * height), raw: null });
+  if (withoutFiller) clearFiller(dir, frame, ground);
   if (withBuildings) merge(dir, frame, ground, m, win);
   if (withBuildings && withProps) ground.prop = propHeights(dir, frame, ground);
   return ground;

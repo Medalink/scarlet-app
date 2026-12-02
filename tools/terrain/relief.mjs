@@ -153,6 +153,22 @@ export function survey(g, keep = 1, tone = toneOf(g)) {
   return isFar(g) ? surveyFar(g, keep, tone) : surveyTiles(g, keep, tone);
 }
 
+function hideAroundEmpty(line, empty, w, ht) {
+  const drop = [];
+  for (let y = 0; y < ht; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!line[y * w + x]) continue;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const yy = y + dy, xx = x + dx;
+          if (yy >= 0 && yy < ht && xx >= 0 && xx < w && empty[yy * w + xx]) drop.push(y * w + x);
+        }
+      }
+    }
+  }
+  for (const i of drop) line[i] = 0;
+}
+
 function surveyTiles(g, keep, tone) {
   const { width: w, height: ht, cell, heights: h, water, depth } = g;
   const n = w * ht;
@@ -167,6 +183,7 @@ function surveyTiles(g, keep, tone) {
   const calm = blur(h, w, ht, Math.max(1, roundHalfEven(4 / cell)));
   const minor = contour(calm, w, ht, cell, 10, 0.9), major = contour(calm, w, ht, cell, 50, 1.5);
   const shore = edge(floatMask(water), w, ht);
+  if (g.empty) hideAroundEmpty(shore, g.empty, w, ht);
   const soft = blur(floatMask(water), w, ht, 1);
   const shelf = depth.map((d) => -clip(d, 0, 30));
   const bathy = contour(shelf, w, ht, cell, 5, 0.9);

@@ -6,7 +6,11 @@
 // drawn in yards, and its width and height.
 // A plan is drawn like the floor plan of Ironforge and Undercity (tools/terrain/plan.mjs, `surveyPlan`): everything
 // above its cut height is left out, floors are greys shaded by height, steps and walls are edge lines. A row of the table
-// names its frame, cut, lower bound and buildings, so nothing is guessed here (tools/terrain/instance-plan.mjs).
+// names its frame, cut, lower bound and buildings, so nothing is guessed here (tools/terrain/instance-plan.mjs). A row with
+// `ground: true`, an instance that stands on outdoor ground, is drawn like a zone's Survey sheet instead: the map's terrain
+// inside the frame with its water, buildings and props (tools/terrain/sheets.mjs). Its `cut` lies above the highest height
+// the frame draws, or the plan fails; its row of the table has `floor: null`, and its `floor` in plans.json holds the lowest
+// and highest height of that terrain, as any plan's does.
 // <ids> is a comma list of instance map ids, or `all` for every row of the table.
 //
 // With `all` and no failure, a plan picture of that format in <out dir> that the table no longer names is removed.
@@ -22,7 +26,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { EncoderGone, encodePng, openWebp } from "./encode.mjs";
-import { forgetInstance, planGroups, renderPlan } from "./instance-plan.mjs";
+import { forgetInstance, planGroups, renderGround, renderPlan } from "./instance-plan.mjs";
 import { INSTANCES } from "./instances.mjs";
 
 const MIN_FILL = 0.04;
@@ -75,9 +79,12 @@ async function main() {
       for (const plan of rows) {
         const t0 = Date.now();
         try {
-          const drawn = renderPlan(filesDir, id, plan, undefined, planGroups(filesDir, id, plan));
+          if (plan.ground && (plan.buildings || plan.without || plan.floor != null)) throw new Error("a ground row takes no buildings, without or floor");
+          if (plan.fields && !plan.ground) throw new Error("fields is for a ground row");
+          const drawn = plan.ground ? renderGround(filesDir, id, plan) : renderPlan(filesDir, id, plan, undefined, planGroups(filesDir, id, plan));
           const why = !(drawn.share > 0) ? "draws no floor" : drawn.share < MIN_FILL ? `fills ${(drawn.share * 100).toFixed(1)}% of its frame, under ${MIN_FILL * 100}%` : null;
           if (why && flags.check) throw new Error(why);
+          if (plan.ground && !(plan.cut > drawn.hi)) throw new Error(`cut ${plan.cut} is not above the highest height drawn, ${yards(drawn.hi)}`);
           const file = `${id}.${plan.key}.${format}`;
           let size;
           const png = encodePng(drawn.rgba, drawn.width, drawn.height);

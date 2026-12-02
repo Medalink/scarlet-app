@@ -14,8 +14,10 @@
 //     widened to 3:2, so a stray speck does not stretch it.
 //  5. Names. A level takes the name of the area (WMOAreaTable's own name, else its AreaTable row's) of the groups under
 //     its floors when one area holds NAMED of them, and that name is neither the instance's nor another level's of the wing.
+//  6. Ground. An instance that stands on outdoor ground gets one more row, `ground: true` (draftGround): the frame fits the
+//     buildings and points, MARGIN each side, and the cut lies above the highest height the frame draws.
 import { COLLISION_ONLY, GROUP_ANTIPORTAL, mapBuildings, readTable } from "./files.mjs";
-import { coverageOf, fitFrame, forgetInstance, planGroups, placedBuildings, planHeight } from "./instance-plan.mjs";
+import { coverageOf, fitFrame, forgetInstance, planGroups, placedBuildings, planHeight, renderGround } from "./instance-plan.mjs";
 import { planOf } from "./plan.mjs";
 
 export const RULES = {
@@ -252,6 +254,34 @@ export function draftInstance(dir, map) {
   });
   forgetInstance(dir, map);
   return { name: mapName, plans, notes };
+}
+
+/**
+ * A draft ground row for map `map` ({ key, name, frame, cut, floor: null, ground: true } as in
+ * tools/terrain/instance-plan.mjs), or null when the map has no building and no point to fit: the frame fits the
+ * buildings the map places, stand-in shells left out, and the table points, MARGIN each side; the cut is the highest height the frame draws, rounded up to ten yards, plus ten.
+ */
+export function draftGround(dir, map) {
+  const name = readTable(dir, "Map").find((r) => Number(r.ID) === map)?.MapName_lang ?? `Map ${map}`;
+  const rect = { xNorth: -Infinity, xSouth: Infinity, yWest: -Infinity, yEast: Infinity };
+  const grow = (x0, x1, y0, y1) => {
+    rect.xNorth = Math.max(rect.xNorth, x1);
+    rect.xSouth = Math.min(rect.xSouth, x0);
+    rect.yWest = Math.max(rect.yWest, y1);
+    rect.yEast = Math.min(rect.yEast, y0);
+  };
+  for (const [uid] of placedBuildings(dir, map)) {
+    const groups = planGroups(dir, map, { buildings: [uid] });
+    if (!groups.length) continue;
+    const s = summary(groups);
+    if (s.up > 0 && s.up < R.BIG_SHELL) grow(s.bbox[0], s.bbox[1], s.bbox[2], s.bbox[3]);
+  }
+  for (const p of tablePoints(dir, map)) grow(p.x, p.x, p.y, p.y);
+  if (!Number.isFinite(rect.xNorth)) return null;
+  const frame = fitFrame(rect, R.MARGIN);
+  const plan = { key: "main", name, frame, cut: 0, floor: null, ground: true };
+  plan.cut = Math.ceil(renderGround(dir, map, plan, R.COARSE).hi / 10) * 10 + 10;
+  return plan;
 }
 
 export { mapBuildings };

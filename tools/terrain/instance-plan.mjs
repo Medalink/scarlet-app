@@ -1,12 +1,16 @@
 // What one row of the instance table (tools/terrain/instances.mjs) draws, and how much of its frame it fills.
 //
-// A plan = { key, name, frame, cut, floor, buildings?, without? }: `frame` { xNorth, xSouth, yWest, yEast } in world yards
-// and 3:2, `cut` the height the plan is cut at, `floor` a lower bound in yards or null, `buildings` the unique ids of the
-// placed buildings it draws (every building the map places when it is absent), `without` the ids of the groups of those
+// A plan = { key, name, frame, cut, floor, buildings?, without?, ground? }: `frame` { xNorth, xSouth, yWest, yEast } in world
+// yards and 3:2, `cut` the height the plan is cut at, `floor` a lower bound in yards or null, `buildings` the unique ids of
+// the placed buildings it draws (every building the map places when it is absent), `without` the ids of the groups of those
 // buildings it leaves out. The drawing is planOf (tools/terrain/plan.mjs); nothing here guesses.
-import { buildingGroups, mapBuildings } from "./files.mjs";
+// A plan with `ground: true` is drawn from the map's terrain inside its frame, with the buildings and props standing on it
+// (renderGround); its `cut` lies above everything the frame holds and its `floor` is null. The map's filler ground
+// (tools/terrain/filler.mjs) is not drawn: it stays the sheet's background, unless the row has `fields`.
+import { NO_GROUND, buildingGroups, mapBuildings } from "./files.mjs";
+import { sampleGround } from "./ground.mjs";
 import { planOf } from "./plan.mjs";
-import { planToneOf, surveyPlan } from "./relief.mjs";
+import { planToneOf, survey, surveyPlan, toneOf } from "./relief.mjs";
 
 export const PLAN_WIDTH = 2004;
 export const planHeight = (width) => Math.round((width * 2) / 3);
@@ -53,6 +57,29 @@ export function drawPlan(dir, map, plan, width = PLAN_WIDTH, groups = planGroups
 export function renderPlan(dir, map, plan, width = PLAN_WIDTH, groups = planGroups(dir, map, plan)) {
   const drawn = drawPlan(dir, map, plan, width, groups);
   return { rgba: surveyPlan(drawn, planToneOf(drawn)), width, height: planHeight(width), ...coverageOf(drawn) };
+}
+
+/**
+ * The picture of a ground row (`ground: true`): the terrain of `map` inside the row's frame with the buildings and built props
+ * standing on it, as a Survey sheet draws a zone (tools/terrain/sheets.mjs). Returns { rgba, width, height, share, lo, hi }.
+ */
+export function renderGround(dir, map, plan, width = PLAN_WIDTH) {
+  const height = planHeight(width);
+  const ground = sampleGround(dir, { map, zone: 0, ...plan.frame }, width, height, { buildings: true, props: true, filler: !plan.fields });
+  forgetInstance(dir, map);
+  return { rgba: survey(ground, 1, toneOf(ground)), width, height, ...groundCoverage(ground) };
+}
+
+/** { share, lo, hi }: the share of the pixels of a Ground that have terrain, and the lowest and highest height of them in yards. */
+export function groundCoverage(ground) {
+  let drawn = 0, lo = Infinity, hi = -Infinity;
+  for (const h of ground.heights) {
+    if (h <= NO_GROUND + 1) continue;
+    drawn++;
+    if (h < lo) lo = h;
+    if (h > hi) hi = h;
+  }
+  return { share: drawn / ground.heights.length, lo, hi };
 }
 
 /** { share, lo, hi }: the share of the pixels of `plan` that hold a floor or a liquid, and the lowest and highest floor in yards. */

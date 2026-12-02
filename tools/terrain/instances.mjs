@@ -1,6 +1,6 @@
 // The floor plans of the dungeons and raids, one row per instance map id (tools/terrain/plans.mjs draws them).
 //
-// { name, plans: [{ key, name, frame, cut, floor, buildings?, without? }] }
+// { name, plans: [{ key, name, frame, cut, floor, ground?, fields?, buildings?, without? }] }
 //   name      the instance name from the Map table.
 //   key       a short slug, unique in the row: main for a whole instance, l1, l2 for levels counted from the top, w1, w2
 //             for wings.
@@ -17,16 +17,40 @@
 //   buildings a whitelist of placed-building unique ids, for a map that places other buildings beside the real rooms.
 //             Absent, the plan draws every building the map places.
 //   without   the ids of groups left out: a stand-in shell the model carries around its rooms.
+//   ground    true for an instance that stands on outdoor ground: the plan is the map's terrain inside the frame with the
+//             buildings and props standing on it, drawn like a zone's Survey sheet, not a cut of a building model. Its cut
+//             lies above everything the frame holds, its floor is null, and it takes no buildings or without.
+//   fields    true on a ground row that keeps the flat placeholder ground around the played area, which a ground plan
+//             otherwise leaves as background (tools/terrain/filler.mjs): Stratholme stands in the middle of that ground,
+//             and cutting it out chunk by chunk leaves steps around the city.
 // A point at height z belongs to the plan with the lowest cut above z whose frame holds it. A point above every cut
-// belongs to the highest of the plans whose frame holds it.
+// belongs to the highest of the plans whose frame holds it. Where the frame of an interior row lies inside the frame of
+// a ground row, a point on the ground outside the building but inside the interior's frame and under its cut belongs to
+// the interior plan: keep interior frames tight.
 // The rows start as the output of tools/terrain/instances-draft.mjs and are changed after a look at each drawn plan. A
-// map that is not here has no plan that was right by eye: it is outdoor ground, a shell, or outlines only. plans.mjs
-// draws no guesses.
+// map that is not here has no plan that was right by eye: it is a shell or outlines only (Razorfen Kraul is one pit).
+// plans.mjs draws no guesses.
 export const INSTANCES = {
+  33: {
+    name: "Shadowfang Keep",
+    plans: [
+      { key: "main", name: "Shadowfang Keep", frame: { xNorth: -40, xSouth: -480, yWest: 2520, yEast: 1860 }, cut: 230, floor: null, ground: true },
+      { key: "l1", name: "Level 1", frame: { xNorth: -60, xSouth: -212, yWest: 2276, yEast: 2048 }, cut: 162, floor: 153, buildings: [217908, 217923, 217930, 218202, 218297, 218299, 218303, 218360, 218383, 218384, 218616, 218631, 218680, 218687, 218756, 218757, 218765], without: [1392, 1393, 1394] },
+      { key: "l2", name: "Level 2", frame: { xNorth: -64, xSouth: -286, yWest: 2350, yEast: 2017 }, cut: 153, floor: 121, buildings: [217908, 217923, 217930, 218202, 218297, 218299, 218303, 218360, 218383, 218384, 218616, 218631, 218680, 218687, 218756, 218757, 218765], without: [1403, 1405, 1412, 5544] },
+      { key: "l3", name: "Level 3", frame: { xNorth: -88, xSouth: -320, yWest: 2383, yEast: 2034 }, cut: 121, floor: 84, buildings: [217908, 217923, 217930, 218202, 218297, 218299, 218303, 218360, 218383, 218384, 218616, 218631, 218680, 218687, 218756, 218757, 218765] },
+      { key: "l4", name: "Level 4", frame: { xNorth: -122, xSouth: -309, yWest: 2324, yEast: 2044 }, cut: 84, floor: 22, buildings: [218202] },
+    ],
+  },
   34: {
     name: "Stormwind Stockade",
     plans: [
       { key: "main", name: "Stormwind Stockade", frame: { xNorth: 202, xSouth: -16, yWest: 165, yEast: -163 }, cut: 2, floor: null },
+    ],
+  },
+  36: {
+    name: "Deadmines",
+    plans: [
+      { key: "main", name: "Deadmines", frame: { xNorth: 57, xSouth: -377, yWest: -270, yEast: -920 }, cut: 62, floor: null, buildings: [170633] },
     ],
   },
   43: {
@@ -51,7 +75,7 @@ export const INSTANCES = {
     name: "Gnomeregan",
     plans: [
       { key: "l1", name: "Level 1", frame: { xNorth: -160, xSouth: -707, yWest: 639, yEast: -181 }, cut: -148, floor: -187 },
-      { key: "l2", name: "Level 2", frame: { xNorth: -291, xSouth: -732, yWest: 655, yEast: -6 }, cut: -187, floor: -235 },
+      { key: "l2", name: "Level 2", frame: { xNorth: -291, xSouth: -716, yWest: 655, yEast: 17 }, cut: -187, floor: -235 },
       { key: "l3", name: "Level 3", frame: { xNorth: -446, xSouth: -937, yWest: 676, yEast: -60 }, cut: -235, floor: -279 },
       { key: "l4", name: "Level 4", frame: { xNorth: -418, xSouth: -917, yWest: 900, yEast: 151 }, cut: -279, floor: -322 },
       { key: "l5", name: "Tinkers' Court", frame: { xNorth: -425, xSouth: -764, yWest: 924, yEast: 417 }, cut: -322, floor: null },
@@ -66,6 +90,12 @@ export const INSTANCES = {
       { key: "l4", name: "Level 4", frame: { xNorth: -264, xSouth: -543, yWest: 307, yEast: -110 }, cut: -155, floor: null },
     ],
   },
+  129: {
+    name: "Razorfen Downs",
+    plans: [
+      { key: "main", name: "Razorfen Downs", frame: { xNorth: 2684, xSouth: 2196, yWest: 1311, yEast: 579 }, cut: 61, floor: null, without: [5921] },
+    ],
+  },
   189: {
     name: "Scarlet Monastery",
     plans: [
@@ -73,6 +103,12 @@ export const INSTANCES = {
       { key: "w2", name: "Graveyard", frame: { xNorth: 1981, xSouth: 1589, yWest: 1538, yEast: 950 }, cut: 28, floor: null },
       { key: "w3", name: "Armory", frame: { xNorth: 2016, xSouth: 1493, yWest: 36, yEast: -748 }, cut: 25, floor: null },
       { key: "w4", name: "Library", frame: { xNorth: 321, xSouth: 87, yWest: -116, yEast: -468 }, cut: 27, floor: null },
+    ],
+  },
+  209: {
+    name: "Zul'Farrak",
+    plans: [
+      { key: "main", name: "Zul'Farrak", frame: { xNorth: 2165, xSouth: 1405, yWest: 1509, yEast: 371 }, cut: 210, floor: null, ground: true },
     ],
   },
   229: {
@@ -102,6 +138,18 @@ export const INSTANCES = {
       { key: "l1", name: "Level 1", frame: { xNorth: 357, xSouth: -80, yWest: 379, yEast: -275 }, cut: 160, floor: null, buildings: [455528] },
       { key: "l2", name: "Level 2", frame: { xNorth: 357, xSouth: -80, yWest: 379, yEast: -275 }, cut: 107, floor: null, buildings: [455528] },
       { key: "l3", name: "Level 3", frame: { xNorth: 357, xSouth: -80, yWest: 379, yEast: -275 }, cut: 87, floor: null, buildings: [455528] },
+    ],
+  },
+  309: {
+    name: "Zul'Gurub",
+    plans: [
+      { key: "main", name: "Zul'Gurub", frame: { xNorth: -11274, xSouth: -12175, yWest: -874, yEast: -2226 }, cut: 300, floor: null, ground: true },
+    ],
+  },
+  329: {
+    name: "Stratholme",
+    plans: [
+      { key: "main", name: "Stratholme", frame: { xNorth: 4210, xSouth: 3210, yWest: -2618, yEast: -4118 }, cut: 310, floor: null, ground: true, fields: true },
     ],
   },
   349: {
@@ -137,6 +185,18 @@ export const INSTANCES = {
       { key: "l3", name: "Level 3", frame: { xNorth: -7282, xSouth: -7867, yWest: -643, yEast: -1520 }, cut: 438, floor: null, buildings: [570872] },
     ],
   },
+  509: {
+    name: "Ruins of Ahn'Qiraj",
+    plans: [
+      { key: "main", name: "Ruins of Ahn'Qiraj", frame: { xNorth: -7300, xSouth: -10600, yWest: 4070, yEast: -880 }, cut: 420, floor: null, ground: true },
+    ],
+  },
+  531: {
+    name: "Ahn'Qiraj Temple",
+    plans: [
+      { key: "main", name: "Ahn'Qiraj Temple", frame: { xNorth: -7659, xSouth: -9419, yWest: 3040, yEast: 400 }, cut: 430, floor: null, ground: true },
+    ],
+  },
   533: {
     name: "Naxxramas",
     plans: [
@@ -150,6 +210,24 @@ export const INSTANCES = {
     plans: [
       { key: "l1", name: "Level 1", frame: { xNorth: 3620, xSouth: 2380, yWest: -2537, yEast: -4397 }, cut: 305, floor: null, buildings: [62228534] },
       { key: "l2", name: "Level 2", frame: { xNorth: 3620, xSouth: 2380, yWest: -2537, yEast: -4397 }, cut: 270, floor: null, buildings: [62228534] },
+    ],
+  },
+  2959: {
+    name: "City of Dalaran",
+    plans: [
+      { key: "main", name: "City of Dalaran", frame: { xNorth: 642, xSouth: -142, yWest: 913, yEast: -263 }, cut: 650, floor: null, ground: true },
+    ],
+  },
+  2999: {
+    name: "Ruins of Lordaeron",
+    plans: [
+      { key: "main", name: "Ruins of Lordaeron", frame: { xNorth: 2040, xSouth: 1240, yWest: 850, yEast: -350 }, cut: 220, floor: null, ground: true },
+    ],
+  },
+  3065: {
+    name: "The Hall of Thanes",
+    plans: [
+      { key: "main", name: "The Hall of Thanes", frame: { xNorth: 608, xSouth: -148, yWest: 567, yEast: -567 }, cut: 507, floor: 496 },
     ],
   },
 };

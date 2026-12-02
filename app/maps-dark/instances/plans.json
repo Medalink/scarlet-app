@@ -1,4 +1,109 @@
 {
+ "33": {
+  "name": "Shadowfang Keep",
+  "plans": [
+   {
+    "key": "main",
+    "name": "Shadowfang Keep",
+    "file": "33.main.webp",
+    "bytes": 132868,
+    "frame": {
+     "xNorth": -40,
+     "xSouth": -480,
+     "yWest": 2520,
+     "yEast": 1860
+    },
+    "cut": 230,
+    "low": null,
+    "floor": [
+     -9.6,
+     213.7
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l1",
+    "name": "Level 1",
+    "file": "33.l1.webp",
+    "bytes": 20846,
+    "frame": {
+     "xNorth": -60,
+     "xSouth": -212,
+     "yWest": 2276,
+     "yEast": 2048
+    },
+    "cut": 162,
+    "low": 153,
+    "floor": [
+     153,
+     162
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l2",
+    "name": "Level 2",
+    "file": "33.l2.webp",
+    "bytes": 20468,
+    "frame": {
+     "xNorth": -64,
+     "xSouth": -286,
+     "yWest": 2350,
+     "yEast": 2017
+    },
+    "cut": 153,
+    "low": 121,
+    "floor": [
+     121,
+     153
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l3",
+    "name": "Level 3",
+    "file": "33.l3.webp",
+    "bytes": 65002,
+    "frame": {
+     "xNorth": -88,
+     "xSouth": -320,
+     "yWest": 2383,
+     "yEast": 2034
+    },
+    "cut": 121,
+    "low": 84,
+    "floor": [
+     84,
+     121
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l4",
+    "name": "Level 4",
+    "file": "33.l4.webp",
+    "bytes": 52236,
+    "frame": {
+     "xNorth": -122,
+     "xSouth": -309,
+     "yWest": 2324,
+     "yEast": 2044
+    },
+    "cut": 84,
+    "low": 22,
+    "floor": [
+     42.8,
+     84
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
  "34": {
   "name": "Stormwind Stockade",
   "plans": [
@@ -18,6 +123,31 @@
     "floor": [
      -35.2,
      2
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "36": {
+  "name": "Deadmines",
+  "plans": [
+   {
+    "key": "main",
+    "name": "Deadmines",
+    "file": "36.main.webp",
+    "bytes": 52642,
+    "frame": {
+     "xNorth": 57,
+     "xSouth": -377,
+     "yWest": -270,
+     "yEast": -920
+    },
+    "cut": 62,
+    "low": null,
+    "floor": [
+     -21.7,
+     62
     ],
     "width": 2004,
     "height": 1336
@@ -126,12 +256,12 @@
     "key": "l2",
     "name": "Level 2",
     "file": "90.l2.webp",
-    "bytes": 55486,
+    "bytes": 58010,
     "frame": {
      "xNorth": -291,
-     "xSouth": -732,
+     "xSouth": -716,
      "yWest": 655,
-     "yEast": -6
+     "yEast": 17
     },
     "cut": -187,
     "low": -235,
@@ -289,6 +419,31 @@
    }
   ]
  },
+ "129": {
+  "name": "Razorfen Downs",
+  "plans": [
+   {
+    "key": "main",
+    "name": "Razorfen Downs",
+    "file": "129.main.webp",
+    "bytes": 89658,
+    "frame": {
+     "xNorth": 2684,
+     "xSouth": 2196,
+     "yWest": 1311,
+     "yEast": 579
+    },
+    "cut": 61,
+    "low": null,
+    "floor": [
+     23.2,
+     61
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
  "189": {
   "name": "Scarlet Monastery",
   "plans": [
@@ -368,6 +523,31 @@
     "floor": [
      18,
      27
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "209": {
+  "name": "Zul'Farrak",
+  "plans": [
+   {
+    "key": "main",
+    "name": "Zul'Farrak",
+    "file": "209.main.webp",
+    "bytes": 216080,
+    "frame": {
+     "xNorth": 2165,
+     "xSouth": 1405,
+     "yWest": 1509,
+     "yEast": 371
+    },
+    "cut": 210,
+    "low": null,
+    "floor": [
+     -198.7,
+     201.5
     ],
     "width": 2004,
     "height": 1336
@@ -574,6 +754,56 @@
    }
   ]
  },
+ "309": {
+  "name": "Zul'Gurub",
+  "plans": [
+   {
+    "key": "main",
+    "name": "Zul'Gurub",
+    "file": "309.main.webp",
+    "bytes": 283566,
+    "frame": {
+     "xNorth": -11274,
+     "xSouth": -12175,
+     "yWest": -874,
+     "yEast": -2226
+    },
+    "cut": 300,
+    "low": null,
+    "floor": [
+     -21.8,
+     292.8
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "329": {
+  "name": "Stratholme",
+  "plans": [
+   {
+    "key": "main",
+    "name": "Stratholme",
+    "file": "329.main.webp",
+    "bytes": 244118,
+    "frame": {
+     "xNorth": 4210,
+     "xSouth": 3210,
+     "yWest": -2618,
+     "yEast": -4118
+    },
+    "cut": 310,
+    "low": null,
+    "floor": [
+     -299.7,
+     304.2
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
  "349": {
   "name": "Maraudon",
   "plans": [
@@ -759,6 +989,56 @@
    }
   ]
  },
+ "509": {
+  "name": "Ruins of Ahn'Qiraj",
+  "plans": [
+   {
+    "key": "main",
+    "name": "Ruins of Ahn'Qiraj",
+    "file": "509.main.webp",
+    "bytes": 174258,
+    "frame": {
+     "xNorth": -7300,
+     "xSouth": -10600,
+     "yWest": 4070,
+     "yEast": -880
+    },
+    "cut": 420,
+    "low": null,
+    "floor": [
+     -491.8,
+     415.9
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "531": {
+  "name": "Ahn'Qiraj Temple",
+  "plans": [
+   {
+    "key": "main",
+    "name": "Ahn'Qiraj Temple",
+    "file": "531.main.webp",
+    "bytes": 115100,
+    "frame": {
+     "xNorth": -7659,
+     "xSouth": -9419,
+     "yWest": 3040,
+     "yEast": 400
+    },
+    "cut": 430,
+    "low": null,
+    "floor": [
+     -487.2,
+     418.9
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
  "533": {
   "name": "Naxxramas",
   "plans": [
@@ -863,6 +1143,81 @@
     "floor": [
      174.3,
      270
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "2959": {
+  "name": "City of Dalaran",
+  "plans": [
+   {
+    "key": "main",
+    "name": "City of Dalaran",
+    "file": "2959.main.webp",
+    "bytes": 234916,
+    "frame": {
+     "xNorth": 642,
+     "xSouth": -142,
+     "yWest": 913,
+     "yEast": -263
+    },
+    "cut": 650,
+    "low": null,
+    "floor": [
+     4.5,
+     638.6
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "2999": {
+  "name": "Ruins of Lordaeron",
+  "plans": [
+   {
+    "key": "main",
+    "name": "Ruins of Lordaeron",
+    "file": "2999.main.webp",
+    "bytes": 185748,
+    "frame": {
+     "xNorth": 2040,
+     "xSouth": 1240,
+     "yWest": 850,
+     "yEast": -350
+    },
+    "cut": 220,
+    "low": null,
+    "floor": [
+     -13.7,
+     213.7
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "3065": {
+  "name": "The Hall of Thanes",
+  "plans": [
+   {
+    "key": "main",
+    "name": "The Hall of Thanes",
+    "file": "3065.main.webp",
+    "bytes": 24816,
+    "frame": {
+     "xNorth": 608,
+     "xSouth": -148,
+     "yWest": 567,
+     "yEast": -567
+    },
+    "cut": 507,
+    "low": 496,
+    "floor": [
+     496,
+     507
     ],
     "width": 2004,
     "height": 1336

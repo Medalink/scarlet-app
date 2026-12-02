@@ -4,7 +4,9 @@
 // rules in tools/terrain/draft.mjs find in the map's buildings, as JavaScript to paste into the table, and the numbers
 // behind them as comments. A draft is for a person to look at (draw it with tools/terrain/plans.mjs, change the row),
 // and the table, not the draft, is what plans.mjs draws. The command is rerunnable: the same files give the same draft.
-import { draftInstance } from "./draft.mjs";
+// A last line proposes the `ground: true` row for an instance that stands on outdoor ground: its frame fits the buildings
+// and points, and its cut lies above the highest height the frame draws.
+import { draftGround, draftInstance } from "./draft.mjs";
 import { MissingFiles } from "./files.mjs";
 
 const [filesDir, ...ids] = process.argv.slice(2);
@@ -27,4 +29,6 @@ for (const id of ids.map(Number)) {
   console.log(`// ${id} ${name}: ${notes.units} buildings, ${notes.standIns} left out as stand-ins, ${notes.points} table points${notes.bySize ? ", wings chosen by size (no point)" : ""}`);
   for (const w of notes.wings) console.log(`//   ${w.key}: ${Math.round(w.share * 100)}% of the frame drawn, ${Math.round(w.stacked * 100)}% stacked, ${Math.round(w.levelShare * 100)}% of the wing's floor`);
   console.log(`${id}: ${JSON.stringify({ name, plans }, null, 1).replace(/\n\s*/g, " ").replace(/"(\w+)":/g, "$1:")},`);
+  const ground = draftGround(filesDir, id);
+  if (ground) console.log(`//   ground: ${JSON.stringify(ground).replace(/"(\w+)":/g, "$1:")}`);
 }

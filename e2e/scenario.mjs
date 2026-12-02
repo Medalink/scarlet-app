@@ -437,7 +437,7 @@ export function writeInstanced(wow) {
 }
 
 const DELVE_START = 1795700000;
-export const DEADMINES = 36;
+export const DEADMINES = 9036;
 const FLOOR_TILES = 12;
 const FILLER_HALLS = 30;
 
