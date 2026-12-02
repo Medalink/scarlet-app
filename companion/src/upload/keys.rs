@@ -1,43 +1,33 @@
-//! The install's secrets: an Ed25519 seed and the 32-byte name key. They live in the
-//! Windows credential store and nowhere else: never in a file, never printed or logged.
+//! The install's secret: an Ed25519 seed. It lives in the Windows credential store and nowhere
+//! else: never in a file, never printed or logged.
 
 use super::{Error, Result};
 
 /// Never `Debug`: the bytes must not reach a log line.
 pub struct Identity {
     pub seed: [u8; 32],
-    pub name_key: [u8; 32],
 }
 
 impl Identity {
     fn random() -> Result<Identity> {
-        let mut b = [0u8; 64];
-        getrandom::fill(&mut b).map_err(|e| Error::local(format!("no random numbers: {e}")))?;
         let mut seed = [0u8; 32];
-        let mut name_key = [0u8; 32];
-        seed.copy_from_slice(&b[..32]);
-        name_key.copy_from_slice(&b[32..]);
-        Ok(Identity { seed, name_key })
+        getrandom::fill(&mut seed).map_err(|e| Error::local(format!("no random numbers: {e}")))?;
+        Ok(Identity { seed })
     }
 
     #[cfg(windows)]
-    fn to_blob(&self) -> [u8; 64] {
-        let mut b = [0u8; 64];
-        b[..32].copy_from_slice(&self.seed);
-        b[32..].copy_from_slice(&self.name_key);
-        b
+    fn to_blob(&self) -> [u8; 32] {
+        self.seed
     }
 
     #[cfg(windows)]
     fn from_blob(b: &[u8]) -> Option<Identity> {
-        if b.len() != 64 {
+        if b.len() != 32 && b.len() != 64 {
             return None;
         }
         let mut seed = [0u8; 32];
-        let mut name_key = [0u8; 32];
         seed.copy_from_slice(&b[..32]);
-        name_key.copy_from_slice(&b[32..]);
-        Some(Identity { seed, name_key })
+        Some(Identity { seed })
     }
 }
 

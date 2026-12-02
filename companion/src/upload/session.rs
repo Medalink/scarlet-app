@@ -68,7 +68,6 @@ pub struct Session {
     pub cfg: UploadConfig,
     out: PathBuf,
     client: Client,
-    name_key: [u8; 32],
     state: UploadState,
     groups_server_lacks: BTreeSet<String>,
 }
@@ -110,7 +109,6 @@ impl Session {
             cfg: cfg.clone(),
             out: out.to_path_buf(),
             client: Client::new(&cfg.server, Some(&id.seed)),
-            name_key: id.name_key,
             state,
             groups_server_lacks: BTreeSet::new(),
         };
@@ -207,7 +205,6 @@ impl Session {
                 .difference(&self.groups_server_lacks)
                 .cloned()
                 .collect(),
-            name_key: self.name_key,
         };
         let mut built = Built {
             parts: Vec::new(),
