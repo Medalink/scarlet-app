@@ -24,8 +24,9 @@ The `scarlet` command (`companion/`) and the Windows desktop app (`app/`, Tauri)
   names written from memory: Forever renames some spells and lacks others. `tools/map-labels.mjs` and
   `tools/openmap-maps.mjs` read the client's exported tables. This repo is public: never commit Blizzard's art. The
   Survey sheets in `app/maps-dark/` are drawn by `tools/terrain/sheets.mjs` from the terrain's heights (the two indoor
-  cities from their building model's floor plan) with our own marks; regenerate them as `app/maps-dark/README.md` says and add
-  no other art.
+  cities from their building model's floor plan, and the dungeon and raid floor plans in `app/maps-dark/instances/` from
+  the reviewed table `tools/terrain/instances.mjs` by `tools/terrain/plans.mjs`) with our own marks; regenerate them as
+  `app/maps-dark/README.md` says and add no other art.
 - Never put a real player name in the repo, a doc, a screenshot or a commit message; examples use `Name-Surname`.
 - Never name the owner's local game-file tooling, its folders or its paths in a file, a comment or a commit message. Do
   not name other companies' addons, apps, websites or data services, except the game and its maker (World of Warcraft,

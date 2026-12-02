@@ -22,12 +22,13 @@ const CEILING_BELOW = -0.5;
 const THIN_PIXELS = 6;
 const KINDS = { water: LIQUID.water, lava: LIQUID.lava, slime: LIQUID.slime };
 
-function fillTriangle(top, kind, label, w, h, [ax, ay, az, bx, by, bz, cx, cy, cz], cut) {
+function fillTriangle(top, kind, label, w, h, [ax, ay, az, bx, by, bz, cx, cy, cz], cut, low) {
   const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
   const put = (x, y, z) => {
     const i = Math.floor(x), j = Math.floor(y);
     if (i < 0 || i >= w || j < 0 || j >= h) return;
     const at = j * w + i, v = Math.min(z, cut);
+    if (z < low) return;
     if (!(v <= top[at])) { top[at] = v; if (kind) kind[at] = label; }
   };
   if (Math.abs(area) < THIN_PIXELS) {
@@ -49,7 +50,9 @@ function fillTriangle(top, kind, label, w, h, [ax, ay, az, bx, by, bz, cx, cy, c
       const wb = ((cx - x) * (ay - y) - (cy - y) * (ax - x)) / area;
       const wc = 1 - wa - wb;
       if (wa < 0 || wb < 0 || wc < 0) continue;
-      const at = j * w + i, z = Math.min(wa * az + wb * bz + wc * cz, cut);
+      const raw = wa * az + wb * bz + wc * cz;
+      if (raw < low) continue;
+      const at = j * w + i, z = Math.min(raw, cut);
       if (!(z <= top[at])) { top[at] = z; if (kind) kind[at] = label; }
     }
   }
@@ -108,9 +111,10 @@ function clipLiquid(floor, level, liquid, w, h) {
 
 /**
  * The plan of `groups` cut at `cut` yards, seen through `frame` ({ xNorth, xSouth, yWest, yEast }) at width x height
- * pixels.
+ * pixels. `low` (yards, default none) leaves out every floor and liquid surface under it, so a level that lies over
+ * another shows only its own floor.
  */
-export function planOf(groups, frame, width, height, cut) {
+export function planOf(groups, frame, width, height, cut, low = -Infinity) {
   const n = width * height;
   const cx = (frame.yWest - frame.yEast) / width, cy = (frame.xNorth - frame.xSouth) / height;
   const floor = new Float32Array(n).fill(NaN), solid = new Float32Array(n);
@@ -129,7 +133,7 @@ export function planOf(groups, frame, width, height, cut) {
       const p = [corner(t, k, 0), corner(t, k, 1), corner(t, k, 2)];
       if (Math.max(p[0][0], p[1][0], p[2][0]) < 0 || Math.min(p[0][0], p[1][0], p[2][0]) > width) continue;
       if (Math.max(p[0][1], p[1][1], p[2][1]) < 0 || Math.min(p[0][1], p[1][1], p[2][1]) > height) continue;
-      fillTriangle(floor, null, 0, width, height, [...p[0], ...p[1], ...p[2]], cut);
+      fillTriangle(floor, null, 0, width, height, [...p[0], ...p[1], ...p[2]], cut, low);
       if (Math.max(p[0][2], p[1][2], p[2][2]) > cut) {
         const line = crossing(cut, p);
         if (line.length === 2) cutLine(solid, width, height, line[0], line[1]);
@@ -146,8 +150,8 @@ export function planOf(groups, frame, width, height, cut) {
         if (!l.open[r * (l.columns - 1) + c]) continue;
         const a = at(r, c), b = at(r, c + 1), d = at(r + 1, c), f = at(r + 1, c + 1);
         if (Math.min(a[2], b[2], d[2], f[2]) >= cut) continue;
-        fillTriangle(level, liquid, KINDS[l.kind], width, height, [...a, ...b, ...d], cut);
-        fillTriangle(level, liquid, KINDS[l.kind], width, height, [...b, ...f, ...d], cut);
+        fillTriangle(level, liquid, KINDS[l.kind], width, height, [...a, ...b, ...d], cut, low);
+        fillTriangle(level, liquid, KINDS[l.kind], width, height, [...b, ...f, ...d], cut, low);
       }
     }
   }

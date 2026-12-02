@@ -4,6 +4,7 @@
 //   db/<Table>.csv                       tables with a header row (UiMapAssignment, AreaTable, LiquidType)
 //   map<MapID>/root/<tx>_<ty>.adt        terrain tiles: heights, liquid, cut-outs
 //   map<MapID>/obj0/<tx>_<ty>.adt        building placements of each tile
+//   map<MapID>/map.wdt                   the map's own model, for an instance that is one building
 //   wmo/<fileDataID>.wmo                 building models: the root file and one file per group
 //
 // Tiles are numbered tx (columns, west to east) and ty (rows, north to south) from 0 to 63. World x runs
@@ -204,6 +205,39 @@ export function readBuildings(dir, map, tx, ty) {
   return found;
 }
 
+/**
+ * The building an instance map holds as its own model, from map<MapID>/map.wdt: the same record as readBuildings,
+ * placed at the middle of the map (x and y 0), with no `box`. null when the map has no such model.
+ */
+export function readMapModel(dir, map) {
+  const file = path.join(mapDir(dir, map), "map.wdt");
+  if (!fs.existsSync(file)) return null;
+  const buf = fs.readFileSync(file);
+  for (const [tag, off, size] of chunks(buf)) {
+    if (tag !== "MODF" || size < 64) continue;
+    const f = (k) => buf.readFloatLE(off + 8 + k * 4);
+    const flags = buf.readUInt16LE(off + 56);
+    return {
+      fid: buf.readUInt32LE(off), uid: buf.readUInt32LE(off + 4), x: 0, y: 0, z: f(1), rot: [f(3), f(4), f(5)], box: null,
+      scale: flags & 4 ? buf.readUInt16LE(off + 62) / 1024 : 1, doodadSet: buf.readUInt16LE(off + 58),
+    };
+  }
+  return null;
+}
+
+/** Every building placed on a map, by unique id, each once: the map's own model (readMapModel) first, then the tiles' placements. */
+export function mapBuildings(dir, map) {
+  const seen = new Map();
+  const own = readMapModel(dir, map);
+  if (own) seen.set(own.uid, own);
+  const folder = path.join(mapDir(dir, map), "obj0");
+  for (const name of fs.existsSync(folder) ? fs.readdirSync(folder).sort() : []) {
+    const m = /^(\d+)_(\d+)\.adt$/.exec(name);
+    if (m) for (const b of readBuildings(dir, map, Number(m[1]), Number(m[2]))) seen.set(b.uid, b);
+  }
+  return [...seen.values()];
+}
+
 const models = new Map();
 const absent = new Set();
 
@@ -221,11 +255,12 @@ export function takeAbsentModels() {
 
 function groupIds(file) {
   const buf = fs.readFileSync(file);
-  let count = 0, ids = [];
+  let count = 0, ids = [], wmoId = 0;
   for (const [tag, off, size] of chunks(buf)) {
-    if (tag === "MOHD") count = buf.readUInt32LE(off + 4);
+    if (tag === "MOHD") { count = buf.readUInt32LE(off + 4); wmoId = buf.readUInt32LE(off + 32); }
     if (tag === "GFID") ids = Array.from({ length: size / 4 }, (_, i) => buf.readUInt32LE(off + i * 4)).slice(0, count).filter(Boolean);
   }
+  ids.wmoId = wmoId;
   return ids;
 }
 
@@ -302,7 +337,7 @@ const liquidKinds = new Map();
 
 function liquidKind(dir, type) {
   if (!liquidKinds.has(dir)) {
-    const named = (name) => (/magma/i.test(name) ? "lava" : /slime/i.test(name) ? "slime" : "water");
+    const named = (name) => (/magma|lava/i.test(name) ? "lava" : /slime/i.test(name) ? "slime" : "water");
     liquidKinds.set(dir, new Map(readTable(dir, "LiquidType").map((r) => [Number(r.ID), named(r.Name)])));
   }
   return liquidKinds.get(dir).get(type) ?? "water";
@@ -345,14 +380,15 @@ function readGroup(file) {
       for (let k = 0; k < 3; k++) corners.set(verts.subarray(index[t * 3 + k] * 3, index[t * 3 + k] * 3 + 3), n * 9 + k * 3);
       if (labels && t * 2 + 1 < labels.length) { flags[n] = labels[t * 2]; materials[n] = labels[t * 2 + 1]; }
     });
-    return { flags: buf.readUInt32LE(off + 8), liquidType: buf.readUInt32LE(off + 52), corners, triFlags: flags, triMaterials: materials, liquid };
+    return { flags: buf.readUInt32LE(off + 8), liquidType: buf.readUInt32LE(off + 52), groupId: buf.readInt32LE(off + 56), corners, triFlags: flags, triMaterials: materials, liquid };
   }
   return null;
 }
 
 /**
- * The groups of a placed building, in file order, in world yards. Group = { flags, triangles, triFlags,
- * triMaterials, liquid }: `flags` the group's flags (see GROUP_ANTIPORTAL); `triangles` nine numbers per triangle as
+ * The groups of a placed building, in file order, in world yards. Group = { wmoId, groupId, flags, triangles, triFlags,
+ * triMaterials, liquid }: `wmoId` and `groupId` the model's and the group's own ids, the key of db/WMOAreaTable.csv;
+ * `flags` the group's flags (see GROUP_ANTIPORTAL); `triangles` nine numbers per triangle as
  * `buildingTriangles` gives them; `triFlags` and `triMaterials` one number per triangle (a material of COLLISION_ONLY
  * is never drawn); `liquid` null or { kind: "water" | "lava" | "slime", columns, rows, points, open }, `points` the
  * surface vertices (x, y, z, `columns` along a row) and `open` 1 for each of the (columns - 1) x (rows - 1) cells
@@ -362,12 +398,13 @@ export function buildingGroups(dir, building) {
   const root = path.join(dir, "wmo", `${building.fid}.wmo`);
   if (!fs.existsSync(root)) { absent.add(building.fid); return []; }
   const groups = [];
-  for (const gid of groupIds(root)) {
+  const listed = groupIds(root);
+  for (const gid of listed) {
     const file = path.join(dir, "wmo", `${gid}.wmo`);
     const g = fs.existsSync(file) ? readGroup(file) : null;
     if (!g) { absent.add(building.fid); continue; }
     groups.push({
-      flags: g.flags, triangles: placed(g.corners, building), triFlags: g.triFlags, triMaterials: g.triMaterials,
+      wmoId: listed.wmoId, groupId: g.groupId, flags: g.flags, triangles: placed(g.corners, building), triFlags: g.triFlags, triMaterials: g.triMaterials,
       liquid: g.liquid && { kind: liquidKind(dir, g.liquidType), columns: g.liquid.columns, rows: g.liquid.rows, points: placed(g.liquid.points, building), open: g.liquid.open },
     });
   }

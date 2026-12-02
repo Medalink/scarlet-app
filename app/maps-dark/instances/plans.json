@@ -1,0 +1,872 @@
+{
+ "34": {
+  "name": "Stormwind Stockade",
+  "plans": [
+   {
+    "key": "main",
+    "name": "Stormwind Stockade",
+    "file": "34.main.webp",
+    "bytes": 80638,
+    "frame": {
+     "xNorth": 202,
+     "xSouth": -16,
+     "yWest": 165,
+     "yEast": -163
+    },
+    "cut": 2,
+    "low": null,
+    "floor": [
+     -35.2,
+     2
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "43": {
+  "name": "Wailing Caverns",
+  "plans": [
+   {
+    "key": "main",
+    "name": "Wailing Caverns",
+    "file": "43.main.webp",
+    "bytes": 101830,
+    "frame": {
+     "xNorth": 225,
+     "xSouth": -423,
+     "yWest": 571,
+     "yEast": -401
+    },
+    "cut": -56,
+    "low": null,
+    "floor": [
+     -119.1,
+     -56
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "48": {
+  "name": "Blackfathom Deeps",
+  "plans": [
+   {
+    "key": "main",
+    "name": "Blackfathom Deeps",
+    "file": "48.main.webp",
+    "bytes": 38558,
+    "frame": {
+     "xNorth": -3,
+     "xSouth": -962,
+     "yWest": 645,
+     "yEast": -794
+    },
+    "cut": -19,
+    "low": null,
+    "floor": [
+     -80.5,
+     -19
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "70": {
+  "name": "Uldaman",
+  "plans": [
+   {
+    "key": "main",
+    "name": "Uldaman",
+    "file": "70.main.webp",
+    "bytes": 65874,
+    "frame": {
+     "xNorth": 218,
+     "xSouth": -404,
+     "yWest": 659,
+     "yEast": -274
+    },
+    "cut": -20,
+    "low": null,
+    "floor": [
+     -56.3,
+     -20
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "90": {
+  "name": "Gnomeregan",
+  "plans": [
+   {
+    "key": "l1",
+    "name": "Level 1",
+    "file": "90.l1.webp",
+    "bytes": 34102,
+    "frame": {
+     "xNorth": -160,
+     "xSouth": -707,
+     "yWest": 639,
+     "yEast": -181
+    },
+    "cut": -148,
+    "low": -187,
+    "floor": [
+     -187,
+     -148
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l2",
+    "name": "Level 2",
+    "file": "90.l2.webp",
+    "bytes": 55486,
+    "frame": {
+     "xNorth": -291,
+     "xSouth": -732,
+     "yWest": 655,
+     "yEast": -6
+    },
+    "cut": -187,
+    "low": -235,
+    "floor": [
+     -235,
+     -187
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l3",
+    "name": "Level 3",
+    "file": "90.l3.webp",
+    "bytes": 55374,
+    "frame": {
+     "xNorth": -446,
+     "xSouth": -937,
+     "yWest": 676,
+     "yEast": -60
+    },
+    "cut": -235,
+    "low": -279,
+    "floor": [
+     -279,
+     -235
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l4",
+    "name": "Level 4",
+    "file": "90.l4.webp",
+    "bytes": 38532,
+    "frame": {
+     "xNorth": -418,
+     "xSouth": -917,
+     "yWest": 900,
+     "yEast": 151
+    },
+    "cut": -279,
+    "low": -322,
+    "floor": [
+     -322,
+     -279
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l5",
+    "name": "Tinkers' Court",
+    "file": "90.l5.webp",
+    "bytes": 23128,
+    "frame": {
+     "xNorth": -425,
+     "xSouth": -764,
+     "yWest": 924,
+     "yEast": 417
+    },
+    "cut": -322,
+    "low": null,
+    "floor": [
+     -331.8,
+     -322
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "109": {
+  "name": "Sunken Temple",
+  "plans": [
+   {
+    "key": "l1",
+    "name": "Level 1",
+    "file": "109.l1.webp",
+    "bytes": 93574,
+    "frame": {
+     "xNorth": -221,
+     "xSouth": -733,
+     "yWest": 479,
+     "yEast": -289
+    },
+    "cut": -47,
+    "low": null,
+    "floor": [
+     -189.7,
+     -47
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l2",
+    "name": "Level 2",
+    "file": "109.l2.webp",
+    "bytes": 68902,
+    "frame": {
+     "xNorth": -221,
+     "xSouth": -733,
+     "yWest": 479,
+     "yEast": -289
+    },
+    "cut": -73,
+    "low": null,
+    "floor": [
+     -189.7,
+     -73
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l3",
+    "name": "Level 3",
+    "file": "109.l3.webp",
+    "bytes": 74914,
+    "frame": {
+     "xNorth": -227,
+     "xSouth": -614,
+     "yWest": 386,
+     "yEast": -194
+    },
+    "cut": -113,
+    "low": null,
+    "floor": [
+     -189.7,
+     -113
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l4",
+    "name": "Level 4",
+    "file": "109.l4.webp",
+    "bytes": 28796,
+    "frame": {
+     "xNorth": -264,
+     "xSouth": -543,
+     "yWest": 307,
+     "yEast": -110
+    },
+    "cut": -155,
+    "low": null,
+    "floor": [
+     -189.7,
+     -155
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "189": {
+  "name": "Scarlet Monastery",
+  "plans": [
+   {
+    "key": "w1",
+    "name": "Cathedral",
+    "file": "189.w1.webp",
+    "bytes": 27552,
+    "frame": {
+     "xNorth": 1244,
+     "xSouth": 739,
+     "yWest": 1757,
+     "yEast": 999
+    },
+    "cut": 47,
+    "low": null,
+    "floor": [
+     18,
+     47
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "w2",
+    "name": "Graveyard",
+    "file": "189.w2.webp",
+    "bytes": 36442,
+    "frame": {
+     "xNorth": 1981,
+     "xSouth": 1589,
+     "yWest": 1538,
+     "yEast": 950
+    },
+    "cut": 28,
+    "low": null,
+    "floor": [
+     -9.5,
+     28
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "w3",
+    "name": "Armory",
+    "file": "189.w3.webp",
+    "bytes": 20180,
+    "frame": {
+     "xNorth": 2016,
+     "xSouth": 1493,
+     "yWest": 36,
+     "yEast": -748
+    },
+    "cut": 25,
+    "low": null,
+    "floor": [
+     6.2,
+     25
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "w4",
+    "name": "Library",
+    "file": "189.w4.webp",
+    "bytes": 47310,
+    "frame": {
+     "xNorth": 321,
+     "xSouth": 87,
+     "yWest": -116,
+     "yEast": -468
+    },
+    "cut": 27,
+    "low": null,
+    "floor": [
+     18,
+     27
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "229": {
+  "name": "Blackrock Spire",
+  "plans": [
+   {
+    "key": "l1",
+    "name": "Level 1",
+    "file": "229.l1.webp",
+    "bytes": 53082,
+    "frame": {
+     "xNorth": 364,
+     "xSouth": -256,
+     "yWest": 67,
+     "yEast": -863
+    },
+    "cut": 170,
+    "low": null,
+    "floor": [
+     -35.9,
+     170
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l2",
+    "name": "Level 2",
+    "file": "229.l2.webp",
+    "bytes": 62776,
+    "frame": {
+     "xNorth": 263,
+     "xSouth": -251,
+     "yWest": -13,
+     "yEast": -784
+    },
+    "cut": 100,
+    "low": null,
+    "floor": [
+     -35.9,
+     100
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l3",
+    "name": "Level 3",
+    "file": "229.l3.webp",
+    "bytes": 60590,
+    "frame": {
+     "xNorth": 132,
+     "xSouth": -179,
+     "yWest": -165,
+     "yEast": -632
+    },
+    "cut": 50,
+    "low": null,
+    "floor": [
+     -35.9,
+     50
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l4",
+    "name": "Level 4",
+    "file": "229.l4.webp",
+    "bytes": 28848,
+    "frame": {
+     "xNorth": 132,
+     "xSouth": -179,
+     "yWest": -220,
+     "yEast": -687
+    },
+    "cut": 0,
+    "low": null,
+    "floor": [
+     -35.9,
+     0
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "230": {
+  "name": "Blackrock Depths",
+  "plans": [
+   {
+    "key": "main",
+    "name": "Blackrock Depths",
+    "file": "230.main.webp",
+    "bytes": 68016,
+    "frame": {
+     "xNorth": 1550,
+     "xSouth": 195,
+     "yWest": 726,
+     "yEast": -1308
+    },
+    "cut": 50,
+    "low": null,
+    "floor": [
+     -207.9,
+     50
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "249": {
+  "name": "Onyxia's Lair",
+  "plans": [
+   {
+    "key": "main",
+    "name": "Onyxia's Lair",
+    "file": "249.main.webp",
+    "bytes": 90814,
+    "frame": {
+     "xNorth": 77,
+     "xSouth": -233,
+     "yWest": 102,
+     "yEast": -363
+    },
+    "cut": 60,
+    "low": null,
+    "floor": [
+     -94.5,
+     49.4
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "289": {
+  "name": "Scholomance",
+  "plans": [
+   {
+    "key": "l1",
+    "name": "Level 1",
+    "file": "289.l1.webp",
+    "bytes": 33312,
+    "frame": {
+     "xNorth": 357,
+     "xSouth": -80,
+     "yWest": 379,
+     "yEast": -275
+    },
+    "cut": 160,
+    "low": null,
+    "floor": [
+     70.8,
+     157.8
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l2",
+    "name": "Level 2",
+    "file": "289.l2.webp",
+    "bytes": 29710,
+    "frame": {
+     "xNorth": 357,
+     "xSouth": -80,
+     "yWest": 379,
+     "yEast": -275
+    },
+    "cut": 107,
+    "low": null,
+    "floor": [
+     70.8,
+     107
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l3",
+    "name": "Level 3",
+    "file": "289.l3.webp",
+    "bytes": 13416,
+    "frame": {
+     "xNorth": 357,
+     "xSouth": -80,
+     "yWest": 379,
+     "yEast": -275
+    },
+    "cut": 87,
+    "low": null,
+    "floor": [
+     70.8,
+     87
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "349": {
+  "name": "Maraudon",
+  "plans": [
+   {
+    "key": "l1",
+    "name": "Level 1",
+    "file": "349.l1.webp",
+    "bytes": 53190,
+    "frame": {
+     "xNorth": 1238,
+     "xSouth": -231,
+     "yWest": 842,
+     "yEast": -1360
+    },
+    "cut": 110,
+    "low": null,
+    "floor": [
+     -208.9,
+     106.7
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l2",
+    "name": "Level 2",
+    "file": "349.l2.webp",
+    "bytes": 49054,
+    "frame": {
+     "xNorth": 508,
+     "xSouth": -196,
+     "yWest": 442,
+     "yEast": -614
+    },
+    "cut": -105,
+    "low": null,
+    "floor": [
+     -208.9,
+     -105
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "389": {
+  "name": "Ragefire Chasm",
+  "plans": [
+   {
+    "key": "main",
+    "name": "Ragefire Chasm",
+    "file": "389.main.webp",
+    "bytes": 62690,
+    "frame": {
+     "xNorth": 130,
+     "xSouth": -444,
+     "yWest": 514,
+     "yEast": -346
+    },
+    "cut": 30,
+    "low": null,
+    "floor": [
+     -66.1,
+     30
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "409": {
+  "name": "Molten Core",
+  "plans": [
+   {
+    "key": "main",
+    "name": "Molten Core",
+    "file": "409.main.webp",
+    "bytes": 83916,
+    "frame": {
+     "xNorth": 1326,
+     "xSouth": 451,
+     "yWest": -112,
+     "yEast": -1426
+    },
+    "cut": -60,
+    "low": null,
+    "floor": [
+     -233.5,
+     -60
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "429": {
+  "name": "Dire Maul",
+  "plans": [
+   {
+    "key": "main",
+    "name": "Dire Maul",
+    "file": "429.main.webp",
+    "bytes": 65172,
+    "frame": {
+     "xNorth": 992,
+     "xSouth": -445,
+     "yWest": 1132,
+     "yEast": -1024
+    },
+    "cut": 70,
+    "low": null,
+    "floor": [
+     -120,
+     70
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "469": {
+  "name": "Blackwing Lair",
+  "plans": [
+   {
+    "key": "l1",
+    "name": "Level 1",
+    "file": "469.l1.webp",
+    "bytes": 72814,
+    "frame": {
+     "xNorth": -7282,
+     "xSouth": -7867,
+     "yWest": -643,
+     "yEast": -1520
+    },
+    "cut": 530,
+    "low": null,
+    "floor": [
+     390.3,
+     528.9
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l2",
+    "name": "Level 2",
+    "file": "469.l2.webp",
+    "bytes": 55154,
+    "frame": {
+     "xNorth": -7282,
+     "xSouth": -7867,
+     "yWest": -643,
+     "yEast": -1520
+    },
+    "cut": 468,
+    "low": null,
+    "floor": [
+     354.1,
+     468
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l3",
+    "name": "Level 3",
+    "file": "469.l3.webp",
+    "bytes": 35014,
+    "frame": {
+     "xNorth": -7282,
+     "xSouth": -7867,
+     "yWest": -643,
+     "yEast": -1520
+    },
+    "cut": 438,
+    "low": null,
+    "floor": [
+     354.1,
+     438
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "533": {
+  "name": "Naxxramas",
+  "plans": [
+   {
+    "key": "l1",
+    "name": "Level 1",
+    "file": "533.l1.webp",
+    "bytes": 92584,
+    "frame": {
+     "xNorth": 3620,
+     "xSouth": 2380,
+     "yWest": -2537,
+     "yEast": -4397
+    },
+    "cut": 305,
+    "low": null,
+    "floor": [
+     225.6,
+     305
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l2",
+    "name": "Level 2",
+    "file": "533.l2.webp",
+    "bytes": 32892,
+    "frame": {
+     "xNorth": 3620,
+     "xSouth": 2380,
+     "yWest": -2537,
+     "yEast": -4397
+    },
+    "cut": 270,
+    "low": null,
+    "floor": [
+     174.3,
+     270
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "w2",
+    "name": "Sapphiron's Lair",
+    "file": "533.w2.webp",
+    "bytes": 49202,
+    "frame": {
+     "xNorth": 3828,
+     "xSouth": 3417,
+     "yWest": -4882,
+     "yEast": -5500
+    },
+    "cut": 150,
+    "low": 135,
+    "floor": [
+     135.2,
+     150
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ },
+ "2921": {
+  "name": "Naxxramas",
+  "plans": [
+   {
+    "key": "l1",
+    "name": "Level 1",
+    "file": "2921.l1.webp",
+    "bytes": 92584,
+    "frame": {
+     "xNorth": 3620,
+     "xSouth": 2380,
+     "yWest": -2537,
+     "yEast": -4397
+    },
+    "cut": 305,
+    "low": null,
+    "floor": [
+     225.6,
+     305
+    ],
+    "width": 2004,
+    "height": 1336
+   },
+   {
+    "key": "l2",
+    "name": "Level 2",
+    "file": "2921.l2.webp",
+    "bytes": 32892,
+    "frame": {
+     "xNorth": 3620,
+     "xSouth": 2380,
+     "yWest": -2537,
+     "yEast": -4397
+    },
+    "cut": 270,
+    "low": null,
+    "floor": [
+     174.3,
+     270
+    ],
+    "width": 2004,
+    "height": 1336
+   }
+  ]
+ }
+}

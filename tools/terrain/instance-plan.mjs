@@ -1,0 +1,80 @@
+// What one row of the instance table (tools/terrain/instances.mjs) draws, and how much of its frame it fills.
+//
+// A plan = { key, name, frame, cut, floor, buildings?, without? }: `frame` { xNorth, xSouth, yWest, yEast } in world yards
+// and 3:2, `cut` the height the plan is cut at, `floor` a lower bound in yards or null, `buildings` the unique ids of the
+// placed buildings it draws (every building the map places when it is absent), `without` the ids of the groups of those
+// buildings it leaves out. The drawing is planOf (tools/terrain/plan.mjs); nothing here guesses.
+import { buildingGroups, mapBuildings } from "./files.mjs";
+import { planOf } from "./plan.mjs";
+import { planToneOf, surveyPlan } from "./relief.mjs";
+
+export const PLAN_WIDTH = 2004;
+export const planHeight = (width) => Math.round((width * 2) / 3);
+
+const placed = new Map();
+
+/** The buildings a map places, by unique id, each once. */
+export function placedBuildings(dir, map) {
+  const key = `${dir}|${map}`;
+  if (!placed.has(key)) placed.set(key, new Map(mapBuildings(dir, map).map((b) => [b.uid, { building: b, groups: null }])));
+  return placed.get(key);
+}
+
+/** Forgets the buildings loaded for `map`. */
+export const forgetInstance = (dir, map) => placed.delete(`${dir}|${map}`);
+
+/**
+ * The groups of the buildings a plan draws, in unique-id order. Throws when a named building is not placed on the map,
+ * or when a group the plan leaves out is not one of theirs.
+ */
+export function planGroups(dir, map, plan) {
+  const all = placedBuildings(dir, map);
+  const uids = plan.buildings ?? [...all.keys()].sort((a, b) => a - b);
+  const groups = uids.flatMap((uid) => {
+    const entry = all.get(uid);
+    if (!entry) throw new Error(`map ${map} places no building ${uid}`);
+    entry.groups ??= buildingGroups(dir, entry.building);
+    return entry.groups;
+  });
+  if (!plan.without) return groups;
+  const out = new Set(plan.without);
+  const met = new Set(groups.filter((g) => out.has(g.groupId)).map((g) => g.groupId));
+  const absent = plan.without.filter((id) => !met.has(id));
+  if (absent.length) throw new Error(`map ${map} has no group ${absent.join(", ")}`);
+  return groups.filter((g) => !out.has(g.groupId));
+}
+
+/** The plan (tools/terrain/plan.mjs) a table row draws at `width` pixels across. */
+export function drawPlan(dir, map, plan, width = PLAN_WIDTH, groups = planGroups(dir, map, plan)) {
+  return planOf(groups, plan.frame, width, planHeight(width), plan.cut, plan.floor ?? -Infinity);
+}
+
+/** The picture of a plan: { rgba, width, height, share, lo, hi } as drawn by sheets.mjs draws a city's floor plan. */
+export function renderPlan(dir, map, plan, width = PLAN_WIDTH, groups = planGroups(dir, map, plan)) {
+  const drawn = drawPlan(dir, map, plan, width, groups);
+  return { rgba: surveyPlan(drawn, planToneOf(drawn)), width, height: planHeight(width), ...coverageOf(drawn) };
+}
+
+/** { share, lo, hi }: the share of the pixels of `plan` that hold a floor or a liquid, and the lowest and highest floor in yards. */
+export function coverageOf(plan) {
+  let drawn = 0, lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < plan.floor.length; i++) {
+    const f = plan.floor[i];
+    if (!Number.isNaN(f)) {
+      if (f < lo) lo = f;
+      if (f > hi) hi = f;
+    }
+    if (!Number.isNaN(f) || plan.liquid[i]) drawn++;
+  }
+  return { share: drawn / plan.floor.length, lo, hi };
+}
+
+/** The frame of the rectangle [xSouth, xNorth] x [yEast, yWest] grown by `margin` of its size on each side to 3:2. */
+export function fitFrame({ xNorth, xSouth, yWest, yEast }, margin = 0.05) {
+  const x = (xNorth + xSouth) / 2, y = (yWest + yEast) / 2;
+  let hx = ((xNorth - xSouth) * (1 + margin * 2)) / 2, hy = ((yWest - yEast) * (1 + margin * 2)) / 2;
+  if (hy < (hx * 3) / 2) hy = (hx * 3) / 2;
+  else hx = (hy * 2) / 3;
+  const r = (v) => Math.round(v);
+  return { xNorth: r(x + hx), xSouth: r(x - hx), yWest: r(y + hy), yEast: r(y - hy) };
+}

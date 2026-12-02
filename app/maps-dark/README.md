@@ -32,4 +32,25 @@ node tools/terrain/sheets.mjs <files dir> app/maps-dark all --neighbours 1 --qua
 node tools/terrain/around.mjs <files dir> app/maps-dark all --quality 0.6
 ```
 
+## Dungeon and raid floor plans
+
+`instances/` holds 39 floor plans of 18 dungeon and raid maps, `<map id>.<key>.webp` at 2004 x 1336, and `plans.json`
+(each plan's name, file, bytes, frame in world yards, cut and lower bound in yards, lowest and highest floor drawn in
+yards, width and height). A plan is drawn like the Ironforge and Undercity sheets: the map's own building model seen
+from above with everything above the cut height left out, floors in greys shaded by height, steps and walls as edge
+lines, lava, water and slime as muted fills. A level drawn with a lower bound shows its own floor only; one drawn
+without shows the highest floor under its cut, so it also holds the open rooms below it. A point at height z belongs to
+the plan with the lowest cut above z whose frame holds it.
+`tools/terrain/instances.mjs` is the table of what is drawn: per map, each plan's frame, cut height, lower bound and, when
+needed, the buildings it draws and the groups it leaves out. It is a reviewed table, not a rule: a draft comes from
+`node tools/terrain/instances-draft.mjs <files dir> <map id>`, and a map is in the table only when every one of its plans
+was right by eye. A map that is outdoor ground, a shell or outlines only is left out.
+
+```
+node tools/terrain/plans.mjs <files dir> app/maps-dark/instances all --check
+```
+
+A plan that names a building or a group its map does not place fails. `--check` also fails a plan that draws nothing
+or fills under 4% of its frame. With `all`, a plan picture the table no longer names is removed from the folder.
+
 The game's terrain and models are Blizzard Entertainment's.
