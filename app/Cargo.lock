@@ -3112,7 +3112,7 @@ dependencies = [
 [[package]]
 name = "scarlet-part"
 version = "0.1.0"
-source = "git+https://github.com/Medalink/scarlet-web?rev=42a580de8279b5857dae5b7297911771adb80942#42a580de8279b5857dae5b7297911771adb80942"
+source = "git+https://github.com/Medalink/scarlet-web?rev=aff36852b94f4c472cf3bc18b8c0186c006417ee#aff36852b94f4c472cf3bc18b8c0186c006417ee"
 dependencies = [
  "hmac",
  "lexopt",
@@ -4064,7 +4064,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

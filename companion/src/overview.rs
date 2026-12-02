@@ -356,14 +356,20 @@ const MAX_NAMES: usize = 10;
 const MAX_GOLD: usize = 30;
 /// A dungeon left less than this long ago is the same run when re-entered.
 const RUN_REJOIN_MS: i64 = 30 * 60 * 1000;
+const SAME_BOSS_KILL_MS: i64 = 5_000;
 
 /// Cuts a character's stays in party and raid instances into runs: entering the instance
-/// last left less than `RUN_REJOIN_MS` ago continues its run, anything else starts one.
+/// last left less than `RUN_REJOIN_MS` ago continues its run, anything else starts one. A boss
+/// killed again after such a rejoin (at the latest re-entry), or an instance reset (`IX`) while
+/// outside, starts the next run.
 #[derive(Default)]
 pub struct RunSplit {
     inside: Option<i64>,
     last: Option<i64>,
     left: Option<i64>,
+    rejoined_after: Option<usize>,
+    killed: Vec<i64>,
+    last_boss: Option<(i64, i64)>,
 }
 
 impl RunSplit {
@@ -389,7 +395,51 @@ impl RunSplit {
         self.inside = Some(id);
         self.left = None;
         self.last = Some(id);
+        if same {
+            self.rejoined_after = Some(self.killed.len());
+        } else {
+            self.rejoined_after = None;
+            self.killed.clear();
+        }
         (!same).then_some(id)
+    }
+
+    /// An `IX` line: the character reset its instances. Outside an instance this forgets the last
+    /// run, so the next entry starts a new one; inside it changes nothing.
+    pub fn reset(&mut self) {
+        if self.inside.is_none() {
+            self.last = None;
+            self.left = None;
+            self.rejoined_after = None;
+            self.killed.clear();
+        }
+    }
+
+    /// A boss kill (`B` or `E 0` win) for encounter `id` at `ms`. Returns `None` when it repeats
+    /// the same encounter within `SAME_BOSS_KILL_MS`, `Some(true)` when it repeats a boss killed
+    /// before the latest rejoin (starting a new run there), else `Some(false)`.
+    pub fn boss(&mut self, ms: i64, id: i64) -> Option<bool> {
+        if self
+            .last_boss
+            .is_some_and(|(prev, at)| prev == id && (ms - at).abs() <= SAME_BOSS_KILL_MS)
+        {
+            return None;
+        }
+        self.last_boss = Some((id, ms));
+        if self.inside.is_none() {
+            return Some(false);
+        }
+        let again = self
+            .rejoined_after
+            .is_some_and(|n| self.killed[..n].contains(&id));
+        if again {
+            self.killed.clear();
+            self.rejoined_after = None;
+        }
+        if !self.killed.contains(&id) {
+            self.killed.push(id);
+        }
+        Some(again)
     }
 
     /// The session ended at `end_ms`: whoever was inside left then.
@@ -915,7 +965,6 @@ impl Builder {
         if !name.is_empty() {
             self.zone = name.clone();
         }
-        let cap = self.cap;
         let Some(o) = self.open.as_mut() else { return };
         o.dungeon = party;
         if !name.is_empty() {
@@ -925,6 +974,12 @@ impl Builder {
         let Some(id) = self.run_split.zone(ms, f) else {
             return;
         };
+        self.count_run(ms, id, name);
+    }
+
+    fn count_run(&mut self, ms: i64, id: i64, name: String) {
+        let cap = self.cap;
+        let Some(o) = self.open.as_mut() else { return };
         o.row.r += 1;
         if let Some(l) = o.lv() {
             l.r += 1;
@@ -973,6 +1028,39 @@ impl Builder {
                 }
                 return;
             }
+            "IX" => {
+                self.run_split.reset();
+                return;
+            }
+            "B" | "E" => {
+                let id = match code {
+                    "B" => num(f, 0),
+                    "E" if f.first().map(String::as_str) == Some("0") && num(f, 2) == Some(1) => {
+                        num(f, 1)
+                    }
+                    _ => None,
+                };
+                if let Some(id) = id {
+                    let Some(split) = self.run_split.boss(ms, id) else {
+                        return;
+                    };
+                    if split && let Some(inst) = self.run_split.inside() {
+                        self.count_run(ms, inst, self.zone.clone());
+                    }
+                    let cap = self.cap;
+                    let Some(o) = self.open.as_mut() else { return };
+                    o.end_ms = o.end_ms.max(ms);
+                    o.end_idx = i;
+                    o.bosses += 1;
+                    if cap.is_some_and(|c| i64::from(o.level) >= c) {
+                        self.acc.bosses += 1;
+                        if o.dungeon && !o.zone.is_empty() {
+                            self.acc.runs.entry(o.zone.clone()).or_default().b += 1;
+                        }
+                    }
+                    return;
+                }
+            }
             _ => {}
         }
         let Some(o) = self.open.as_mut() else { return };
@@ -981,15 +1069,6 @@ impl Builder {
         let at_cap = self.cap.is_some_and(|c| i64::from(o.level) >= c);
         let acc = &mut self.acc;
         match code {
-            "B" => {
-                o.bosses += 1;
-                if at_cap {
-                    acc.bosses += 1;
-                    if o.dungeon && !o.zone.is_empty() {
-                        acc.runs.entry(o.zone.clone()).or_default().b += 1;
-                    }
-                }
-            }
             "O" => {
                 let n = num(f, 1).unwrap_or(1).max(1);
                 o.loot += n;

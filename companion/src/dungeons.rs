@@ -7,11 +7,12 @@ use crate::events::{Deaths, name_key};
 use crate::loot::LootBook;
 use crate::overview::{Ev, RunSplit};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 const PLACE_MERGE_RADIUS_TENTH_YARDS: i64 = 20;
 const WORLD_EDGE_TENTH_YARDS: i64 = 1_000_000;
 const MAX_KILL_PLACES_PER_DUNGEON: usize = 4000;
+const MAX_SEEN_KEYS: usize = 2000;
 
 #[derive(Serialize, Default, Clone, Debug)]
 pub struct DungeonBook {
@@ -53,6 +54,19 @@ pub struct Run {
     inside_ms: i64,
     #[serde(skip)]
     killed: Vec<i64>,
+    #[serde(skip)]
+    rejoin: Option<Rejoin>,
+}
+
+#[derive(Default, Clone, Debug)]
+struct Rejoin {
+    ms: i64,
+    inside_ms: i64,
+    bosses: i64,
+    kills: i64,
+    deaths: i64,
+    killed: usize,
+    level: i64,
 }
 
 #[derive(Serialize, Default, Clone, Debug)]
@@ -116,6 +130,12 @@ struct Acc {
     bosses: Vec<BossStat>,
     creatures: BTreeMap<String, i64>,
     boss_loot: BTreeMap<(i64, String), (u64, u64)>,
+    corpse_loot: BTreeMap<(i64, String), (u64, u64)>,
+    corpse_looted: BTreeMap<i64, u64>,
+    pending_boss_units: HashMap<String, i64>,
+    secret_kills: i64,
+    plain_keys: VecDeque<String>,
+    recovered_keys: VecDeque<String>,
     deaths: i64,
     places: Vec<KillPlace>,
     cells: HashMap<(String, i64, i64), usize>,
@@ -247,6 +267,44 @@ impl Reader<'_> {
                 level,
                 ..Run::default()
             });
+        } else if let Some(run) = a.runs.last_mut() {
+            run.rejoin = Some(Rejoin {
+                ms,
+                inside_ms: run.inside_ms,
+                bosses: run.bosses,
+                kills: run.kills,
+                deaths: run.deaths,
+                killed: run.killed.len(),
+                level,
+            });
+        }
+    }
+
+    fn split_run(&mut self, inst: i64, ms: i64) {
+        let Some(run) = self.acc.get_mut(&inst).and_then(Acc::run) else {
+            return;
+        };
+        let Some(back) = run.rejoin.take() else {
+            return;
+        };
+        let next = Run {
+            start: back.ms.div_euclid(1000),
+            end: ms.div_euclid(1000),
+            group_size: run.group_size,
+            level: back.level,
+            bosses: run.bosses - back.bosses,
+            kills: run.kills - back.kills,
+            deaths: run.deaths - back.deaths,
+            killed: run.killed.split_off(back.killed),
+            ..Run::default()
+        };
+        run.bosses = back.bosses;
+        run.kills = back.kills;
+        run.deaths = back.deaths;
+        run.inside_ms = back.inside_ms;
+        run.secs = (run.inside_ms + 500).div_euclid(1000);
+        if let Some(a) = self.acc.get_mut(&inst) {
+            a.runs.push(next);
         }
     }
 
@@ -367,8 +425,9 @@ impl Reader<'_> {
             }
             "K" => self.kill(ms, f),
             "KP" => self.place(f),
-            "E" => self.encounter(f),
-            "B" => self.boss_killed(f),
+            "E" => self.encounter(ms, f),
+            "IX" => self.split.reset(),
+            "B" => self.boss_killed(ms, f),
             "EL" => self.boss_loot(f),
             "D" => {
                 if self.deaths.died(ms)
@@ -387,21 +446,93 @@ impl Reader<'_> {
                 }
                 if let Some(inst) = self.split.inside() {
                     self.book(inst).apply(ms, code, f);
+                    let shared = code == "LW";
+                    let from = f.get(usize::from(shared)..).unwrap_or(&[]);
+                    self.recover(ms, inst, from, shared);
                 }
             }
             _ => {}
         }
     }
 
+    fn remember_key(seen: &mut VecDeque<String>, key: &str) {
+        if key.is_empty() || seen.iter().any(|k| k == key) {
+            return;
+        }
+        if seen.len() >= MAX_SEEN_KEYS {
+            seen.pop_front();
+        }
+        seen.push_back(key.to_string());
+    }
+
     fn kill(&mut self, ms: i64, f: &[String]) {
         let Some(inst) = self.split.inside() else {
             return;
         };
+        if text(f, 0) == "?" {
+            if let Some((_, a)) = self.current() {
+                a.secret_kills += 1;
+                if let Some(run) = a.run() {
+                    run.kills += 1;
+                }
+            }
+            return;
+        }
+        let key = text(f, 2);
         self.book(inst).apply(ms, "K", f);
         if let Some((_, a)) = self.current() {
+            Self::remember_key(&mut a.plain_keys, key);
             *a.creatures.entry(text(f, 0).to_string()).or_default() += 1;
             if let Some(run) = a.run() {
                 run.kills += 1;
+            }
+        }
+    }
+
+    fn recover(&mut self, ms: i64, inst: i64, g: &[String], shared: bool) {
+        let (npc, items, again) = (text(g, 1), text(g, 3), text(g, 4));
+        let key = text(g, 5 + usize::from(shared));
+        if text(g, 0) != "c" || again == "1" || key.is_empty() || num(g, 1).is_none_or(|n| n <= 0) {
+            return;
+        }
+        let recover_kill = {
+            let Some(a) = self.acc.get_mut(&inst) else {
+                return;
+            };
+            if a.recovered_keys.iter().any(|k| k == key) {
+                return;
+            }
+            Self::remember_key(&mut a.recovered_keys, key);
+            if a.secret_kills > 0 && !a.plain_keys.iter().any(|k| k == key) {
+                a.secret_kills -= 1;
+                *a.creatures.entry(npc.to_string()).or_default() += 1;
+                true
+            } else {
+                false
+            }
+        };
+        if recover_kill {
+            let kill = [npc.to_string(), String::new(), key.to_string()];
+            self.book(inst).apply(ms, "K", &kill);
+        }
+        let Some(a) = self.acc.get_mut(&inst) else {
+            return;
+        };
+        if let Some(id) = a.pending_boss_units.remove(npc) {
+            let mut per_item: BTreeMap<&str, u64> = BTreeMap::new();
+            for tok in items.split(',') {
+                let (item, qty) = tok.split_once('x').unwrap_or((tok, ""));
+                if item.starts_with(|c: char| c.is_ascii_digit()) {
+                    *per_item.entry(item).or_default() += qty.parse().unwrap_or(1);
+                }
+            }
+            if !per_item.is_empty() {
+                *a.corpse_looted.entry(id).or_default() += 1;
+                for (item, qty) in per_item {
+                    let e = a.corpse_loot.entry((id, item.to_string())).or_default();
+                    e.0 += 1;
+                    e.1 += qty;
+                }
             }
         }
     }
@@ -436,7 +567,7 @@ impl Reader<'_> {
         }
     }
 
-    fn encounter(&mut self, f: &[String]) {
+    fn encounter(&mut self, ms: i64, f: &[String]) {
         let Some(id) = num(f, 1) else { return };
         let start = text(f, 0) == "1";
         if !start && text(f, 0) != "0" {
@@ -447,38 +578,53 @@ impl Reader<'_> {
             self.boss_names.insert(id, n.to_string());
         }
         let group = if start { num(f, 3).unwrap_or(0) } else { 0 };
-        let inst = self.split.inside();
-        let Some(inst) = inst else { return };
-        self.encounter_of.insert(id, inst);
-        let Some(a) = self.acc.get_mut(&inst) else {
+        let Some(inst) = self.split.inside() else {
             return;
         };
-        let boss = a.boss(id);
+        self.encounter_of.insert(id, inst);
         if start {
-            if let Some(run) = a.run() {
-                run.group_size = run.group_size.max(group);
+            if let Some(a) = self.acc.get_mut(&inst) {
+                a.boss(id);
+                if let Some(run) = a.run() {
+                    run.group_size = run.group_size.max(group);
+                }
             }
             return;
         }
         match num(f, 2) {
             Some(1) => {
-                if let Some(secs) = num(f, 3).filter(|s| *s >= 0) {
-                    boss.best_secs = Some(boss.best_secs.map_or(secs, |b| b.min(secs)));
+                self.record_boss_kill(ms, inst, id);
+                if let Some(a) = self.acc.get_mut(&inst) {
+                    if let Some(secs) = num(f, 3).filter(|s| *s >= 0) {
+                        let boss = a.boss(id);
+                        boss.best_secs = Some(boss.best_secs.map_or(secs, |b| b.min(secs)));
+                    }
+                    for unit in text(f, 4).split(',') {
+                        if let Some((creature, left)) = unit.split_once(':')
+                            && creature.parse::<i64>().is_ok_and(|c| c > 0)
+                            && left.parse::<f64>().is_ok_and(|p| p <= 0.0)
+                        {
+                            a.pending_boss_units.insert(creature.to_string(), id);
+                        }
+                    }
                 }
             }
-            Some(0) => boss.wipes += 1,
+            Some(0) => {
+                if let Some(a) = self.acc.get_mut(&inst) {
+                    a.boss(id).wipes += 1;
+                }
+            }
             _ => {}
         }
     }
 
-    fn boss_killed(&mut self, f: &[String]) {
-        let Some(id) = num(f, 0) else { return };
-        if !text(f, 1).is_empty() {
-            self.boss_names.insert(id, text(f, 1).to_string());
-        }
-        let Some(inst) = self.split.inside() else {
+    fn record_boss_kill(&mut self, ms: i64, inst: i64, id: i64) {
+        let Some(split) = self.split.boss(ms, id) else {
             return;
         };
+        if split {
+            self.split_run(inst, ms);
+        }
         self.encounter_of.insert(id, inst);
         let Some(a) = self.acc.get_mut(&inst) else {
             return;
@@ -490,6 +636,17 @@ impl Reader<'_> {
                 run.killed.push(id);
             }
         }
+    }
+
+    fn boss_killed(&mut self, ms: i64, f: &[String]) {
+        let Some(id) = num(f, 0) else { return };
+        if !text(f, 1).is_empty() {
+            self.boss_names.insert(id, text(f, 1).to_string());
+        }
+        let Some(inst) = self.split.inside() else {
+            return;
+        };
+        self.record_boss_kill(ms, inst, id);
     }
 
     fn boss_loot(&mut self, f: &[String]) {
@@ -583,14 +740,22 @@ impl Reader<'_> {
                 boss.name = n.clone();
             }
             let kills = boss.kills.max(0) as u64;
-            let mut rows: Vec<DropRow> = a
-                .boss_loot
+            let received = a.boss_loot.keys().any(|(enc, _)| *enc == boss.encounter);
+            let (source, looted) = if received {
+                (&a.boss_loot, kills)
+            } else {
+                (
+                    &a.corpse_loot,
+                    a.corpse_looted.get(&boss.encounter).copied().unwrap_or(0),
+                )
+            };
+            let mut rows: Vec<DropRow> = source
                 .iter()
                 .filter(|((enc, _), _)| *enc == boss.encounter)
                 .map(|((enc, item), (drops, quantity))| {
                     let counts = Counts {
                         kills,
-                        looted: kills,
+                        looted,
                         drops: *drops,
                         quantity: *quantity,
                     };
@@ -601,6 +766,10 @@ impl Reader<'_> {
                 .collect();
             rows.sort_by(|x, y| y.drops.cmp(&x.drops).then(x.item.cmp(&y.item)));
             boss.loot = rows;
+        }
+
+        if a.secret_kills > 0 {
+            *a.creatures.entry("?".to_string()).or_default() += a.secret_kills;
         }
 
         let mut creatures: Vec<CreatureStat> = a
