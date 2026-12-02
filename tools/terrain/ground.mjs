@@ -357,13 +357,29 @@ function triangle(top, width, height, ax, ay, az, bx, by, bz, cx, cy, cz) {
   }
 }
 
-function drawTriangles(top, frame, ground, t) {
+function edge(top, width, height, x0, y0, z0, x1, y1, z1) {
+  const steps = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * 2));
+  if (steps > 4 * (width + height)) return;
+  for (let s = 0; s <= steps; s++) {
+    const f = s / steps, x = Math.floor(x0 + (x1 - x0) * f), y = Math.floor(y0 + (y1 - y0) * f);
+    if (x < 0 || y < 0 || x >= width || y >= height) continue;
+    const z = z0 + (z1 - z0) * f;
+    if (z > top[y * width + x]) top[y * width + x] = z;
+  }
+}
+
+function drawTriangles(top, frame, ground, t, edges = false) {
   const { width, height } = ground;
   const cx = (frame.yWest - frame.yEast) / width, cy = (frame.xNorth - frame.xSouth) / height;
   for (let k = 0; k < t.length; k += 9) {
     const px = (n) => (frame.yWest - t[k + n * 3 + 1]) / cx;
     const py = (n) => (frame.xNorth - t[k + n * 3]) / cy;
     triangle(top, width, height, px(0), py(0), t[k + 2], px(1), py(1), t[k + 5], px(2), py(2), t[k + 8]);
+    if (!edges) continue;
+    for (let n = 0; n < 3; n++) {
+      const m = (n + 1) % 3;
+      edge(top, width, height, px(n), py(n), t[k + n * 3 + 2], px(m), py(m), t[k + m * 3 + 2]);
+    }
   }
 }
 
@@ -385,7 +401,7 @@ function propHeights(dir, frame, ground) {
   const top = new Float32Array(width * height).fill(NONE);
   for (const p of [...placed.tile, ...[...placed.inBuilding.values()].flat()]) {
     const t = propTriangles(dir, p, floor);
-    if (t) drawTriangles(top, frame, ground, t);
+    if (t) drawTriangles(top, frame, ground, t, true);
   }
   forgetProps();
   const rise = new Float32Array(width * height);
