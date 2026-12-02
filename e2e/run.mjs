@@ -646,7 +646,7 @@ const running = (ctx) => {
 
 const appState = (app) => app.evaluate(`(async () => (await import("/bridge.js")).invoke("app_state"))()`);
 
-const headEvents = (app) => app.evaluate(`Number(/([\\d,]+) events/.exec(document.querySelector("#head-stats").textContent)?.[1].replace(/,/g, "") ?? NaN)`);
+const footEvents = (app) => app.evaluate(`Number(/([\\d,]+) events/.exec(document.querySelector("#foot .foot-meta b")?.textContent ?? "")?.[1].replace(/,/g, "") ?? NaN)`);
 
 function prepareSite(ctx, s) {
   fs.mkdirSync(s.home, { recursive: true });
@@ -6106,9 +6106,11 @@ const CHECKS = [
         expectEqual("the page names the encryption plainly", await app.evaluate(`/E2EE|Ed25519|TLS/.test(${BODY})`), false);
         expectEqual("no server edit control on the default host", await app.evaluate(has("Change")), false);
         expectEqual("requests made while uploading is off", uploads.calls, []);
+        expectEqual("the header carries no event count", await app.evaluate(`/events/.test(document.querySelector("#head-stats").textContent)`), false);
 
         const FOOT = `document.querySelector("#foot")`;
         await app.until(`/Uploading is off/.test(${FOOT}.textContent) && ${has("Connect Scarletweb.io", "#foot")}`, "the foot offers Connect Scarletweb.io while uploading is off");
+        expectEqual("the foot uses flat sections with no rounded box background", await app.evaluate(`[...document.querySelectorAll("#foot > *")].every((n) => { const s = getComputedStyle(n); return s.borderRadius === "0px" && s.backgroundColor === "rgba(0, 0, 0, 0)"; })`), true);
         await app.evaluate(`location.hash = "settings"`);
         await app.until(`location.hash === "#settings"`, "the General tab");
         await click("Connect Scarletweb.io", "#foot");
@@ -6474,14 +6476,14 @@ const CHECKS = [
     async run(ctx) {
       const app = running(ctx);
       await selectCharacter(app, "");
-      const before = await headEvents(app);
+      const before = await footEvents(app);
       writeWow(ctx.site.app.wow, { later: true });
       await open(app, "storage", /Export now/);
       await app.evaluate(`[...document.querySelectorAll("#body button")].find((b) => b.textContent === "Export now").click()`);
       await app.until(`/^Exported in/.test(document.querySelector("#body .status")?.textContent ?? "")`, "the export reports success", 30000);
       await app.until(`(async () => (await import("/bridge.js")).invoke("app_state"))().then((s) => s.sessions === 4)`, "app_state reports 4 sessions after Export now", 5000);
-      const events = await app.until(`(() => { const n = Number(/([\\d,]+) events/.exec(document.querySelector("#head-stats").textContent)?.[1].replace(/,/g, "")); return n > ${before} ? n : 0; })()`, `the events in the header rise above ${before}`, 5000);
-      expectEqual("events the header gained", events - before, LATER.lines.length);
+      const events = await app.until(`(() => { const n = Number(/([\\d,]+) events/.exec(document.querySelector("#foot .foot-meta b")?.textContent ?? "")?.[1].replace(/,/g, "")); return n > ${before} ? n : 0; })()`, `the events in the foot rise above ${before}`, 5000);
+      expectEqual("events the foot gained", events - before, LATER.lines.length);
       const data = path.join(ctx.site.app.wow, "_forever_", "Interface", "AddOns", "ScarletData");
       const host = escapeRegExp(ctx.website.url.replace(/^https?:\/\//, ""));
       expectMatch("Digest.lua says uploading is off and no character has a page", read(path.join(data, "Digest.lua")), new RegExp(`^  web = \\{ upload = false, linked = false, host = "${host}", sync = 0 \\},$`, "m"));
@@ -6784,7 +6786,7 @@ const CHECKS = [
       const app = running(ctx);
       await open(app, "characters", /Last session/);
       await selectCharacter(app, TESTA);
-      expectMatch("the title bar's range", await app.evaluate(`document.querySelector("#head-stats").textContent`), /^[\d,]+ events · [A-Z][a-z]{2} \d{1,2}(?: \d{4})? to [A-Z][a-z]{2} \d{1,2}(?: \d{4})?$/);
+      expectMatch("the title bar's range", await app.evaluate(`document.querySelector("#head-stats").textContent`), /^[A-Z][a-z]{2} \d{1,2}(?: \d{4})? to [A-Z][a-z]{2} \d{1,2}(?: \d{4})?$/);
       let seen = 0;
       let axes = 0;
       for (const [key, hash, shows] of [["characters", "characters", /Last session/], ["storage", "storage", /Storage|Export now/], ["items", "items", /Warband and guild banks/], ["character", "character/talents", /Points spent|Order points were taken/], ["legacy", "legacy", /Earned/], ["sessions", "sessions", /Elwynn Forest/], ["log", "log", /Stonetusk Boar/], ["activity", "activity", /Records/], ["stats", "stats", /Experience over time/]]) {

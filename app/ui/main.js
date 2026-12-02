@@ -256,23 +256,23 @@ function uploadRow(l) {
 function updateFoot() {
   const st = state.store;
   if (!st) return;
-  const meta = `${num(st.events)} ${st.events === 1 ? "event" : "events"} · ${st.chars.length} ${st.chars.length === 1 ? "character" : "characters"}`;
+  const meta = `<div class="foot-meta"><b>${num(st.events)} ${st.events === 1 ? "event" : "events"}</b><small>${st.chars.length} ${st.chars.length === 1 ? "character" : "characters"}</small></div>`;
   let html = "";
   if (!live) {
-    $("#foot").innerHTML = `<div class="foot-meta">${meta}</div>`;
+    $("#foot").innerHTML = meta;
     return;
   }
   if (live.upload_phase === "checking") {
-    html = `<div class="foot-card foot-connected"><button type="button" class="weblink foot-head" title="Settings, Scarletweb.io"><span class="foot-dot dn pulse" aria-hidden="true"></span><span>Scarletweb.io</span><span class="foot-arrow" aria-hidden="true">›</span></button>${gameRow(live, true)}${footRow("dn pulse", "Checking link…", "")}</div>`;
+    html = `<div class="foot-section foot-connected"><button type="button" class="weblink foot-head" title="Settings, Scarletweb.io"><span class="foot-dot dn pulse" aria-hidden="true"></span><span>Scarletweb.io</span><span class="foot-arrow" aria-hidden="true">›</span></button>${gameRow(live, true)}${footRow("dn pulse", "Checking link…", "")}</div>`;
   } else if (live.enabled && live.linked) {
-    html = `<div class="foot-card foot-connected"><button type="button" class="weblink foot-head" title="Settings, Scarletweb.io"><span class="foot-dot up" aria-hidden="true"></span><span>Scarletweb.io</span><span class="foot-arrow" aria-hidden="true">›</span></button>${gameRow(live, true)}${uploadRow(live)}</div>`;
+    html = `<div class="foot-section foot-connected"><button type="button" class="weblink foot-head" title="Settings, Scarletweb.io"><span class="foot-dot up" aria-hidden="true"></span><span>Scarletweb.io</span><span class="foot-arrow" aria-hidden="true">›</span></button>${gameRow(live, true)}${uploadRow(live)}</div>`;
   } else {
     const off = !live.enabled;
     const head = footRow(off ? "dim" : "dn", off ? "Uploading is off" : "Not linked", "");
-    const cta = `<div class="foot-card foot-cta">${head}<button type="button" class="btn primary foot-cta-btn">Connect Scarletweb.io</button></div>`;
-    html = `${cta}<div class="foot-card foot-live-box">${gameRow(live, false)}</div>`;
+    const cta = `<div class="foot-section foot-cta">${head}<button type="button" class="btn primary foot-cta-btn">Connect Scarletweb.io</button></div>`;
+    html = `${cta}<div class="foot-section foot-sep foot-live-box">${gameRow(live, false)}</div>`;
   }
-  $("#foot").innerHTML = `${html}<div class="foot-meta">${meta}</div>`;
+  $("#foot").innerHTML = `${html}${meta}`;
 }
 
 let liveJson = "";
@@ -414,7 +414,7 @@ function headStats() {
     $("#head-stats").textContent = "";
     return;
   }
-  $("#head-stats").textContent = `${num(st.events)} ${st.events === 1 ? "event" : "events"} · ${dayRange(st.first_ms, st.last_ms)}`;
+  $("#head-stats").textContent = dayRange(st.first_ms, st.last_ms);
 }
 
 function showVersion(info) {
