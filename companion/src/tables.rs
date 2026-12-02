@@ -119,7 +119,12 @@ struct SessionRec {
 
 /// Write the seven tables for one character's events (every payload, in time
 /// order) into `dir`. `me` is the character's own Name-Surname.
-pub fn write_char_tables(events: &[Event], me: &str, dir: &Path) -> std::io::Result<()> {
+pub fn write_char_tables(
+    events: &[Event],
+    me: &str,
+    dir: &Path,
+    creatures: &HashMap<String, String>,
+) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
 
     // Pass 1: sessions, name lines, and W movement intervals. A W line is
@@ -459,10 +464,11 @@ pub fn write_char_tables(events: &[Event], me: &str, dir: &Path) -> std::io::Res
         name_rows.push_str(&csv(&[kind.to_string(), id.clone(), name.clone()]));
     }
 
-    let name_map: HashMap<String, String> = names
+    let mut name_map: HashMap<String, String> = names
         .iter()
         .map(|(kind, id, name)| (events::name_key(*kind, id), name.clone()))
         .collect();
+    crate::wdb::fill(&mut name_map, creatures);
     fs::write(
         dir.join("drops.csv"),
         loot::drops_csv(&book.drop_rows(&name_map)),

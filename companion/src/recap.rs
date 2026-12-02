@@ -1469,13 +1469,23 @@ const ADDON_MAX_BYTES: usize = 150_000;
 /// The events of one character held in memory, in time order.
 pub struct Log<'a> {
     recs: Vec<Rec<'a>>,
+    fallback: HashMap<String, String>,
 }
 
 impl<'a> Log<'a> {
     pub fn new(recs: impl IntoIterator<Item = Rec<'a>>) -> Self {
         let mut recs: Vec<Rec<'a>> = recs.into_iter().collect();
         recs.sort_by_key(|r| r.ms);
-        Log { recs }
+        Log {
+            recs,
+            fallback: HashMap::new(),
+        }
+    }
+
+    /// Names to show for what no event names, such as the creatures the game client knows.
+    pub fn with_fallback(mut self, names: &HashMap<String, String>) -> Self {
+        self.fallback = names.clone();
+        self
     }
 
     /// The spans of the sessions, `S` to `ES`; one cut off without an `ES` ends at its last event.
@@ -1513,6 +1523,7 @@ impl<'a> Log<'a> {
                 names.insert(name_key(kind, id), name.clone());
             }
         }
+        crate::wdb::fill(&mut names, &self.fallback);
         names
     }
 }

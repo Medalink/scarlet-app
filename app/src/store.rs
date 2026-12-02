@@ -354,6 +354,8 @@ impl Store {
             }
         }
 
+        scarlet::wdb::fill(&mut names, &scarlet::wdb::fallback(dir));
+
         let first_ms = rows.first().map(|r| r.ms).unwrap_or(0);
         let last_ms = rows.last().map(|r| r.ms).unwrap_or(0);
         let line_count = rows

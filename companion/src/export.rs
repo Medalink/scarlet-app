@@ -27,6 +27,7 @@ use crate::rxp;
 use crate::sales;
 use crate::site;
 use crate::tables;
+use crate::wdb;
 use crate::world_lua;
 use flate2::read::{DeflateDecoder, ZlibDecoder};
 use serde::{Deserialize, Serialize};
@@ -157,11 +158,11 @@ struct CharRun {
 }
 
 impl CharRun {
-    fn new(q: u64, t: i64) -> Self {
+    fn new(q: u64, t: i64, names: &HashMap<String, String>) -> Self {
         Self {
             txt: String::new(),
             scl: String::new(),
-            names: HashMap::new(),
+            names: names.clone(),
             chunks: 0,
             events: 0,
             first_q: q,
@@ -341,6 +342,8 @@ pub fn hold_exports() -> std::sync::MutexGuard<'static, ()> {
 pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Error>> {
     let _one = EXPORT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let files = find_sv_all(wows)?;
+    let creatures_wrote = wdb::refresh(wows, out);
+    let creatures = wdb::fallback(out);
     let state_path = out.join("state.json");
     let mut state = load_state(&state_path);
     let mut runs: BTreeMap<String, CharRun> = BTreeMap::new();
@@ -419,7 +422,7 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
             let evs = events::parse_chunk_text(&text, ch.t);
             let run = runs
                 .entry(book.resolve(&ch.c))
-                .or_insert_with(|| CharRun::new(ch.q, ch.t));
+                .or_insert_with(|| CharRun::new(ch.q, ch.t, &creatures));
             run.chunks += 1;
             run.last_q = run.last_q.max(ch.q);
             run.first_t = run.first_t.min(ch.t);
@@ -505,7 +508,7 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
         if let Ok(evs) = load_events(&dir, name)
             && !evs.is_empty()
         {
-            write_recaps(&dir, name, &evs);
+            write_recaps(&dir, name, &evs, &creatures);
         }
         rejoined = true;
     }
@@ -523,8 +526,10 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
             let written = load_events(&dir, name)
                 .map_err(|e| e.to_string())
                 .and_then(|evs| {
-                    tables::write_char_tables(&evs, name, &dir.join("tables"))
-                        .map_err(|e| e.to_string())
+                    tables::write_char_tables(&evs, name, &dir.join("tables"), &creatures)
+                        .map_err(|e| e.to_string())?;
+                    write_recaps(&dir, name, &evs, &creatures);
+                    Ok(())
                 });
             if let Err(e) = written {
                 err!("scarlet: {name}: tables: {e}");
@@ -536,7 +541,7 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
     refresh_imports(wows, out, &mut state, &touched, &own);
     if rebuild_tables
         && tables_rebuilt
-        && let Err(e) = fs::write(out.join("tables.rev"), TABLES_REV)
+        && let Err(e) = fs::write(out.join("tables.rev"), tables_rev(out))
     {
         err!("scarlet: tables.rev: {e}");
     }
@@ -552,6 +557,7 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
         || !addon_runs.is_empty()
         || fishing_wrote
         || counts_wrote
+        || creatures_wrote
         || rejoined
         || !moved.is_empty();
     if runs.is_empty() && addon_runs.is_empty() {
@@ -622,7 +628,8 @@ fn rebuild_derived(
     rows: Option<&Vec<AddonRow>>,
 ) -> Result<(), Box<dyn Error>> {
     let evs = load_events(dir, name)?;
-    if let Err(e) = tables::write_char_tables(&evs, name, &dir.join("tables")) {
+    let creatures = dir.parent().map(wdb::fallback).unwrap_or_default();
+    if let Err(e) = tables::write_char_tables(&evs, name, &dir.join("tables"), &creatures) {
         err!("scarlet: {name}: tables: {e}");
     }
     let ov = build_overview(name, &evs, own);
@@ -634,7 +641,7 @@ fn rebuild_derived(
     if let Some(rows) = rows {
         record_joins(dir, rows);
     }
-    write_recaps(dir, name, &evs);
+    write_recaps(dir, name, &evs, &creatures);
     if let Some(rows) = rows {
         crosscheck(name, &ov, rows);
     }
@@ -686,9 +693,16 @@ fn overview_rev_differs(out: &Path) -> bool {
     fs::read_to_string(out.join("overview.rev")).map_or(true, |t| t.trim() != OVERVIEW_REV)
 }
 
+fn tables_rev(out: &Path) -> String {
+    match wdb::cache_hash(out) {
+        None => TABLES_REV.to_string(),
+        Some(hash) => format!("{TABLES_REV}+{hash}"),
+    }
+}
+
 fn tables_rev_differs(out: &Path) -> bool {
     !roster(out).is_empty()
-        && fs::read_to_string(out.join("tables.rev")).map_or(true, |t| t.trim() != TABLES_REV)
+        && fs::read_to_string(out.join("tables.rev")).map_or(true, |t| t.trim() != tables_rev(out))
 }
 
 fn overview_rev_stale(out: &Path) -> bool {
@@ -700,12 +714,18 @@ fn overview_rev_stale(out: &Path) -> bool {
     stale
 }
 
-fn write_recaps(dir: &Path, name: &str, evs: &[archive::Event]) {
+fn write_recaps(
+    dir: &Path,
+    name: &str,
+    evs: &[archive::Event],
+    creatures: &HashMap<String, String>,
+) {
     let log = recap::Log::new(evs.iter().map(|e| recap::Rec {
         ms: e.ms,
         code: e.code.as_str(),
         fields: e.fields.as_slice(),
-    }));
+    }))
+    .with_fallback(creatures);
     let sales = sales::for_events(evs, dir);
     let (recaps, tallies) = recap::for_character(name, &log, &joins::Joins::read(dir), &sales);
     let saved = featscore::saved(&featscore::score(&tallies));
@@ -1286,7 +1306,7 @@ fn refresh_imports(
         }
         let changed = fs::read(imports_file(&dir, "payloads").join("import.scl")).ok() != held;
         if changed && !evs.is_empty() {
-            write_recaps(&dir, name, &evs);
+            write_recaps(&dir, name, &evs, &wdb::fallback(out));
         }
         if !built.kept.is_empty() || built.view.dropped != import::Dropped::default() {
             out!(
@@ -1508,7 +1528,7 @@ fn write_digest(wow: &Path, out: &Path, accounts: &BTreeMap<String, Vec<String>>
                     }
                     write_inventory(&d, &name, &evs);
                     write_intel(&d, &name, &evs);
-                    write_recaps(&d, &name, &evs);
+                    write_recaps(&d, &name, &evs, &wdb::fallback(out));
                 }
                 _ => continue,
             }
@@ -1685,7 +1705,7 @@ fn remove_old_data(scarlet: &Path) {
     }
 }
 
-fn write_atomic(dest: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_atomic(dest: &Path, text: &str) -> std::io::Result<()> {
     let mut tmp = dest.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);

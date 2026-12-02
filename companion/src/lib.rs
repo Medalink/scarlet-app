@@ -60,6 +60,7 @@ pub mod site;
 pub mod tables;
 pub mod talents;
 pub mod upload;
+pub mod wdb;
 pub mod world_lua;
 
 pub use scarlet_part as part;
