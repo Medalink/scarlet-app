@@ -2951,8 +2951,7 @@ const CHECKS = [
           await open(app, "settings", /Checks Ran/, null, "settings/addon");
           await app.until(`document.querySelectorAll("#body .check").length === 6`, "the six checks are listed");
           const page = await app.evaluate(BODY);
-          expectMatch("the checks of the Scarlet folder", page, /Checks Ran .*Files Not compared.*Load list 1 file the TOC loads is missing Gone\.lua.*Enabled Off for 1 of 2 characters Name-Surname.*Recording Saved.*Lua errors 2 in the last 7 days ×2 Gather\.lua:621 UNKNOWN\(\) · Fixed in 2\.0\.0/);
-          expectNoMatch("a fixed error the installed version has", page, /attempt to index field 'hud'/);
+          expectMatch("the checks of the Scarlet folder", page, /Checks Ran .*Files Not compared.*Load list 1 file the TOC loads is missing Gone\.lua.*Enabled Off for 1 of 2 characters Name-Surname.*Interface TOC 16001 against client 11508: client is older.*Recording Saved.*Lua errors 3 in the last 7 days, all fixed ×2 Gather\.lua:621 UNKNOWN\(\) · Fixed in 2\.0\.0, not installed ×1 Gather\.lua:621 attempt to index field 'hud' \(a nil value\) · Fixed in 0\.9\.5(?!,)/);
           expectMatch("the button that runs them again", page, /Run checks/);
           expectNoMatch("the checks", page, /undefined|NaN/);
 

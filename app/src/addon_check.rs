@@ -491,6 +491,7 @@ impl Standing {
         match self {
             Standing::Again => 0,
             Standing::Open => 1,
+            Standing::Cleared => 3,
             _ => 2,
         }
     }
@@ -512,7 +513,7 @@ fn standing(
         return (Standing::Open, " · Not fixed yet".into(), None);
     };
     let fv = &fix.version;
-    let fixed = format!(" · Fixed in {fv}");
+    let fixed = format!(" · Fixed in {fv}, not installed");
     if let Some(back) = seen.iter().flatten().filter(|v| *v >= fv).max() {
         let text = format!(" · Came back in {back} after the fix in {fv}");
         return (Standing::Again, text, Some(fv.clone()));
@@ -523,7 +524,11 @@ fn standing(
     if seen.contains(&None) {
         return (Standing::Unsure, fixed, Some(fv.clone()));
     }
-    (Standing::Cleared, String::new(), Some(fv.clone()))
+    (
+        Standing::Cleared,
+        format!(" · Fixed in {fv}"),
+        Some(fv.clone()),
+    )
 }
 
 fn lua_errors_check(
@@ -573,13 +578,17 @@ fn lua_errors_check(
     }
     let mut shown = Vec::new();
     let mut total = 0;
+    let mut fixed = 0;
     let mut offer = false;
     for (key, (n, seen)) in groups {
         let (state, suffix, fix) = standing(fixes, &key, installed.as_ref(), &seen);
-        if state == Standing::Cleared {
-            continue;
-        }
         total += n;
+        if matches!(
+            state,
+            Standing::Newer | Standing::Unsure | Standing::Cleared
+        ) {
+            fixed += n;
+        }
         if state == Standing::Newer
             && let (Some(fix), Some(latest), Some(installed)) = (&fix, &latest, &installed)
         {
@@ -601,8 +610,15 @@ fn lua_errors_check(
         .any(|g| matches!(g.0, Standing::Plain | Standing::Again | Standing::Open))
     {
         Level::Bad
+    } else if shown.iter().all(|g| g.0 == Standing::Cleared) {
+        Level::Ok
     } else {
         Level::Warn
+    };
+    let text = match fixed {
+        0 => format!("{total} in the last 7 days"),
+        n if n == total => format!("{total} in the last 7 days, all fixed"),
+        n => format!("{total} in the last 7 days, {n} fixed"),
     };
     let items = shown
         .into_iter()
@@ -614,7 +630,7 @@ fn lua_errors_check(
         .collect();
     Check {
         update: latest.filter(|_| offer).map(|v| v.to_string()),
-        ..check(NAME, level, format!("{total} in the last 7 days"), items)
+        ..check(NAME, level, text, items)
     }
 }
 
