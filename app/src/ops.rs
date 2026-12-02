@@ -362,6 +362,103 @@ pub fn wow_clients(app: AppHandle) -> usize {
     crate::launch::running_clients(&folders).iter().sum()
 }
 
+#[derive(Serialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum GamePhase {
+    Reading,
+    Waiting,
+    Idle,
+}
+
+#[derive(Serialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum UploadPhase {
+    Off,
+    Checking,
+    Unlinked,
+    Uploading,
+    Synced,
+    Error,
+}
+
+/// What the sidebar shows: the game read and the upload, from local state only.
+#[derive(Serialize, Clone)]
+pub struct LiveStatus {
+    pub game_phase: GamePhase,
+    pub wow_clients: usize,
+    /// Epoch seconds of the last game read, 0 for never.
+    pub last_read_at: u64,
+    pub upload_phase: UploadPhase,
+    /// Epoch seconds of the last good upload, 0 for never.
+    pub last_upload_at: u64,
+    pub upload_error: Option<String>,
+    pub enabled: bool,
+    pub linked: bool,
+}
+
+#[tauri::command]
+pub async fn live_status(app: AppHandle) -> LiveStatus {
+    blocking(move || {
+        let (folders, data, upload) = {
+            let st = state(&app)
+                .settings
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            (st.folders(), st.data.clone(), st.upload.clone())
+        };
+        let wow_clients: usize = crate::launch::running_clients(&folders).iter().sum();
+        let game_phase = if crate::watch::is_reading() {
+            GamePhase::Reading
+        } else if wow_clients > 0 {
+            GamePhase::Waiting
+        } else {
+            GamePhase::Idle
+        };
+        let enabled = upload.enabled && upload.server_problem().is_none();
+        let known = crate::upload::is_link_known();
+        let linked = enabled && known && crate::upload::is_linked();
+        let upload_error = if enabled {
+            crate::upload::last_error()
+        } else {
+            None
+        };
+        let upload_phase = if !enabled {
+            UploadPhase::Off
+        } else if upload_error.is_some() {
+            UploadPhase::Error
+        } else if !known {
+            UploadPhase::Checking
+        } else if !linked {
+            UploadPhase::Unlinked
+        } else if crate::upload::is_busy() {
+            UploadPhase::Uploading
+        } else {
+            UploadPhase::Synced
+        };
+        let last_upload_at = if enabled {
+            scarlet::upload::state::load(&data)
+                .characters
+                .values()
+                .map(|c| c.last_sync)
+                .max()
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        LiveStatus {
+            game_phase,
+            wow_clients,
+            last_read_at: crate::watch::last_read_at(&data),
+            upload_phase,
+            last_upload_at,
+            upload_error,
+            enabled,
+            linked,
+        }
+    })
+    .await
+}
+
 #[derive(Serialize)]
 pub struct AccountView {
     name: String,

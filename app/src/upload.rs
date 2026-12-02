@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 
 static OPEN_LOCK: Mutex<()> = Mutex::new(());
 
@@ -117,6 +117,28 @@ pub enum ConnectionStatus {
 
 static LINK_CODE: Mutex<Option<String>> = Mutex::new(None);
 static LINKED: AtomicBool = AtomicBool::new(false);
+static LINK_KNOWN: AtomicBool = AtomicBool::new(false);
+static SYNCING: AtomicBool = AtomicBool::new(false);
+
+/// Whether a sync is running now.
+pub fn is_busy() -> bool {
+    SYNCING.load(Ordering::Acquire)
+}
+
+/// Whether the app has checked link status with the website since startup or server change.
+pub fn is_link_known() -> bool {
+    LINK_KNOWN.load(Ordering::Acquire)
+}
+
+/// Whether the last link check found the app linked to the website.
+pub fn is_linked() -> bool {
+    LINKED.load(Ordering::Acquire)
+}
+
+/// The last upload error, if the last attempt failed.
+pub fn last_error() -> Option<String> {
+    LAST_ERROR.lock().ok().and_then(|e| e.clone())
+}
 
 fn web_digest(s: &Settings) -> scarlet::overview::WebDigest {
     let cfg = &s.upload;
@@ -298,6 +320,8 @@ fn spawn_sync(app: &AppHandle) {
         PENDING.store(true, Ordering::Release);
         return;
     }
+    SYNCING.store(true, Ordering::Release);
+    let _ = app.emit("live-status", ());
     let app = app.clone();
     std::thread::spawn(move || {
         loop {
@@ -309,7 +333,9 @@ fn spawn_sync(app: &AppHandle) {
                 break;
             }
         }
+        SYNCING.store(false, Ordering::Release);
         BUSY.store(false, Ordering::Release);
+        let _ = app.emit("live-status", ());
     });
 }
 
@@ -378,6 +404,7 @@ fn run_once(app: &AppHandle) -> bool {
 }
 
 fn set_linked(linked: bool) -> bool {
+    LINK_KNOWN.store(true, Ordering::Release);
     LINKED.swap(linked, Ordering::AcqRel) != linked
 }
 
@@ -446,8 +473,11 @@ pub async fn upload_set_server(app: AppHandle, server: String) -> Result<UploadV
             return Err(p);
         }
         let cur = change(&app, |c| c.server = server)?;
+        LINK_KNOWN.store(false, Ordering::Release);
+        LINKED.store(false, Ordering::Release);
         set_error(None);
         publish_web(&cur);
+        let _ = app.emit("live-status", ());
         Ok(view())
     })
     .await
@@ -649,8 +679,11 @@ impl Drop for BusyGuard {
     fn drop(&mut self) {
         let pending = PENDING.swap(false, Ordering::AcqRel);
         BUSY.store(false, Ordering::Release);
-        if pending && let Some(app) = self.0.as_ref() {
-            start_if_on(app);
+        if let Some(app) = self.0.as_ref() {
+            let _ = app.emit("live-status", ());
+            if pending {
+                start_if_on(app);
+            }
         }
     }
 }

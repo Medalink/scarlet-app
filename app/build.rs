@@ -64,6 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "set_setup_done",
             "sizes",
             "wow_clients",
+            "live_status",
             "wow_folders",
             "get_settings",
             "set_settings",

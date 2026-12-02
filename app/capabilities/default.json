@@ -76,6 +76,7 @@
     "allow-set-setup-done",
     "allow-sizes",
     "allow-wow-clients",
+    "allow-live-status",
     "allow-wow-folders",
     "allow-get-settings",
     "allow-set-settings",

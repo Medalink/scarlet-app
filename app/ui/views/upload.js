@@ -2,8 +2,9 @@
 // one switch per character and per sharing group, and the removals. Off until the player turns it on.
 // #settings/website/log is the full searchable upload log.
 
-import { invoke, el, elText, esc, bytes, num, displayName, makeSwitch, stamp, highlight, tile, tiles, wireTips } from "../lib.js";
+import { invoke, el, elText, esc, bytes, num, displayName, makeSwitch, stamp, highlight, tile, tiles, wireTips, state } from "../lib.js";
 import { exactStamp } from "../dates.js";
+import { CLASS_COLOR } from "../tiers.js";
 
 // What each group holds (docs/DESIGN.md, Sharing groups). Labels come from the app.
 const HOLDS = {
@@ -82,6 +83,8 @@ function openWeb(say) {
   });
 }
 
+const classColor = (name) => CLASS_COLOR[state.store?.classes?.[name]] ?? "";
+
 function runRow(e, peak, { query = "", exact = false } = {}) {
   const k = kind(e);
   const row = el("div", `web-run ${k}`);
@@ -91,6 +94,8 @@ function runRow(e, peak, { query = "", exact = false } = {}) {
   for (const c of e.characters) {
     const badge = el("span", "web-badge");
     badge.innerHTML = query ? highlight(displayName(c), query) : esc(displayName(c));
+    const color = classColor(c);
+    if (color) badge.style.color = color;
     who.append(badge);
   }
   const text = el("span", "web-run-text");
@@ -155,20 +160,24 @@ export async function renderUpload(body) {
   let confirming = false; // "Delete everything" waits for a second click
   let unlinking = false;
   let unlinkingChar = null;
-  let editingAddr = false;
   let linkAt = 0;
   let linked = v.linked;
   let check = null;
   let checkSeq = 0;
+  let checking = false;
   let msg = { cls: "status", text: "" };
 
   const say = (text, err) => (msg = { cls: err ? "status err" : "status ok", text });
   const fail = (e) => say(String(e), true);
 
-  async function vet() {
+  async function vet({ silent = false } = {}) {
+    if (silent && checking) return;
     const mine = ++checkSeq;
-    check = null;
-    if (box.isConnected) draw();
+    checking = true;
+    if (!silent) {
+      check = null;
+      if (box.isConnected) draw();
+    }
     let result;
     try {
       result = await invoke("upload_check");
@@ -176,12 +185,15 @@ export async function renderUpload(body) {
       result = { state: "error", server: v.server, encrypted: v.encrypted, code: null, message: String(e) };
     }
     if (mine !== checkSeq) return;
+    checking = false;
     check = result;
+    const prevLinked = linked;
     if (check.state === "connected") linked = check.linked;
     if (check.state === "off") linked = false;
     if (!box.isConnected) return;
-    if (document.activeElement?.tagName === "INPUT" && box.contains(document.activeElement)) {
-      box.querySelector(".web-conn")?.replaceWith(connection());
+    if (silent && prevLinked === linked) {
+      const strip = box.querySelector(".web-conn");
+      if (strip && !strip.contains(document.activeElement)) strip.replaceWith(connection());
       return;
     }
     draw();
@@ -234,36 +246,11 @@ export async function renderUpload(body) {
   }
 
   function address() {
+    if (!v.problem && v.server === "https://scarletweb.io") return null;
     const row = el("div", "web-addr");
-    const open = editingAddr || Boolean(v.problem) || v.server !== "https://scarletweb.io";
-    row.append(elText("span", "web-addr-k", "Server"));
-    if (!open) {
-      row.append(elText("span", "web-addr-v", v.server), button("linkbtn muted", "Change", () => {
-        editingAddr = true;
-        draw();
-      }));
-      return row;
-    }
-    const input = el("input");
-    input.value = v.server;
-    input.placeholder = "https://";
-    input.setAttribute("aria-label", "Website address");
-    input.onchange = () => {
-      editingAddr = false;
-      act(() => invoke("upload_set_server", { server: input.value }), { recheck: true });
-    };
-    input.onkeydown = (e) => {
-      if (e.key === "Escape") {
-        editingAddr = false;
-        draw();
-      }
-    };
-    row.append(input);
-    if (editingAddr && !v.problem && v.server === "https://scarletweb.io") {
-      row.append(button("linkbtn muted", "Cancel", () => {
-        editingAddr = false;
-        draw();
-      }));
+    row.append(elText("span", "web-addr-k", "Server"), elText("span", "web-addr-v", v.server));
+    if (v.problem) {
+      row.append(button("linkbtn muted", "Reset to scarletweb.io", () => act(() => invoke("upload_set_server", { server: "" }), { recheck: true })));
     }
     return row;
   }
@@ -323,7 +310,9 @@ export async function renderUpload(body) {
       h.append(bar);
     }
 
-    h.append(connection(), address());
+    h.append(connection());
+    const addr = address();
+    if (addr) h.append(addr);
 
     const linkCode = v.link_code && Date.now() - linkAt < 10 * 60 * 1000 ? v.link_code : "";
     if (linkCode && !linked) {
@@ -385,6 +374,8 @@ export async function renderUpload(body) {
       const row = el("div", "web-char");
       const main = el("div", "web-char-main");
       const s = sw(displayName(c.name), c.on);
+      const color = classColor(c.name);
+      if (color) s.querySelector(".lab").style.color = color;
       s.onclick = () => act(() => invoke("upload_set_character", { name: c.name, on: !c.on }));
       const line = el("div", "note");
       if (c.last_sync) line.append(stamp(c.last_sync * 1000, "Last upload "), ` · ${plural(c.sessions, "session", "sessions")} · ${bytes(c.total_sent)} total`);
@@ -427,7 +418,7 @@ export async function renderUpload(body) {
   }
 
   function groups() {
-    const sec = el("div");
+    const sec = el("div", "web-groups-box");
     sec.append(el("h3", "section-title", "What you share"));
     const grid = el("div", "web-groups");
     for (const g of v.groups) {
@@ -500,7 +491,6 @@ export async function renderUpload(body) {
   // While an upload runs, follow it until it ends; while a code is shown, notice when it is confirmed.
   const timer = setInterval(async () => {
     if (!box.isConnected) return clearInterval(timer);
-    if (document.activeElement?.tagName === "INPUT" && box.contains(document.activeElement)) return;
     if (v.link_code && !linked && Date.now() - linkAt < 10 * 60 * 1000) {
       try {
         if (await invoke("upload_linked")) {
@@ -518,6 +508,11 @@ export async function renderUpload(body) {
     if (!box.isConnected) return clearInterval(timer);
     draw();
   }, 1500);
+  const ping = setInterval(() => {
+    if (!box.isConnected) return clearInterval(ping);
+    if (!v.enabled || v.problem || document.hidden || check?.state === "error") return;
+    vet({ silent: true });
+  }, 5000);
 }
 
 export async function renderUploadLog(body) {

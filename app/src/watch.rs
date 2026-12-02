@@ -8,8 +8,8 @@ use crate::commands::{reload, state};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 use windows_sys::Win32::Foundation::{
     FALSE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
@@ -90,9 +90,66 @@ pub fn set_watch(app: &AppHandle, on: bool) {
     let _ = app.emit("watch-changed", on);
 }
 
+static READING: AtomicUsize = AtomicUsize::new(0);
+static LAST_READ: Mutex<Option<(PathBuf, u64)>> = Mutex::new(None);
+
+/// Whether an export is reading the game's saved data right now.
+pub fn is_reading() -> bool {
+    READING.load(Ordering::Acquire) > 0
+}
+
+/// Epoch seconds of the last completed game read for `out`, 0 for never.
+pub fn last_read_at(out: &Path) -> u64 {
+    let stored = std::fs::metadata(out.join("state.json"))
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    let mem = LAST_READ
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().filter(|(p, _)| p == out).map(|(_, at)| *at))
+        .unwrap_or(0);
+    mem.max(stored)
+}
+
+struct ReadGuard<'a> {
+    app: &'a AppHandle,
+    out: PathBuf,
+    ok: bool,
+}
+
+impl<'a> ReadGuard<'a> {
+    fn start(app: &'a AppHandle, out: &Path) -> Self {
+        READING.fetch_add(1, Ordering::AcqRel);
+        let _ = app.emit("live-status", ());
+        Self {
+            app,
+            out: out.to_path_buf(),
+            ok: false,
+        }
+    }
+}
+
+impl Drop for ReadGuard<'_> {
+    fn drop(&mut self) {
+        if self.ok
+            && let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH)
+            && let Ok(mut last) = LAST_READ.lock()
+        {
+            *last = Some((self.out.clone(), now.as_secs()));
+        }
+        READING.fetch_sub(1, Ordering::AcqRel);
+        let _ = self.app.emit("live-status", ());
+    }
+}
+
 /// Exports and reloads the store only when the export wrote new lines.
 pub fn export_and_reload(app: &AppHandle, wows: &[PathBuf], out: &Path) -> Result<bool, String> {
+    let mut guard = ReadGuard::start(app, out);
     let wrote = scarlet::export::export_new_all(wows, out).map_err(|e| e.to_string())?;
+    guard.ok = true;
+    drop(guard);
     crate::upload::follow_renames(app, &scarlet::renames::Book::load(out).renamed);
     if wrote {
         reload(app);

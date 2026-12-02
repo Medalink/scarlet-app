@@ -199,6 +199,7 @@ fn main() {
             ops::set_setup_done,
             ops::sizes,
             ops::wow_clients,
+            ops::live_status,
             ops::wow_folders,
             ops::get_settings,
             ops::set_settings,

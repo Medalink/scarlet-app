@@ -1,9 +1,9 @@
 // Shell: sidebar nav, character filter, store-changed refresh, hash routing.
 
-import { invoke, listen, el, elText, $, num, esc, displayName, state, dayRange, refreshStamps } from "./lib.js";
+import { invoke, listen, el, elText, $, num, esc, displayName, state, dayRange, refreshStamps, stampHtml } from "./lib.js";
 import { stopToasts } from "./feat-toast.js";
 import { openSetup } from "./setup.js";
-import { webState, footLine } from "./link.js";
+import { webState } from "./link.js";
 import { wireSpotlight } from "./spotlight.js";
 
 const SCROLLBAR_SHOWN_MS = 900;
@@ -220,29 +220,77 @@ function buildNav() {
   const foot = el("div", "foot");
   foot.id = "foot";
   foot.onclick = (e) => {
-    if (e.target.closest(".weblink")) location.hash = "settings/website";
+    if (e.target.closest(".weblink, .foot-cta-btn, .foot-connected")) location.hash = "settings/website";
   };
   nav.appendChild(foot);
 }
 
-let wowClients = 0;
+let live = null;
 let rebuilt = false;
+
+const footRow = (tone, label, sub, title = "") =>
+  `<div class="foot-row"${title ? ` title="${esc(title)}"` : ""}><span class="foot-dot ${tone}" aria-hidden="true"></span><span class="foot-text"><b>${label}</b>${sub ? `<small>${sub}</small>` : ""}</span></div>`;
+
+const readStamp = (l) => (l.last_read_at > 0 ? stampHtml(l.last_read_at * 1000) : "");
+
+function gameRow(l, linked) {
+  const when = readStamp(l);
+  if (l.game_phase === "reading") return footRow("dn pulse", "Getting game data", when || "Reading now");
+  if (l.game_phase === "waiting") {
+    const sub = `${l.wow_clients} WoW${when ? ` · ${when}` : ""}`;
+    return footRow("dn", "Wait for reload/exit", sub, "Scarlet reads the game's data when WoW reloads or closes.");
+  }
+  if (l.last_read_at > 0) return footRow("up", "Game data ready", when);
+  return footRow("dim", linked ? "No game data yet" : "Waiting for WoW", "");
+}
+
+function uploadRow(l) {
+  const when = l.last_upload_at > 0 ? stampHtml(l.last_upload_at * 1000) : "";
+  if (l.upload_phase === "uploading") return footRow("dn pulse", "Uploading…", when || "Sending now");
+  if (l.upload_phase === "error") return footRow("err", "Upload failed", when ? `Last ok ${when}` : "Open to retry", l.upload_error ?? "");
+  if (when) return footRow("up", "Uploaded", when);
+  return footRow("up", "Connected", "Waiting for data");
+}
 
 function updateFoot() {
   const st = state.store;
   if (!st) return;
-  const ev = `${num(st.events)} ${st.events === 1 ? "event" : "events"}`;
-  const ch = `${st.chars.length} ${st.chars.length === 1 ? "character" : "characters"}`;
-  const running = wowClients > 0 ? `<br><span class="foot-live" aria-hidden="true"></span>${wowClients} WoW ${wowClients === 1 ? "client" : "clients"} running` : "";
-  const web = webLine ? `<button type="button" class="weblink" title="Settings, Scarletweb.io"><span class="sc-dot${webLine.linked ? "" : " off"}"></span> ${esc(webLine.text)}</button>` : "";
-  $("#foot").innerHTML = `${web}${ev}<br>${ch}${running}`;
+  const meta = `${num(st.events)} ${st.events === 1 ? "event" : "events"} · ${st.chars.length} ${st.chars.length === 1 ? "character" : "characters"}`;
+  let html = "";
+  if (!live) {
+    $("#foot").innerHTML = `<div class="foot-meta">${meta}</div>`;
+    return;
+  }
+  if (live.upload_phase === "checking") {
+    html = `<div class="foot-card foot-connected"><button type="button" class="weblink foot-head" title="Settings, Scarletweb.io"><span class="foot-dot dn pulse" aria-hidden="true"></span><span>Scarletweb.io</span><span class="foot-arrow" aria-hidden="true">›</span></button>${gameRow(live, true)}${footRow("dn pulse", "Checking link…", "")}</div>`;
+  } else if (live.enabled && live.linked) {
+    html = `<div class="foot-card foot-connected"><button type="button" class="weblink foot-head" title="Settings, Scarletweb.io"><span class="foot-dot up" aria-hidden="true"></span><span>Scarletweb.io</span><span class="foot-arrow" aria-hidden="true">›</span></button>${gameRow(live, true)}${uploadRow(live)}</div>`;
+  } else {
+    const off = !live.enabled;
+    const head = footRow(off ? "dim" : "dn", off ? "Uploading is off" : "Not linked", "");
+    const cta = `<div class="foot-card foot-cta">${head}<button type="button" class="btn primary foot-cta-btn">Connect Scarletweb.io</button></div>`;
+    html = `${cta}<div class="foot-card foot-live-box">${gameRow(live, false)}</div>`;
+  }
+  $("#foot").innerHTML = `${html}<div class="foot-meta">${meta}</div>`;
 }
 
-let webLine = null;
+let liveJson = "";
+let liveSeq = 0;
+
+async function refreshLive() {
+  const mine = ++liveSeq;
+  const next = await invoke("live_status").catch(() => null);
+  if (!next || mine !== liveSeq) return;
+  const json = JSON.stringify(next);
+  if (json === liveJson) return;
+  liveJson = json;
+  live = next;
+  updateFoot();
+}
 
 async function refreshWebLine() {
-  webLine = footLine(await webState());
-  updateFoot();
+  await webState();
+  await refreshLive();
 }
 
 window.addEventListener("scarlet:web", refreshWebLine);
@@ -385,9 +433,10 @@ window.addEventListener("scarlet-track", (e) => {
 async function boot() {
   buildNav();
   wireViewTabKeys();
-  const [info, , s] = await Promise.all([
+  const [info, , , s] = await Promise.all([
     invoke("update_info"),
     loadState(),
+    refreshLive(),
     invoke("get_settings").then((settings) => {
       const wanted = routeKey(resolveRoute(location.hash ? location.hash.slice(1) : (settings?.last_view ?? "")));
       viewModule(known(wanted) ? wanted : "sessions").catch(() => {});
@@ -465,16 +514,10 @@ async function boot() {
   await listen("wow-run", openRun);
   await openRun();
 
-  // How many clients run: two for a player who dual boxes. Cheap, so it is asked every 5 s.
-  const askClients = async () => {
-    const n = await invoke("wow_clients").catch(() => wowClients);
-    if (n !== wowClients) {
-      wowClients = n;
-      updateFoot();
-    }
-  };
-  askClients();
-  setInterval(askClients, 5000);
+  await listen("live-status", refreshLive);
+  await listen("store-changed", refreshLive);
+  refreshWebLine();
+  setInterval(refreshLive, 5000);
   setInterval(() => refreshStamps(), 1000);
 }
 

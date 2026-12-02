@@ -76,6 +76,8 @@ pub struct StoreState {
     chars: Vec<String>,
     /// Each name folded into a character, with the name it is shown as.
     shown_as: BTreeMap<String, String>,
+    /// Upper-case class token for each character name and former name, when known.
+    classes: BTreeMap<String, String>,
     events: u64,
     lines: u64,
     sessions: u64,
@@ -100,27 +102,50 @@ pub struct MapInfo {
 pub async fn app_state(app: AppHandle) -> StoreState {
     blocking(move || {
         let watch = crate::watch::WATCH_ON.load(Ordering::Relaxed);
-        with_store(&app, |st| StoreState {
-            chars: st.chars.clone(),
-            shown_as: st
-                .chars
-                .iter()
-                .zip(&st.former)
-                .flat_map(|(shown, former)| former.iter().map(|f| (f.clone(), shown.clone())))
-                .collect(),
-            events: st.events.len() as u64,
-            lines: st.line_count as u64,
-            sessions: st.sessions.len() as u64,
-            first_ms: st.first_ms,
-            last_ms: st.last_ms,
-            codes: st
-                .code_counts
-                .iter()
-                .map(|(k, v)| (k.clone(), *v))
-                .collect(),
-            maps: maps_of(st, None),
-            data_dir: st.data_dir.to_string_lossy().to_string(),
-            watch,
+        with_store(&app, |st| {
+            let mut classes: BTreeMap<String, String> = BTreeMap::new();
+            for r in st.events.iter().rev() {
+                if r.code == "S"
+                    && let Some(cls) = r.fields.get(1)
+                    && !cls.is_empty()
+                    && let Some(name) = st.chars.get(r.ch as usize)
+                {
+                    classes.entry(name.clone()).or_insert_with(|| cls.clone());
+                    if classes.len() == st.chars.len() {
+                        break;
+                    }
+                }
+            }
+            for (shown, former) in st.chars.iter().zip(&st.former) {
+                if let Some(cls) = classes.get(shown).cloned() {
+                    for f in former {
+                        classes.entry(f.clone()).or_insert_with(|| cls.clone());
+                    }
+                }
+            }
+            StoreState {
+                chars: st.chars.clone(),
+                shown_as: st
+                    .chars
+                    .iter()
+                    .zip(&st.former)
+                    .flat_map(|(shown, former)| former.iter().map(|f| (f.clone(), shown.clone())))
+                    .collect(),
+                classes,
+                events: st.events.len() as u64,
+                lines: st.line_count as u64,
+                sessions: st.sessions.len() as u64,
+                first_ms: st.first_ms,
+                last_ms: st.last_ms,
+                codes: st
+                    .code_counts
+                    .iter()
+                    .map(|(k, v)| (k.clone(), *v))
+                    .collect(),
+                maps: maps_of(st, None),
+                data_dir: st.data_dir.to_string_lossy().to_string(),
+                watch,
+            }
         })
     })
     .await

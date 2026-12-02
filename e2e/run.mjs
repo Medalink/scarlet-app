@@ -6009,16 +6009,32 @@ const CHECKS = [
         await app.until(`/Uploading is off/.test(${BODY}) && /Uploads are encrypted between this PC and Scarletweb\\.io\\./.test(${BODY})`, "the off state with the encrypted line");
         expectEqual("the tab names", await app.evaluate(`[...document.querySelectorAll("#viewtabs a")].map((a) => a.textContent).includes("Scarletweb.io")`), true);
         expectEqual("the page names the encryption plainly", await app.evaluate(`/E2EE|Ed25519|TLS/.test(${BODY})`), false);
+        expectEqual("no server edit control on the default host", await app.evaluate(has("Change")), false);
         expectEqual("requests made while uploading is off", uploads.calls, []);
 
-        await click("Change");
-        await app.evaluate(`(() => { const i = document.querySelector("#body .web-addr input"); i.value = ${js(uploads.url)}; i.dispatchEvent(new Event("change", { bubbles: true })); })()`);
-        await app.until(`document.querySelector("#body .web-addr input")?.value === ${js(uploads.url)}`, "the new address");
+        const FOOT = `document.querySelector("#foot")`;
+        await app.until(`/Uploading is off/.test(${FOOT}.textContent) && ${has("Connect Scarletweb.io", "#foot")}`, "the foot offers Connect Scarletweb.io while uploading is off");
+        await app.evaluate(`location.hash = "settings"`);
+        await app.until(`location.hash === "#settings"`, "the General tab");
+        await click("Connect Scarletweb.io", "#foot");
+        await app.until(`location.hash === "#settings/website"`, "Connect Scarletweb.io opens the Scarletweb.io tab");
+        await app.until(`/Uploads are encrypted between this PC and Scarletweb\\.io\\./.test(${BODY})`, "the Scarletweb.io tab drawn");
+
+        await app.evaluate(`(async () => (await import("/bridge.js")).invoke("upload_set_server", { server: ${js(uploads.url)} }))()`);
+        await app.evaluate(`location.hash = "settings"`);
+        await app.until(`location.hash === "#settings"`, "reload after server override");
+        await app.evaluate(`location.hash = "settings/website"`);
+        await app.until(`/Server/.test(${BODY}) && ${BODY}.includes(${js(uploads.url)})`, "the custom address shown read-only");
         await app.evaluate(`document.querySelector("#body .switch").click()`);
         await app.until(`/Connected/.test(${BODY}) && /\\d+ ms/.test(${BODY}) && /Linked to your account/.test(${BODY})`, "the connection check says connected and linked", 30000);
         await app.until(`/Unencrypted local address/.test(${BODY})`, "a local address is not called encrypted");
         await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${js(who)} && c.last_sync > 0))()`, "the character is uploaded", 30000);
         await app.until(`(async () => !(await (await import("/bridge.js")).invoke("upload_get")).busy)()`, "the upload ends", 30000);
+        const GREEN = "rgb(67, 181, 129)";
+        const footRow = (label) => `(() => { const r = [...document.querySelectorAll("#foot .foot-row")].find((r) => r.querySelector("b")?.textContent === ${js(label)}); return r && { dot: getComputedStyle(r.querySelector(".foot-dot")).backgroundColor, stamp: !!r.querySelector("time[data-ago]") }; })()`;
+        await app.until(`!${has("Connect Scarletweb.io", "#foot")} && /Scarletweb\\.io/.test(document.querySelector("#foot .foot-head")?.textContent ?? "") && ${footRow("Uploaded")} && ${footRow("Game data ready")}`, "the foot shows the live status once linked and uploaded", 30000);
+        expectEqual("the game row in the foot", await app.evaluate(footRow("Game data ready")), { dot: GREEN, stamp: true });
+        expectEqual("the upload row in the foot", await app.evaluate(footRow("Uploaded")), { dot: GREEN, stamp: true });
 
         await app.evaluate(`location.hash = "settings"`);
         await app.until(`document.querySelector("#viewtabs a[aria-current='page']")?.dataset.tab === "settings"`, "the General tab");
@@ -6026,11 +6042,11 @@ const CHECKS = [
         await app.until(`/Connected/.test(${BODY}) && /Recent uploads/.test(${BODY})`, "the tab drawn again");
         const meCalls = () => uploads.calls.filter((c) => c.method === "GET" && c.route === "/installs/me").length;
         const before = meCalls();
-        await sleep(3500);
-        expectEqual("connection checks while the tab sits open", meCalls() - before, 0);
+        for (let i = 0; i < 65 && meCalls() === before; i++) await sleep(100);
+        expectEqual("live connection ms polls while the tab stays open", meCalls() > before, true);
 
-        const shape = await app.evaluate(`({ tiles: document.querySelectorAll("#body .web-metrics .sc-tile").length, bars: document.querySelectorAll("#body .web-chart .web-bar").length, tips: [...document.querySelectorAll("#body .web-bar")].every((b) => b.dataset.tip.includes("|")), feed: document.querySelectorAll("#body .web-feed .web-run").length })`);
-        expectEqual("the summary tiles, chart bars with tips and feed rows", [shape.tiles, shape.bars >= 6, shape.tips, shape.feed], [3, true, true, 5]);
+        const shape = await app.evaluate(`({ tiles: document.querySelectorAll("#body .web-metrics .sc-tile").length, bars: document.querySelectorAll("#body .web-chart .web-bar").length, tips: [...document.querySelectorAll("#body .web-bar")].every((b) => b.dataset.tip.includes("|")), feed: document.querySelectorAll("#body .web-feed .web-run").length, badgeRadius: getComputedStyle(document.querySelector("#body .web-badge")).borderRadius, charColored: Boolean(document.querySelector("#body .web-char .switch .lab")?.style.color) })`);
+        expectEqual("the summary tiles, chart bars with tips, feed rows, square badges and class color", [shape.tiles, shape.bars >= 6, shape.tips, shape.feed, shape.badgeRadius, shape.charColored], [3, true, true, 5, "0px", true]);
         expectMatch("the link to the full log", await app.evaluate(BODY), /Full searchable log \(\d+\) →/);
         expectMatch("the footer link to the full log", await app.evaluate(BODY), /View all \d+ entries in searchable log →/);
 
@@ -6062,6 +6078,7 @@ const CHECKS = [
         const syncsBeforeUnlink = uploads.calls.filter((c) => c.route === "/upload/sync").length;
         await click("Unlink this PC");
         await app.until(`${has("Link to my account")} && /Uploading is off/.test(${BODY})`, "the account is unlinked and uploading is turned off", 30000);
+        await app.until(`/Uploading is off/.test(document.querySelector("#foot").textContent) && ${has("Connect Scarletweb.io", "#foot")}`, "the foot offers Connect Scarletweb.io again after unlinking");
         expectEqual("uploading in settings.json after account unlink", JSON.parse(read(settingsFile)).upload.enabled, false);
         expectEqual("the account unlink requests", uploads.calls.filter((c) => c.method === "DELETE" && c.route === "/installs/me/link").length, 1);
         expectEqual("no upload sync fired after account unlink", uploads.calls.filter((c) => c.route === "/upload/sync").length, syncsBeforeUnlink);

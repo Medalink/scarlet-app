@@ -1,4 +1,4 @@
-// Where the app stands with the website: one line in the sidebar foot and one hideable row at the end of a few views.
+// Where the app stands with the website: cached link state and one hideable row at the end of a few views.
 
 import { invoke, linkRow } from "./lib.js";
 
@@ -29,11 +29,6 @@ export const forgetLink = () => {
 };
 
 window.addEventListener("scarlet:web", forgetLink);
-
-export function footLine({ state, host }) {
-  const text = state === "linked" ? `Linked to ${host}` : state === "unlinked" ? "Not linked" : "Uploading is off";
-  return { text, linked: state === "linked" };
-}
 
 function hiddenViews() {
   try {
