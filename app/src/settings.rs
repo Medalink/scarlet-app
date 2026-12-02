@@ -46,10 +46,6 @@ pub struct Settings {
     /// Open Scarlet when WoW Forever starts (the `--on-wow` watcher).
     #[serde(default)]
     pub open_with_wow: bool,
-    /// The Map view's art: "dark" (Scarlet's own sheets, the default) or "openmap" (read from the
-    /// player's OpenMap addon).
-    #[serde(default = "default_map_art")]
-    pub map_art: String,
     /// Draw the Map view's Survey look live from a map's detail file, downloaded from the Scarlet
     /// website. On until the player turns it off in Settings.
     #[serde(default = "default_live_maps")]
@@ -103,10 +99,6 @@ fn default_setup_done() -> bool {
 
 fn default_live_maps() -> bool {
     true
-}
-
-fn default_map_art() -> String {
-    "dark".into()
 }
 
 pub fn exe_dir() -> PathBuf {
@@ -327,7 +319,6 @@ fn fallback() -> Settings {
             watch: false,
             last_view: "overview".into(),
             open_with_wow: false,
-            map_art: default_map_art(),
             live_maps: default_live_maps(),
             upload: Default::default(),
             track: None,
@@ -351,7 +342,6 @@ fn fallback() -> Settings {
         data: default_data(),
         last_view: "overview".into(),
         open_with_wow: false,
-        map_art: default_map_art(),
         live_maps: default_live_maps(),
         upload: Default::default(),
         track: None,

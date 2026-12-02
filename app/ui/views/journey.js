@@ -138,9 +138,9 @@ function indexAt(D, ms) {
   return lo;
 }
 
-async function loadArt(map, openmap) {
+async function loadArt(map) {
   try {
-    const found = await surveyArt(map, openmap);
+    const found = await surveyArt(map);
     if (!found) return null;
     if (found.source === "dark") {
       const img = await createImageBitmap(new Blob([found.raw]));
@@ -190,7 +190,6 @@ function play(root, data) {
   let seg = -1;
   let switchedAt = 0;
   let view = null;
-  let openmap = false;
   let W = 0;
   let H = 0;
   let dpr = 1;
@@ -310,7 +309,7 @@ function play(root, data) {
 
   function artFor(map) {
     if (!artLoads.has(map)) {
-      const load = loadArt(map, openmap).then((art) => {
+      const load = loadArt(map).then((art) => {
         if (dead || artLoads.get(map) !== load) {
           art?.img.close?.();
           return null;
@@ -686,8 +685,6 @@ function play(root, data) {
   putMarks();
 
   (async () => {
-    const status = await invoke("map_art_status").catch(() => null);
-    openmap = status?.art === "openmap" && Boolean(status?.installed);
     await artFor(mapOf(D.seg[0]));
     if (dead) return;
     seek(0, () => {

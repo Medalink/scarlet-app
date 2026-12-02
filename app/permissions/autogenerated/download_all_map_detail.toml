@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-download-all-map-detail"
+description = "Enables the download_all_map_detail command without any pre-configured scope."
+commands.allow = ["download_all_map_detail"]
+
+[[permission]]
+identifier = "deny-download-all-map-detail"
+description = "Denies the download_all_map_detail command without any pre-configured scope."
+commands.deny = ["download_all_map_detail"]

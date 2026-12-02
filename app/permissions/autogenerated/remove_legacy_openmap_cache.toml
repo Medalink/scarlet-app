@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remove-legacy-openmap-cache"
+description = "Enables the remove_legacy_openmap_cache command without any pre-configured scope."
+commands.allow = ["remove_legacy_openmap_cache"]
+
+[[permission]]
+identifier = "deny-remove-legacy-openmap-cache"
+description = "Denies the remove_legacy_openmap_cache command without any pre-configured scope."
+commands.deny = ["remove_legacy_openmap_cache"]

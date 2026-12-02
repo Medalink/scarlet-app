@@ -1,14 +1,15 @@
 // Settings: one page per topic, chosen by the tabs at the top and by the hash (#settings/updates).
 
-import { invoke, el, elText, esc, listen, displayName, openmapMissing, makeSwitch, setSwitch, stampHtml } from "../lib.js";
+import { invoke, el, elText, esc, listen, displayName, makeSwitch, setSwitch, stampHtml } from "../lib.js";
 import { openSetup } from "../setup.js";
 import { renderUpload, renderUploadLog } from "./upload.js";
+import { renderMapSettings } from "./settings-map.js";
 import { renderUpdates, renderAddon, watchProblems, refreshProblems } from "./updates.js";
 import { hotkeyRow } from "../hotkey.js";
 
 const PAGES = {
   general,
-  map: mapArt,
+  map: renderMapSettings,
   updates: renderUpdates,
   addon: renderAddon,
   website: renderUpload,
@@ -225,73 +226,4 @@ async function drawBoxes(body, box, s, dataIn) {
     box.appendChild(card);
   }
   box.appendChild(st);
-}
-
-// Map art: Scarlet's own dark sheets, or the real map art read from the player's OpenMap addon.
-async function mapArt(body) {
-  const s = await invoke("get_settings");
-  const artField = el("div", "field");
-  artField.innerHTML = `<label>Map art</label>`;
-  const artSeg = el("div", "seg");
-  artSeg.setAttribute("role", "group");
-  artSeg.setAttribute("aria-label", "Map art");
-  const artNote = el("div", "status");
-  // Only the latest choice writes the note: an earlier one still waiting for the status would add
-  // its own note, twice or for the art no longer chosen.
-  let artSeq = 0;
-  const showArt = async (art) => {
-    const mine = ++artSeq;
-    artSeg.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.art === art)));
-    let st = null, failed = null;
-    try { st = await invoke("map_art_status"); } catch (e) { failed = e; }
-    if (mine !== artSeq) return;
-    artNote.className = "status";
-    artNote.textContent = "";
-    if (failed) {
-      artNote.className = "status err";
-      artNote.textContent = String(failed);
-    } else if (art === "openmap" && !st.installed) openmapMissing(artNote, st);
-  };
-  for (const [art, label] of [["dark", "Scarlet dark"], ["openmap", "OpenMap"]]) {
-    const b = el("button", "", label);
-    b.type = "button";
-    b.dataset.art = art;
-    b.onclick = async () => {
-      try {
-        await showArt(await invoke("set_map_art", { art }));
-      } catch (e) {
-        artSeq++; // a choice still waiting for the status must not wipe this
-        artNote.className = "status err";
-        artNote.textContent = String(e);
-      }
-    };
-    artSeg.appendChild(b);
-  }
-  artField.appendChild(artSeg);
-  const live = makeSwitch("Download map detail for sharper maps", s.live_maps !== false);
-  live.id = "live-maps";
-  live.style.display = "flex";
-  live.style.width = "fit-content";
-  live.style.marginTop = "16px";
-  const liveNote = el("div", "status");
-  let saving = false;
-  live.onclick = async () => {
-    if (saving) return;
-    saving = true;
-    const on = !live.classList.contains("on");
-    setSwitch(live, on);
-    liveNote.className = "status";
-    liveNote.textContent = "";
-    try {
-      await invoke("set_live_maps", { on });
-    } catch (e) {
-      setSwitch(live, !on);
-      liveNote.className = "status err";
-      liveNote.textContent = String(e);
-    } finally {
-      saving = false;
-    }
-  };
-  body.append(artField, artNote, live, liveNote);
-  showArt(s.map_art || "dark");
 }

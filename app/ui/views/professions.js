@@ -85,11 +85,11 @@ function resetUi(key) {
 
 const artCache = new Map();
 
-async function artFor(map, openmap) {
+async function artFor(map) {
   if (artCache.has(map)) return artCache.get(map);
   let out = null;
   try {
-    const found = await surveyArt(map, openmap);
+    const found = await surveyArt(map);
     if (found) {
       let source;
       let asp;
@@ -484,7 +484,7 @@ function drawHeat(canvas, cells, key) {
   canvas.getContext("2d").putImageData(img, 0, 0);
 }
 
-async function mapBox(selected, key, openmap, token) {
+async function mapBox(selected, key, token) {
   const box = el("div", "pf-map");
   const head = el("div", "pf-map-h");
   const open = elText("a", "pf-open", "Open in Map");
@@ -492,7 +492,7 @@ async function mapBox(selected, key, openmap, token) {
   head.append(elText("b", "", selected.zone), elText("span", "dim", plural(selected.cells.length, "spot", "spots")), open);
   const frame = el("div", "pf-mapbox");
   box.append(head, frame);
-  const art = await artFor(selected.map, openmap);
+  const art = await artFor(selected.map);
   if (token !== alive) return box;
   const heat = el("canvas", "pf-heat");
   if (art) {
@@ -567,7 +567,7 @@ function basisKey() {
   return k;
 }
 
-function placesPanel(view, redraw, openmap, token) {
+function placesPanel(view, redraw, token) {
   const p = el("div", "panel pf-places");
   p.append(elText("h3", "", "Zones"));
   if (!view.places.length) {
@@ -602,7 +602,7 @@ function placesPanel(view, redraw, openmap, token) {
   const side = el("div");
   split.append(list, side);
   p.append(bar, split);
-  mapBox(selected, ui.pSort, openmap, token).then((box) => {
+  mapBox(selected, ui.pSort, token).then((box) => {
     if (token === alive) side.replaceChildren(box);
   });
   return p;
@@ -886,9 +886,6 @@ export async function render(body, sub) {
   let period = readPeriod();
   basis = readBasis();
   saveTab(tabKey);
-  const status = await invoke("map_art_status").catch(() => ({ art: "dark", installed: false }));
-  if (token !== alive) return;
-  const openmap = status.art === "openmap" && status.installed;
   const page = el("div", "pf");
   body.replaceChildren(page);
 
@@ -970,7 +967,7 @@ export async function render(body, sub) {
         parts.push(figTiles(view), notes(view), callouts(view, open));
         if (view.tab === "all") parts.push(allTab(view));
         parts.push(daysPanel(view));
-        if (!view.tab.startsWith("c")) parts.push(placesPanel(view, redraw, openmap, token));
+        if (!view.tab.startsWith("c")) parts.push(placesPanel(view, redraw, token));
         parts.push(itemsPanel(view, redraw, showDetail));
       }
     }

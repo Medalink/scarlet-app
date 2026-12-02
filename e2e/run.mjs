@@ -5391,6 +5391,85 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "Settings > Map stays silent with live maps off, removes only the old world OpenMap cache, downloads every zone, reports bulk failures, applies updates after Check now, and clears only downloaded files",
+    async run(ctx) {
+      const s = ctx.site.mapSettings;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeWow(s.wow);
+      expectEqual("exporting the Settings > Map fixture", exportSite(ctx, s).code, 0);
+      const { folder, state, nameOf, publish, asked, files, setting, eventually } = detailKit(ctx, s);
+      const elwynn = inventedDetail(ELWYNN);
+      const westfall = inventedDetail(WESTFALL);
+      const newer = inventedDetail(ELWYNN, { building: false });
+      const old = path.join(s.out, "openmap");
+      const dungeonsCache = path.join(s.out, "openmap-dungeons");
+      fs.mkdirSync(old, { recursive: true });
+      fs.writeFileSync(path.join(old, "stale.bin"), Buffer.alloc(2048));
+      fs.mkdirSync(dungeonsCache, { recursive: true });
+      fs.writeFileSync(path.join(dungeonsCache, "keep.webp"), Buffer.alloc(1024));
+      publish({ [ELWYNN]: elwynn, [WESTFALL]: westfall });
+
+      setting(false);
+      asked();
+      let app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        await open(app, "settings", /Paused while sharper maps is off/, null, "settings/map");
+        expectEqual("requests while live maps is off", asked(), []);
+        expectEqual("files written while live maps is off", files(), []);
+        expectEqual("Download all disabled while live maps is off", await app.evaluate(`document.querySelector("#map-dl-all")?.disabled`), true);
+        expectEqual("exceptions while live maps is off", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+
+      setting(true);
+      app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      const click = (selector) => app.evaluate(`document.querySelector(${js(selector)}).click()`);
+      const text = (selector) => app.evaluate(`document.querySelector(${js(selector)})?.textContent ?? ""`);
+      try {
+        await booted(app);
+        await open(app, "settings", /On this machine[\s\S]*Zone detail files[\s\S]*How Scarlet maps work/, null, "settings/map");
+        await app.until(`document.querySelector("#map-dl-all")`, "the download button is drawn");
+        expectEqual("an OpenMap option among the Settings > Map controls", await app.evaluate(`[...document.querySelectorAll("#body option, #body .sm-hero")].some((e) => /OpenMap/.test(e.textContent))`), false);
+        expectMatch("the old cache row", await text(`[data-row="legacy"]`), /Old OpenMap cache/);
+
+        await click("#map-legacy-remove");
+        await eventually("the old OpenMap cache removed", () => !fs.existsSync(old));
+        expectEqual("the live openmap-dungeons cache stays", fs.existsSync(dungeonsCache), true);
+        await app.until(`!document.querySelector('[data-row="legacy"]')`, "the old cache row is gone");
+
+        state.down = true;
+        await click("#map-dl-all");
+        await app.until(`/Could not download 2 zones/.test(document.querySelector("#body .sm-top .status.err")?.textContent ?? "")`, "bulk download failures surface in the page");
+        state.down = false;
+
+        expectMatch("the download button", await text("#map-dl-all"), /Download all \(2 left/);
+        await click("#map-dl-all");
+        await app.until(`/All 2 zones downloaded/.test(document.querySelector("#map-dl-all")?.textContent)`, "both zones downloaded", 30000);
+        expectEqual("the cache folder after Download all", files(), [nameOf(ELWYNN, elwynn), nameOf(WESTFALL, westfall), "manifest.json"].sort());
+        expectEqual("zones shown as cached", await app.evaluate(`document.querySelectorAll("#body .sm-pill.sm-cached").length`), 2);
+
+        publish({ [ELWYNN]: newer, [WESTFALL]: westfall });
+        await click("#map-check");
+        await app.until(`/Update ready/.test(document.querySelector("#body .sm-table")?.textContent ?? "")`, "the update is offered");
+        await click(`tr[data-zone="${ELWYNN}"] button`);
+        await eventually("the updated file replacing the old one", () => files().includes(nameOf(ELWYNN, newer)) && !files().includes(nameOf(ELWYNN, elwynn)));
+        await app.until(`/All 2 zones downloaded/.test(document.querySelector("#map-dl-all")?.textContent)`, "both zones current again");
+
+        fs.writeFileSync(path.join(folder, "1429.detail"), elwynn);
+        await click("#map-clear");
+        await click("#map-clear-yes");
+        await eventually("the downloaded files deleted while manifest and hand-placed file stay", () => files().join() === "1429.detail,manifest.json");
+        expectEqual("the cache folder", fs.existsSync(folder), true);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "with live maps on a map's detail file that comes with the installer is drawn live without a download when the website lists the same bytes, replaced by one download when it lists other bytes, drawn as it is when the website cannot be asked, and never preferred to a hand-placed file; with live maps off it is not drawn",
     async run(ctx) {
       const s = ctx.site.bundled;
@@ -7915,7 +7994,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), addon: site(path.join(dir, "addon")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), webtab: site(path.join(dir, "webtab")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), strangers: site(path.join(dir, "strangers")), cached: site(path.join(dir, "cached")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), plans: site(path.join(dir, "plans")), combat: site(path.join(dir, "combat")), combatCopy: site(path.join(dir, "combatcopy")), combatUp: site(path.join(dir, "combatup")), fights: site(path.join(dir, "fights")), rulesCold: site(path.join(dir, "rulescold")), rulesHeld: site(path.join(dir, "rulesheld")), rulesWatch: site(path.join(dir, "ruleswatch")), combatApp: site(path.join(dir, "combatapp")), masks: site(path.join(dir, "masks")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), storage: site(path.join(dir, "storage")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), addon: site(path.join(dir, "addon")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), webtab: site(path.join(dir, "webtab")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), strangers: site(path.join(dir, "strangers")), cached: site(path.join(dir, "cached")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), plans: site(path.join(dir, "plans")), combat: site(path.join(dir, "combat")), combatCopy: site(path.join(dir, "combatcopy")), combatUp: site(path.join(dir, "combatup")), fights: site(path.join(dir, "fights")), rulesCold: site(path.join(dir, "rulescold")), rulesHeld: site(path.join(dir, "rulesheld")), rulesWatch: site(path.join(dir, "ruleswatch")), combatApp: site(path.join(dir, "combatapp")), masks: site(path.join(dir, "masks")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), storage: site(path.join(dir, "storage")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")), mapSettings: site(path.join(dir, "mapsettings")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

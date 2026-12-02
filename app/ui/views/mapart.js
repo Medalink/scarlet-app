@@ -3,8 +3,6 @@
 import { invoke } from "../lib.js";
 import { P, styleMap } from "./mapstyle.js";
 
-const OPENMAP_STYLE = { ...P, ink: "off" };
-
 async function fetchArt(cmd, map, extra) {
   const raw = await invoke(cmd, { map, ...extra });
   return raw.byteLength ? raw : null;
@@ -12,17 +10,14 @@ async function fetchArt(cmd, map, extra) {
 
 /**
  * The bytes of the art the survey look draws a map from, and where they came from, or null when no source has the
- * map. The shipped dark sheet comes first, then OpenMap (when it is the chosen art and installed) and the `maps`
- * folder in that order, or the `maps` folder and then OpenMap. With `around`, a shipped dark sheet also carries
+ * map. The shipped dark sheet comes first, then the `maps` folder. With `around`, a shipped dark sheet also carries
  * `around`, the bytes of the sheet of the land around the map, or null when the map has none.
  */
-export async function surveyArt(map, openmap, { around = false } = {}) {
+export async function surveyArt(map, { around = false } = {}) {
   const dark = await fetchArt("map_image_dark", map);
   if (dark) return { raw: dark, source: "dark", around: around ? await fetchArt("map_image_dark", map, { around: true }) : null };
-  for (const source of openmap ? ["openmap", "legacy"] : ["legacy", "openmap"]) {
-    const raw = source === "openmap" ? await fetchArt("map_image_openmap", map, { land: true }) : await fetchArt("map_image", map);
-    if (raw) return { raw, source };
-  }
+  const raw = await fetchArt("map_image", map);
+  if (raw) return { raw, source: "legacy" };
   return null;
 }
 
@@ -53,8 +48,7 @@ const sheets = new Map();
  * source has the map.
  */
 export async function sheetArt(map) {
-  const status = await invoke("map_art_status").catch(() => ({ art: "dark", installed: false }));
-  const found = await surveyArt(map, status.art === "openmap" && status.installed, { around: true });
+  const found = await surveyArt(map, { around: true });
   if (!found) return null;
   if (found.source === "dark") {
     const [href, around] = await Promise.all([
@@ -92,7 +86,7 @@ export async function restyle(raw, source, map) {
   let sheet;
   try {
     const t0 = performance.now();
-    sheet = styleMap(px.data, img.width, img.height, source === "openmap" ? OPENMAP_STYLE : P);
+    sheet = styleMap(px.data, img.width, img.height, P);
     console.debug(`map ${map} styled from ${source} in ${Math.round(performance.now() - t0)} ms`);
   } catch {
     sheet = darken(c, px, img);

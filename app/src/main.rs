@@ -95,15 +95,6 @@ fn main() {
         launch::watch();
         return;
     }
-    // A tool run: cuts the OpenMap maps into a folder and exits.
-    let mut args = std::env::args();
-    if args.any(|a| a == "--openmap-cut") {
-        if let Some(dir) = args.next() {
-            let plain = args.next().is_some_and(|a| a == "--plain");
-            mapart::cut_to(std::path::Path::new(&dir), !plain);
-        }
-        return;
-    }
     updater::note_start();
     if let Some(run) = run::from_args() {
         run::set_pending(run);
@@ -170,12 +161,16 @@ fn main() {
             commands::map_layers,
             replay::map_replay,
             mapart::map_art_status,
-            mapart::set_map_art,
             mapart::set_live_maps,
-            mapart::map_image_openmap,
             mapart::map_image_dark,
             mapart::map_detail,
             mapart::map_neighbours,
+            mapart::map_data_status,
+            mapart::download_all_map_detail,
+            mapart::download_map_detail,
+            mapart::cancel_map_detail_download,
+            mapart::clear_map_detail_cache,
+            mapart::remove_legacy_openmap_cache,
             mapart::open_openmap_page,
             commands::charts,
             commands::trends,

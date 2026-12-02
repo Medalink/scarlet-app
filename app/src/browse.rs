@@ -245,12 +245,19 @@ pub async fn browse_data(app: AppHandle, purpose: Option<String>) -> Option<Stri
     blocking(move || pick_folder(owner, heading).map(|p| p.display().to_string())).await
 }
 
-/// Shows the data folder (`"data"`) or the folder of the settings file (`"settings"`) in Explorer.
+/// Shows the data folder (`"data"`), the folder of the settings file (`"settings"`) or the map detail cache
+/// (`"map_detail"`) in Explorer.
 #[tauri::command]
 pub async fn open_folder(app: AppHandle, which: String) -> Result<(), String> {
     let given = match which.as_str() {
         "data" => with_store(&app, |st| st.data_dir.clone()),
         "settings" => crate::settings::path(),
+        "map_detail" => {
+            let dir = crate::mapart::detail_folder(&app);
+            std::fs::create_dir_all(&dir)
+                .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+            dir
+        }
         other => return Err(format!("Scarlet has no folder called {other}.")),
     };
     blocking(move || {

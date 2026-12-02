@@ -1,12 +1,9 @@
 // Map: P points per uiMapID as glowing polylines over the map's art, with zoom and pan. The survey
-// look is a dark sheet: the shipped one when the app has it, else drawn from the art at hand (the `maps`
-// folder, or the player's OpenMap). Settings' Map art choice OpenMap adds the game look, the art as
-// OpenMap draws it, when its addon is installed. The game look colours the paths by session and draws
-// a teleport as a dashed jump. The survey look draws the paths in one colour with place names and the
-// layers the buttons switch. With the live_maps setting on, the map's detail file, when it has one, draws
-// the survey look live over the sheet (maplive.js).
+// look is a dark sheet: the shipped one when the app has it, else drawn from the `maps` folder. It draws
+// the paths in one colour with place names and the layers the buttons switch. With the live_maps setting
+// on, the map's detail file, when it has one, draws the survey look live over the sheet (maplive.js).
 
-import { invoke, el, dur, esc, PALETTE, state, openmapMissing } from "../lib.js";
+import { invoke, el, dur, esc, PALETTE, state } from "../lib.js";
 import { mergeLabels, drawLabels, drawLayers, drawMark, LAYERS } from "./mapstyle.js";
 import { surveyArt, restyle } from "./mapart.js";
 import { aroundRect } from "../around.js";
@@ -17,17 +14,13 @@ import { dayKey, keyMs, shortDay } from "../dates.js";
 import { openLive, closeLive, paintLive, warmLive, liveGone } from "./maplive.js";
 import { createNeighbours } from "./mapneighbours.js";
 
-const OPENMAP_CREDIT = "Map art © Blizzard Entertainment, read from your OpenMap install";
 const SURVEY_CREDIT = "Terrain © Blizzard Entertainment. Drawn by Scarlet.";
 
-// Art by "<source>:<look>:<map id>", oldest first. One map is about 11 MB of GPU bitmap, so few are kept.
 const styled = new Map();
 const KEEP = 6;
 const loadsInFlight = new Map();
 let keyBeingDrawn = null;
 
-// Which art the map shows: `game` the zone art as OpenMap draws it, `survey` the dark sheet.
-const LOOK_KEY = "scarlet.mapLook";
 
 // Which layers the survey look draws, by LAYERS key.
 const LAYERS_KEY = "scarlet.mapLayers";
@@ -105,7 +98,7 @@ export async function render(body, sub) {
   // Ask first and clear after, so the page this one replaces is not emptied for a render that is
   // then stacked under another.
   const [status, walked, zone, moments] = await Promise.all([
-    invoke("map_art_status").catch(() => ({ art: "dark", installed: false })),
+    invoke("map_art_status").catch(() => ({ live: false })),
     invoke("map_list", { ch: state.ch }).catch(() => state.store?.maps ?? []),
     asked === null ? null : bestPlaces(asked),
     momentsOf(state.ch),
@@ -117,38 +110,15 @@ export async function render(body, sub) {
     body.appendChild(el("div", "empty", "No paths recorded yet"));
     return;
   }
-  const openmap = status.art === "openmap" && status.installed;
-  // Survey unless OpenMap is the art and installed, and then what the player last picked.
-  let look = "survey";
-  try { if (openmap && asked === null && localStorage.getItem(LOOK_KEY) === "game") look = "game"; } catch {}
 
   const wrap = el("div", "map-wrap");
   const side = el("div", "map-side");
   const canvas = el("canvas");
   canvas.id = "map-canvas";
   const stage = el("div", "map-stage");
-  const seg = el("div", "seg map-look");
-  seg.setAttribute("role", "group");
-  seg.setAttribute("aria-label", "Map art");
-  for (const [key, label] of openmap ? [["game", "Game map"], ["survey", "Survey"]] : []) {
-    const b = el("button", "", label);
-    b.type = "button";
-    b.dataset.look = key;
-    b.setAttribute("aria-pressed", String(look === key));
-    b.onclick = () => {
-      if (look === key) return;
-      look = key;
-      try { localStorage.setItem(LOOK_KEY, key); } catch {}
-      seg.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.look === key)));
-      toggles.hidden = look !== "survey";
-      load(); // the same map and view, the other art
-    };
-    seg.appendChild(b);
-  }
   const toggles = el("div", "map-layers");
   toggles.setAttribute("role", "group");
   toggles.setAttribute("aria-label", "Map layers");
-  toggles.hidden = look !== "survey";
   for (const [key, label] of LAYERS) {
     if (key === "pins" && !pinList.length) continue;
     const b = el("button", "", label);
@@ -178,7 +148,6 @@ export async function render(body, sub) {
     };
     toggles.appendChild(b);
   }
-  // One line over the art: where it comes from, or that OpenMap was chosen and is missing.
   const note = el("div", "map-credit");
   note.hidden = true;
   const bestNote = el("div", "map-best");
@@ -206,7 +175,7 @@ export async function render(body, sub) {
   replayBtn.type = "button";
   replayBtn.setAttribute("aria-pressed", String(replayOn));
   const tools = el("div", "map-tools");
-  tools.append(...(openmap ? [seg] : []), replayBtn);
+  tools.append(replayBtn);
   stage.append(canvas, note, bestNote, readout, zoomCtl, tools);
   const panes = el("div", "map-panes");
   panes.appendChild(stage);
@@ -267,19 +236,8 @@ export async function render(body, sub) {
   // its shape and a point (x, y) sits at (x, y * asp).
   let art = null;
 
-  // The art bytes of one source, or null when it has none for the map.
-  async function fetchArt(cmd, map, extra) {
-    const raw = await invoke(cmd, { map, ...extra });
-    return raw.byteLength ? raw : null;
-  }
-
-  // The game look is OpenMap's art as cut. The survey look is the shipped dark sheet when there
-  // is one, else a sheet drawn from the art at hand: OpenMap first when it is the chosen art, else
-  // the `maps` folder, then OpenMap. A map no source has keeps the plain canvas; if the restyle throws,
-  // the art is darkened instead. `source` names where the art came from. Loaded art is kept (a few,
-  // newest last) so going back is instant.
-  async function loadArt(map, want) {
-    const key = `${openmap ? "o" : "d"}:${want}:${map}`;
+  async function loadArt(map) {
+    const key = `d:${map}`;
     keyBeingDrawn = key;
     const hit = styled.get(key);
     if (hit) {
@@ -289,27 +247,15 @@ export async function render(body, sub) {
     }
     let pending = loadsInFlight.get(key);
     if (!pending) {
-      pending = drawArt(key, map, want).finally(() => loadsInFlight.delete(key));
+      pending = drawArt(key, map).finally(() => loadsInFlight.delete(key));
       loadsInFlight.set(key, pending);
     }
     return pending;
   }
 
-  async function drawArt(key, map, want) {
+  async function drawArt(key, map) {
     try {
-      if (want === "game") {
-        const raw = await fetchArt("map_image_openmap", map);
-        if (!raw) return null;
-        const bmp = await createImageBitmap(new Blob([raw]));
-        const img = document.createElement("canvas");
-        img.width = bmp.width;
-        img.height = bmp.height;
-        img.getContext("2d").drawImage(bmp, 0, 0);
-        const asp = bmp.height / bmp.width;
-        bmp.close();
-        return keep(key, { img: await createImageBitmap(img), asp, source: "openmap" });
-      }
-      const found = await surveyArt(map, openmap, { around: true });
+      const found = await surveyArt(map, { around: true });
       if (!found) return null;
       if (found.source === "dark") {
         const bmp = await createImageBitmap(new Blob([found.raw]));
@@ -348,14 +294,12 @@ export async function render(body, sub) {
   function setNote() {
     note.textContent = "";
     note.hidden = false;
-    if (art?.source === "openmap") note.textContent = OPENMAP_CREDIT;
-    else if (status.art === "openmap" && !status.installed) openmapMissing(note, status);
-    else if (art?.source === "dark") note.textContent = SURVEY_CREDIT;
+    if (art?.source === "dark") note.textContent = SURVEY_CREDIT;
     else note.hidden = true;
   }
 
   function setBestNote() {
-    bestNote.hidden = !(layersOn.best && best && look === "survey");
+    bestNote.hidden = !(layersOn.best && best);
     if (bestNote.hidden) return;
     const what = [best.tab, best.periodLabel, best.basis === "then" ? "prices at the time" : ""].filter(Boolean).join(", ");
     bestNote.textContent = best.total
@@ -369,20 +313,18 @@ export async function render(body, sub) {
     draw();
   }
 
-  // The map `view` is framed for. A load of that map keeps the view (the other look on it, or an
-  // update); a load of another map, or while the view is not set yet, frames the paths.
   let token = 0, viewMap = null;
   async function load() {
     const mine = ++token;
     const asking = Promise.all([
       invoke("map_data", { map: current, ch: state.ch }),
-      loadArt(current, look),
+      loadArt(current),
       invoke("map_layers", { map: current, ch: state.ch }).catch(() => null),
       invoke("map_labels", { map: current }).catch(() => []),
       layersOn.best ? bestPlaces(current) : null,
       replay?.prepare(),
     ]);
-    if (status.live && look === "survey") warmLive();
+    if (status.live) warmLive();
     const [got, found, extra, table, pins, showRoutes] = await asking;
     if (mine !== token || ac.signal.aborted) return;
     const before = art ? art.asp : 1;
@@ -391,7 +333,7 @@ export async function render(body, sub) {
     best = pins;
     setNote();
     setBestNote();
-    if (found && status.live && look === "survey") showLive(found);
+    if (found && status.live) showLive(found);
     const asp = art ? art.asp : 1;
     polys = got.map((p) => ({ ...p, day: p.start ? dayKey(p.start) : "", pts: p.pts.map(([x, y]) => [x, y * asp]) }));
     playDays = [...new Set(polys.map((p) => p.day).filter(Boolean))].sort();
@@ -404,7 +346,6 @@ export async function render(body, sub) {
     showSince();
     showRoutes?.();
     if (view && viewMap === current) {
-      // The view's y runs in the art's aspect, which the other look may not share.
       const k = asp / before;
       view = { x: view.x, y: view.y * k, w: view.w, h: view.h * k };
     } else fit();
@@ -477,7 +418,7 @@ export async function render(body, sub) {
     else delete canvas.dataset.live;
     if (nearby.length) canvas.dataset.neighbours = nearby.join(",");
     else delete canvas.dataset.neighbours;
-    if (!moving && status.live && look === "survey") art?.nb?.pump();
+    if (!moving && status.live) art?.nb?.pump();
     replay?.frame();
   }
 
@@ -494,7 +435,7 @@ export async function render(body, sub) {
         const a = aroundRect({ x: 0, y: 0, width: 100, height: 100 * art.asp });
         c.drawImage(art.around, X(a.x), Y(a.y), X(a.x + a.width) - X(a.x), Y(a.y + a.height) - Y(a.y));
       }
-      nearby = art.nb && art.live && look === "survey" && status.live ? art.nb.paint(c, X, Y, W, H) : [];
+      nearby = art.nb && art.live && status.live ? art.nb.paint(c, X, Y, W, H) : [];
       if (nearby.length) {
         c.save();
         c.beginPath();
@@ -503,7 +444,7 @@ export async function render(body, sub) {
       }
       c.drawImage(art.img, X(0), Y(0), X(100) - X(0), Y(100 * art.asp) - Y(0));
       if (nearby.length) c.restore();
-      if (art.live && look === "survey" && status.live) {
+      if (art.live && status.live) {
         try {
           if (paintLive(c, art.live, X(0), Y(0), X(100), Y(100 * art.asp))) {
             drawn = "live";
@@ -523,7 +464,7 @@ export async function render(body, sub) {
         }
       }
     }
-    if (look === "survey" && art) {
+    if (art) {
       // Marks and lettering are in CSS pixels, so they keep their size at every zoom; the
       // recorded unit is map coordinates times 10000.
       const k = devicePixelRatio, cw = W / k, ch = H / k;
@@ -568,7 +509,7 @@ export async function render(body, sub) {
   let popOf = null;
 
   function pinAt(e) {
-    if (!layersOn.pins || look !== "survey" || !art || !view) return null;
+    if (!layersOn.pins || !art || !view) return null;
     const r = canvas.getBoundingClientRect();
     const mx = e.clientX - r.left, my = e.clientY - r.top;
     let hit = null, near = 12;

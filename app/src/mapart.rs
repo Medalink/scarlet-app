@@ -1,26 +1,17 @@
-//! Where the Map view's art comes from: Scarlet's own dark sheets, or the player's OpenMap addon.
+//! Where the Map view's art comes from: Scarlet's own dark sheets and map detail files.
 
-use crate::commands::state;
+use crate::commands::{blocking, state};
 use crate::mapdetail;
-use crate::openmap::{self, Install};
+use crate::openmap;
 use crate::settings;
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// OpenMap's page, the one address `open_openmap_page` opens.
 const OPENMAP_URL: &str = "https://github.com/openmap-world/openmap";
 
 #[derive(Serialize)]
 pub struct ArtStatus {
-    /// "dark" or "openmap": the setting.
-    art: String,
-    /// OpenMap's files were found in the WoW folder from Settings.
-    installed: bool,
-    /// When not: "no-wow" (no WoW folder), "no-forever" (no `_forever_` in it), "no-addon" (no
-    /// OpenMap in its AddOns), "broken-addon" (OpenMap there without its map files).
-    reason: Option<&'static str>,
-    version: Option<String>,
-    wow: String,
     /// The `live_maps` setting: draw the Survey look live from a map's detail file.
     live: bool,
 }
@@ -32,15 +23,7 @@ pub fn map_art_status(app: AppHandle) -> ArtStatus {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    let found = Install::probe(&s.wow);
-    ArtStatus {
-        art: s.map_art,
-        installed: found.is_ok(),
-        reason: found.as_ref().err().copied(),
-        version: found.ok().map(|i| i.version),
-        wow: s.wow.display().to_string(),
-        live: s.live_maps,
-    }
+    ArtStatus { live: s.live_maps }
 }
 
 /// Turn "Download map detail for sharper maps" on or off; the Map view reads it the next time it is drawn.
@@ -57,46 +40,6 @@ pub fn set_live_maps(app: AppHandle, on: bool) -> Result<bool, String> {
         },
     )?;
     Ok(on)
-}
-
-#[tauri::command(async)]
-pub fn set_map_art(app: AppHandle, art: String) -> Result<String, String> {
-    if art != "dark" && art != "openmap" {
-        return Err("Map art is dark or openmap.".into());
-    }
-    settings::update(|c| c.map_art = art.clone())?;
-    state(&app)
-        .settings
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .map_art = art.clone();
-    Ok(art)
-}
-
-/// One map's picture cut out of the OpenMap install, as WebP; empty when OpenMap is not installed or
-/// does not have the map. With `land` the art outside the zone's own land is faded (the source of a
-/// dark sheet); without it the art is as OpenMap draws it. The first cut of a map takes about a tenth of a second and is cached.
-#[tauri::command]
-pub async fn map_image_openmap(
-    app: AppHandle,
-    map: u32,
-    land: Option<bool>,
-) -> tauri::ipc::Response {
-    let (wow, data) = {
-        let s = state(&app)
-            .settings
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        (s.wow.clone(), s.data.clone())
-    };
-    // Finding the install reads files too, so it runs on the blocking thread with the cut.
-    let bytes = tauri::async_runtime::spawn_blocking(move || {
-        Install::find(&wow).and_then(|i| openmap::image(&i, &data, map, land.unwrap_or(false)))
-    })
-    .await
-    .ok()
-    .flatten();
-    tauri::ipc::Response::new(bytes.unwrap_or_default())
 }
 
 /// The maps the app's `dark` resource folder has a sheet for.
@@ -152,6 +95,96 @@ pub async fn map_detail(app: AppHandle, map: u32) -> tauri::ipc::Response {
     .ok()
     .flatten();
     tauri::ipc::Response::new(bytes.unwrap_or_default())
+}
+
+fn detail_paths(app: &AppHandle) -> mapdetail::Paths {
+    let (data, live) = {
+        let s = state(app)
+            .settings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        (s.data.clone(), s.live_maps)
+    };
+    mapdetail::Paths {
+        folder: data.parent().unwrap_or(&data).join("map-detail"),
+        resources: app.path().resource_dir().ok(),
+        data,
+        live,
+    }
+}
+
+/// The folder `map_detail` files are cached in, beside the data folder.
+pub fn detail_folder(app: &AppHandle) -> std::path::PathBuf {
+    detail_paths(app).folder
+}
+
+async fn on_paths<T: Send + 'static>(
+    app: &AppHandle,
+    f: impl FnOnce(&mapdetail::Paths) -> T + Send + 'static,
+) -> T {
+    let paths = detail_paths(app);
+    blocking(move || f(&paths)).await
+}
+
+/// What Settings > Map shows. With `live_maps` off and `force_refresh` unset it makes no request and writes nothing.
+#[tauri::command]
+pub async fn map_data_status(
+    app: AppHandle,
+    force_refresh: Option<bool>,
+) -> mapdetail::MapDataInventory {
+    on_paths(&app, move |p| {
+        mapdetail::inventory(p, force_refresh.unwrap_or(false))
+    })
+    .await
+}
+
+/// Downloads every zone's detail the website lists and the PC lacks (and updates those with a newer file); with
+/// `only_stale` only the updates. Returns at once; `map-detail-progress` carries the progress and
+/// `map-detail-changed` the end. A second call while one runs does nothing.
+#[tauri::command]
+pub async fn download_all_map_detail(
+    app: AppHandle,
+    only_stale: Option<bool>,
+) -> Result<(), String> {
+    let Some(guard) = mapdetail::begin_bulk() else {
+        return Ok(());
+    };
+    let paths = detail_paths(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let summary = mapdetail::run_bulk(guard, &paths, only_stale.unwrap_or(false), |state| {
+            let _ = app.emit("map-detail-progress", state);
+        });
+        let _ = app.emit("map-detail-changed", &summary);
+    });
+    Ok(())
+}
+
+/// Downloads or updates one zone's detail file.
+#[tauri::command]
+pub async fn download_map_detail(
+    app: AppHandle,
+    map: u32,
+) -> Result<mapdetail::MapDataInventory, String> {
+    on_paths(&app, move |p| mapdetail::download_one(p, map)).await
+}
+
+#[tauri::command]
+pub fn cancel_map_detail_download() {
+    mapdetail::cancel_bulk();
+}
+
+/// Deletes the downloaded detail files; the website's list and hand-placed files stay.
+#[tauri::command]
+pub async fn clear_map_detail_cache(app: AppHandle) -> Result<mapdetail::MapDataInventory, String> {
+    on_paths(&app, mapdetail::clear_cache).await
+}
+
+/// Deletes OpenMap's old world-map image cache from the data folder.
+#[tauri::command]
+pub async fn remove_legacy_openmap_cache(
+    app: AppHandle,
+) -> Result<mapdetail::MapDataInventory, String> {
+    on_paths(&app, mapdetail::remove_legacy).await
 }
 
 const CONTINENT_MAP_MIN_SQUARE_YARDS: f64 = 100e6;
@@ -244,34 +277,4 @@ pub fn open_openmap_page() -> Result<(), String> {
     } else {
         Err(format!("Windows could not open the page (code {rc})."))
     }
-}
-
-/// `scarlet-app --openmap-cut <folder> [--plain]`: cuts every map out of the OpenMap install in Settings
-/// into the folder, with no window, and writes `cut.log` there (the build has no console). The pictures
-/// are the sources of the dark sheets, with the art outside each zone's land faded; `--plain` keeps the
-/// art as OpenMap draws it (the Game map look). For measuring a full cache and for tools that want the
-/// pictures as files.
-pub fn cut_to(dir: &std::path::Path, land: bool) {
-    let log = dir.join("cut.log");
-    let _ = std::fs::create_dir_all(dir);
-    let s = settings::load();
-    let Some(inst) = Install::find(&s.wow) else {
-        let _ = std::fs::write(log, format!("no OpenMap in {}\n", s.wow.display()));
-        return;
-    };
-    let t = std::time::Instant::now();
-    let (mut maps, mut bytes) = (0u32, 0usize);
-    let r = openmap::build_all(&inst, dir, land, |_, n| {
-        maps += 1;
-        bytes += n;
-    });
-    let note = match r {
-        Ok(()) => format!(
-            "OpenMap {} cut {maps} maps, {bytes} bytes, {:.2} s\n",
-            inst.version,
-            t.elapsed().as_secs_f64()
-        ),
-        Err(e) => format!("cut failed after {maps} maps: {e}\n"),
-    };
-    let _ = std::fs::write(log, note);
 }

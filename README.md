@@ -85,28 +85,18 @@ are not checked; the repo has no npm packages.
 
 ## Map art
 
-Settings has a Map art choice. Scarlet dark, the default, shows the Survey look only. OpenMap adds the
-Game map look, read from the player's own copy of the OpenMap addon
-(https://github.com/openmap-world/openmap) in `<WoW folder>\_forever_\Interface\AddOns\OpenMap`.
-Nothing of OpenMap's is copied into this repository or written back to its folder.
-
 The Survey look's base sheets ship with the app: `app/maps-dark/` holds 55 sheets (zones, continents, the
 world and the six capital cities), drawn from the game's terrain heights, each with an `-around` sheet of the land beyond it (`app/maps-dark/README.md`), and carried as `dark\` beside the exe by the installer, the release build and a
-plain `cargo build --release`. A map the pack lacks is drawn from the `maps` folder in the data folder, then
-from OpenMap's art.
+plain `cargo build --release`. A map the pack lacks is drawn from the `maps` folder in the data folder.
 
-OpenMap bakes every zone's art into 512 px world tiles (`Data\Forever\ZoneArt.lua` lists them,
-`Media\Textures\Forever\MapZones\<i>_<j>.blp` holds them). The app decodes the BLP files (DXT) and cuts
-one WebP per map into `<data folder>\openmap\<OpenMap version>-<cut version>`, the first time a map
-is opened. Where each map lies on the world comes from the client's own map tables, kept in
+With "Download map detail for sharper maps" on in Settings, the Survey look is drawn live from a map's detail file.
+Where each map lies on the world comes from the client's own map tables, kept in
 `app/src/openmap_maps.json` and made by:
 
 ```
 node tools/openmap-maps.mjs <tables dir>
 ```
 
-Cities have no art in the tiles, so they have no Game map look. `scarlet-app.exe --openmap-cut <folder>`
-cuts every map into a folder with no window and writes `cut.log` there.
 
 ## Dungeons
 
