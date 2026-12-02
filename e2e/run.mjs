@@ -3239,6 +3239,64 @@ const CHECKS = [
   },
   {
     lane: "app",
+    name: "the Map view's trail slider starts at full history, hides the oldest play days a step at a time and draws the whole trail again at its right end",
+    async run(ctx) {
+      const s = ctx.site.sheets;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeSheets(s.wow, s.out);
+      expectEqual("exporting the sheets fixture", exportSite(ctx, s).code, 0);
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        await selectCharacter(app, SHEETS.name);
+        await app.evaluate(`location.hash = "map"`);
+        await app.until(`[...document.querySelectorAll("#body .map-item")].some((b) => b.textContent.includes("Elwynn Forest"))`, "the Map lists Elwynn Forest", 15000);
+        await app.evaluate(`[...document.querySelectorAll("#body .map-item")].find((b) => b.textContent.includes("Elwynn Forest")).click()`);
+        await app.until(`document.querySelector("#body .map-history input")?.max === "3"`, "the Map's trail slider steps through the four days Elwynn Forest was walked on", 15000);
+        const slider = `(() => {
+          const box = document.querySelector("#body .map-history");
+          const range = box.querySelector("input");
+          return { max: range.max, value: range.value, disabled: range.disabled, label: box.querySelector("output").value, spoken: range.getAttribute("aria-valuetext") };
+        })()`;
+        const scarlet = `(async () => {
+          await new Promise((r) => setTimeout(r, 400));
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const c = document.querySelector("#map-canvas");
+          const px = c.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data;
+          let n = 0;
+          for (let i = 0; i < px.length; i += 4) if (px[i] - Math.max(px[i + 1], px[i + 2]) > 50) n++;
+          return n;
+        })()`;
+        const slide = (value) => app.evaluate(`(() => {
+          const range = document.querySelector("#body .map-history input");
+          range.value = "${value}";
+          range.dispatchEvent(new Event("input", { bubbles: true }));
+        })()`);
+        expectEqual("the trail slider as the Map opens", await app.evaluate(slider), { max: "3", value: "3", disabled: false, label: "Full history", spoken: "Full history" });
+        for (let i = 0; i < 3; i++) await app.evaluate(scarlet);
+        await app.evaluate(`document.querySelector('#body .map-zoom button[aria-label="Reset zoom"]').click()`);
+        const full = await app.evaluate(scarlet);
+        await app.screenshot(path.join(ctx.dir, "map-trail-full.png"));
+        await slide(0);
+        const newest = await app.evaluate(slider);
+        expectMatch("the trail slider's label at its left end", newest.label, /^Since [A-Z][a-z]{2} \d{1,2}( \d{4})?$/);
+        expectEqual("the trail slider's spoken value at its left end", newest.spoken, newest.label);
+        const trimmed = await app.evaluate(scarlet);
+        await app.screenshot(path.join(ctx.dir, "map-trail-newest.png"));
+        await slide(3);
+        expectEqual("the trail slider's label back at its right end", (await app.evaluate(slider)).label, "Full history");
+        const back = await app.evaluate(scarlet);
+        if (!(trimmed < full * 0.8)) throw mismatch("scarlet trail pixels with only the newest play day", `under 80% of the ${full} of the whole trail`, String(trimmed));
+        if (Math.abs(back - full) > full * 0.02) throw mismatch("scarlet trail pixels back at full history", `within 2% of the ${full} it opened with`, String(back));
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
     name: "a route card draws its map's art and the land around it in proportion for a long route, a short one, one in a corner, one as tall as its map, a square map, a city inside a building and a map with art in the maps folder only, and every card of the Sessions list fills its box with art",
     async run(ctx) {
       const s = ctx.site.sheets;

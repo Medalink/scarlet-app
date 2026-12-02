@@ -13,6 +13,7 @@ import { aroundRect } from "../around.js";
 import { placesScope } from "./professions.js";
 import { createReplay } from "./replay.js";
 import { momentsOf, momentCard, lightbox } from "../shots.js";
+import { dayKey, keyMs, shortDay } from "../dates.js";
 import { openLive, closeLive, paintLive, warmLive, liveGone } from "./maplive.js";
 import { createNeighbours } from "./mapneighbours.js";
 
@@ -211,8 +212,19 @@ export async function render(body, sub) {
   panes.appendChild(stage);
   const replayHost = el("div", "rp-host");
   replayHost.hidden = !replayOn;
+  const history = el("div", "map-history");
+  const historyLabel = el("label", "", "Trail");
+  const historyRange = el("input");
+  historyRange.type = "range";
+  historyRange.id = historyLabel.htmlFor = "map-history";
+  historyRange.min = historyRange.max = historyRange.value = "0";
+  historyRange.disabled = true;
+  const historyOut = el("output");
+  historyOut.htmlFor = "map-history";
+  historyOut.value = "Full history";
+  history.append(historyLabel, historyRange, historyOut);
   const main = el("div", "map-main");
-  main.append(toggles, panes, replayHost);
+  main.append(toggles, history, panes, replayHost);
   wrap.append(side, main);
   body.appendChild(wrap);
 
@@ -237,13 +249,14 @@ export async function render(body, sub) {
       item.classList.add("active");
       item.setAttribute("aria-current", "true");
       view = null;
+      since = null;
       load();
     };
     side.appendChild(item);
   }
 
   const ctx = canvas.getContext("2d");
-  let polys = [];
+  let polys = [], shown = [], playDays = [], since = null;
   let replay = null;
   // The survey look's data for the map: the walked lines in the recorded unit (map coordinates
   // times 10000), the other layers, and the place names merged from the client's table and the
@@ -380,13 +393,15 @@ export async function render(body, sub) {
     setBestNote();
     if (found && status.live && look === "survey") showLive(found);
     const asp = art ? art.asp : 1;
-    polys = got.map((p) => ({ ...p, pts: p.pts.map(([x, y]) => [x, y * asp]) }));
-    walks = polys.filter((p) => !p.dash && p.pts.length > 1).map((p) => p.pts.map(([x, y]) => [x * 100, (y / asp) * 100]));
+    polys = got.map((p) => ({ ...p, day: p.start ? dayKey(p.start) : "", pts: p.pts.map(([x, y]) => [x, y * asp]) }));
+    playDays = [...new Set(polys.map((p) => p.day).filter(Boolean))].sort();
+    if (since !== null && !playDays.includes(since)) since = null;
     layers = extra || {};
     names = mergeLabels(table, layers.places, layers.found);
     // Session index -> colour, stable across maps.
     const ids = [...new Set(polys.map((p) => p.session))];
     for (const p of polys) p.color = PALETTE[Math.max(0, ids.indexOf(p.session)) % PALETTE.length];
+    showSince();
     showRoutes?.();
     if (view && viewMap === current) {
       // The view's y runs in the art's aspect, which the other look may not share.
@@ -396,6 +411,25 @@ export async function render(body, sub) {
     viewMap = current;
     draw();
   }
+
+  function showSince() {
+    shown = since === null ? polys : polys.filter((p) => p.day >= since);
+    const asp = art ? art.asp : 1;
+    walks = shown.filter((p) => !p.dash && p.pts.length > 1).map((p) => p.pts.map(([x, y]) => [x * 100, (y / asp) * 100]));
+    const last = playDays.length - 1;
+    historyRange.disabled = last < 1 || replayOn;
+    historyRange.max = String(last);
+    historyRange.value = String(since === null ? last : last - playDays.indexOf(since));
+    historyOut.value = since === null ? "Full history" : `Since ${shortDay(keyMs(since))}`;
+    historyRange.setAttribute("aria-valuetext", historyOut.value);
+  }
+
+  historyRange.oninput = () => {
+    const back = Number(historyRange.value), last = playDays.length - 1;
+    since = back >= last ? null : playDays[last - back];
+    showSince();
+    schedule(true);
+  };
 
   function fit() {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -505,7 +539,7 @@ export async function render(body, sub) {
     if (bare) return drawn;
     c.lineWidth = 2 * devicePixelRatio;
     c.lineCap = "round";
-    for (const p of polys) {
+    for (const p of shown) {
       if (p.pts.length < 2) continue;
       // A teleport is a dashed jump between its two points.
       c.setLineDash(p.dash ? [8 * devicePixelRatio, 6 * devicePixelRatio] : []);
@@ -650,6 +684,7 @@ export async function render(body, sub) {
     replayMap = current;
     replayBtn.setAttribute("aria-pressed", String(replayOn));
     replayHost.hidden = !replayOn;
+    historyRange.disabled = playDays.length < 2 || replayOn;
     if (replayOn) {
       replay = startReplay();
       (await replay.prepare())?.();

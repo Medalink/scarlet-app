@@ -723,6 +723,10 @@ ul, ol { list-style: none; }
 .map-zoom button:hover { color: var(--fg); background: rgba(255, 255, 255, 0.06); }
 .map-layers { display: flex; flex-wrap: wrap; gap: 6px; flex: none; }
 .map-layers[hidden] { display: none; }
+.map-history { display: flex; align-items: center; gap: 10px; flex: none; font-size: 13px; color: var(--muted); }
+.map-history input { flex: 1; max-width: 420px; padding: 0; accent-color: var(--accent); background: none; border: 0; }
+.map-history output { min-width: 120px; color: var(--text); font-variant-numeric: tabular-nums; }
+.map-history input:disabled + output { color: var(--muted); }
 .map-layers button { display: inline-flex; align-items: center; gap: 6px; font: 500 13px/1 var(--body); color: var(--muted); background: transparent; border: 1px solid var(--line2); border-radius: 3px; padding: 7px 10px; cursor: pointer; opacity: 0.72; }
 .map-layers button:hover { color: var(--fg); }
 .map-layers button[aria-pressed="true"] { color: var(--fg); border-color: rgba(240, 241, 243, 0.45); background: rgba(240, 241, 243, 0.14); opacity: 1; }

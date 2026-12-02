@@ -938,9 +938,11 @@ pub async fn session_extras(
     .await
 }
 
+/// One line of the Map view. `start` is when its session began (ms), 0 for a line of no session.
 #[derive(Serialize)]
 pub struct Poly {
     session: u32,
+    start: i64,
     pts: Vec<(f32, f32)>,
     dash: bool,
 }
@@ -962,6 +964,7 @@ pub fn map_data(app: AppHandle, map: u32, ch: Option<String>) -> Vec<Poly> {
             })
             .map(|pl| Poly {
                 session: pl.session,
+                start: st.sessions.get(pl.session as usize).map_or(0, |s| s.start),
                 pts: downsample(&pl.pts, 2000),
                 dash: pl.dash,
             })
