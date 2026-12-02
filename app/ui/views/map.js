@@ -22,6 +22,8 @@ const SURVEY_CREDIT = "Terrain © Blizzard Entertainment. Drawn by Scarlet.";
 // Art by "<source>:<look>:<map id>", oldest first. One map is about 11 MB of GPU bitmap, so few are kept.
 const styled = new Map();
 const KEEP = 6;
+const loadsInFlight = new Map();
+let keyBeingDrawn = null;
 
 // Which art the map shows: `game` the zone art as OpenMap draws it, `survey` the dark sheet.
 const LOOK_KEY = "scarlet.mapLook";
@@ -265,12 +267,22 @@ export async function render(body, sub) {
   // newest last) so going back is instant.
   async function loadArt(map, want) {
     const key = `${openmap ? "o" : "d"}:${want}:${map}`;
+    keyBeingDrawn = key;
     const hit = styled.get(key);
     if (hit) {
       styled.delete(key);
       styled.set(key, hit);
       return hit;
     }
+    let pending = loadsInFlight.get(key);
+    if (!pending) {
+      pending = drawArt(key, map, want).finally(() => loadsInFlight.delete(key));
+      loadsInFlight.set(key, pending);
+    }
+    return pending;
+  }
+
+  async function drawArt(key, map, want) {
     try {
       if (want === "game") {
         const raw = await fetchArt("map_image_openmap", map);
@@ -301,8 +313,9 @@ export async function render(body, sub) {
 
   function keep(key, found) {
     styled.set(key, found);
-    while (styled.size > KEEP) {
-      const [old, gone] = styled.entries().next().value;
+    for (const [old, gone] of styled) {
+      if (styled.size <= KEEP) break;
+      if (gone === onScreen || old === keyBeingDrawn) continue;
       gone.img.close();
       gone.around?.close();
       gone.evicted = true;
