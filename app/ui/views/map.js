@@ -16,7 +16,8 @@ import { momentsOf, momentCard, lightbox } from "../shots.js";
 import { openLive, closeLive, paintLive, warmLive, liveGone } from "./maplive.js";
 import { createNeighbours } from "./mapneighbours.js";
 
-const CREDIT = "Map art © Blizzard Entertainment, read from your OpenMap install";
+const OPENMAP_CREDIT = "Map art © Blizzard Entertainment, read from your OpenMap install";
+const SURVEY_CREDIT = "Terrain © Blizzard Entertainment. Drawn by Scarlet.";
 
 // Art by "<source>:<look>:<map id>", oldest first. One map is about 11 MB of GPU bitmap, so few are kept.
 const styled = new Map();
@@ -318,12 +319,12 @@ export async function render(body, sub) {
     draw();
   }
 
-  // The credit while OpenMap's art shows; else, when OpenMap is the chosen art and not installed, that.
   function setNote() {
     note.textContent = "";
     note.hidden = false;
-    if (art?.source === "openmap") note.textContent = CREDIT;
+    if (art?.source === "openmap") note.textContent = OPENMAP_CREDIT;
     else if (status.art === "openmap" && !status.installed) openmapMissing(note, status);
+    else if (art?.source === "dark") note.textContent = SURVEY_CREDIT;
     else note.hidden = true;
   }
 
