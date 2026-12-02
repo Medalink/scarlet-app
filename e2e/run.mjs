@@ -1703,6 +1703,61 @@ const CHECKS = [
   },
   {
     lane: "cli",
+    name: "a combat log moved into a folder inside Logs under a prefixed name is read once under its own name, and one read before it moved is not read again",
+    run(ctx) {
+      const places = (s) => {
+        const payloads = path.join(s.out, COMBAT.name, "payloads");
+        return fs.readdirSync(payloads).filter((file) => file.startsWith("kp-")).flatMap((file) => readScl(path.join(payloads, file)).split("\n").slice(1).filter(Boolean));
+      };
+      const wanted = COMBAT_KILLS.filter((k) => k.place).map((k) => k.place);
+      const stores = [`${COMBAT_LOGS.advanced}.deaths`, `${COMBAT_LOGS.advanced}.fights`];
+      const move = (s) => {
+        const logs = path.join(s.wow, "_forever_", "Logs");
+        fs.mkdirSync(path.join(logs, "moved"), { recursive: true });
+        fs.renameSync(path.join(logs, COMBAT_LOGS.advanced), path.join(logs, "moved", `Archive-${COMBAT_LOGS.advanced}`));
+      };
+      const stamp = (s) => stores.map((file) => {
+        const at = path.join(s.out, "combatlogs", file);
+        return `${crypto.createHash("sha256").update(fs.readFileSync(at)).digest("hex")} ${fs.statSync(at).mtimeMs}`;
+      });
+
+      const moved = site(path.join(ctx.dir, "combatmoved"));
+      writeCombat(moved.wow);
+      writeCombatLog(moved.wow, "all");
+      move(moved);
+      expectEqual("exit code of the export of a moved log", exportSite(ctx, moved).code, 0);
+      expectEqual("kill places read from the moved log", places(moved), wanted);
+      expectEqual("the stores of the moved log, named as in Logs", fs.readdirSync(path.join(moved.out, "combatlogs")).sort(), stores);
+      const first = stamp(moved);
+      expectEqual("exit code of the export with nothing new", exportSite(ctx, moved).code, 0);
+      expectEqual("the stores of the moved log after an export with nothing new, by hash and time", stamp(moved), first);
+
+      const later = site(path.join(ctx.dir, "combatmovedlater"));
+      writeCombat(later.wow);
+      writeCombatLog(later.wow, "all");
+      expectEqual("exit code of the export of the log in Logs", exportSite(ctx, later).code, 0);
+      const read = stamp(later);
+      move(later);
+      expectEqual("exit code of the export after the log moved", exportSite(ctx, later).code, 0);
+      expectEqual("the stores of a log read before it moved, by hash and time", stamp(later), read);
+      expectEqual("kill places after the log moved", places(later), wanted);
+
+      const copied = site(path.join(ctx.dir, "combatmovedcopied"));
+      writeCombat(copied.wow);
+      writeCombatLog(copied.wow, "first");
+      expectEqual("exit code of the export of half a log", exportSite(ctx, copied).code, 0);
+      const half = places(copied).length;
+      expectEqual(`kill places from half a log (${half}) are some and not all (${wanted.length})`, half > 0 && half < wanted.length, true);
+      const logs = path.join(copied.wow, "_forever_", "Logs");
+      fs.writeFileSync(path.join(copied.out, "combatlogs", `${COMBAT_LOGS.advanced}.zst`), zlib.zstdCompressSync(fs.readFileSync(path.join(logs, COMBAT_LOGS.advanced))));
+      writeCombatLog(copied.wow, "rest");
+      move(copied);
+      expectEqual("exit code of the export after the whole log moved", exportSite(ctx, copied).code, 0);
+      expectEqual("kill places from a moved log whose copy holds only its first half", places(copied), wanted);
+    },
+  },
+  {
+    lane: "cli",
     name: "a combat log read halfway and then deleted is finished from its kept .zst copy, once",
     run(ctx) {
       const s = site(path.join(ctx.dir, "combathalfcopy"));

@@ -134,7 +134,8 @@ shows its Map tab without OpenMap; any other still asks for it.
 ### Kill places from the combat log
 
 Every export reads the creature deaths in the game folder's `Logs/WoWCombatLog-*.txt` (the advanced combat log, which
-carries each creature's position). A death counts when the creature is a hostile or neutral NPC (flags `0xa48` or
+carries each creature's position), and in the logs another program moved into a folder inside `Logs` under a prefixed
+name (`Logs/<folder>/<prefix>WoWCombatLog-*.txt`). A moved log keeps its name from `Logs`, so its reading carries on where it stopped. A death counts when the creature is a hostile or neutral NPC (flags `0xa48` or
 `0xa28`) inside an instance (map id above 1); its place is the last position the log gave that creature before it died.
 Totems and pets are not kills. The same scan reads every fight and every player (see the fight lines below), and keeps
 one player position: the last one a player had before dying, on that player's `FD` line. A log without positions, an

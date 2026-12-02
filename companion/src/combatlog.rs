@@ -9,7 +9,9 @@
 //! log is read on from where its stores stopped, a log that has not changed is not opened, and both stores stay
 //! after the game's own log is deleted. The last fight of a log is final once the log stopped growing for the settle time.
 //! A log whose `.txt` is gone but whose `.zst` copy (`export::logs_all`) is kept is read from the copy once,
-//! from where the reading of the `.txt` stopped.
+//! from where the reading of the `.txt` stopped. A log another program moved into a folder inside `Logs` under a
+//! prefixed name (`<folder>/<prefix>WoWCombatLog-*.txt`) keeps the name it had in `Logs` and is read before its
+//! `.zst` copy, so its stores carry on from where the log or the copy was read.
 
 use crate::export::write_atomic;
 use crate::fights;
@@ -34,6 +36,7 @@ pub struct Death {
 }
 
 const DIR: &str = "combatlogs";
+const LOG_PREFIX: &str = "WoWCombatLog";
 const STORE_EXT: &str = "deaths";
 const FIGHTS_EXT: &str = "fights";
 const SETTLE_SECS: u64 = 120;
@@ -242,31 +245,54 @@ fn load_record(out: &Path, name: &str) -> Option<Record> {
     Record::parse(&fs::read_to_string(store_path(out, name)).ok()?)
 }
 
+fn push_log(found: &mut Vec<Source>, names: &mut HashSet<String>, name: &str, path: PathBuf) {
+    let meta = fs::metadata(&path).ok();
+    let len = meta.as_ref().map_or(0, |m| m.len());
+    if len > 0 && names.insert(name.to_string()) {
+        let quiet_since = quiet_since(&path, len, meta.and_then(|m| m.modified().ok()));
+        found.push(Source::Log {
+            name: name.to_string(),
+            path,
+            len,
+            quiet_since,
+        });
+    }
+}
+
+fn is_txt(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()) == Some("txt")
+}
+
 fn sources(wows: &[PathBuf], out: &Path) -> Vec<Source> {
     let mut found = Vec::new();
     let mut names: HashSet<String> = HashSet::new();
+    let mut folders = Vec::new();
     for wow in wows {
         let dir = crate::gamedir::game_dir(wow).join("Logs");
         for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                folders.push(path);
+                continue;
+            }
             let Some(name) = path.file_name().and_then(|n| n.to_str()).map(String::from) else {
                 continue;
             };
-            if !name.starts_with("WoWCombatLog")
-                || path.extension().and_then(|e| e.to_str()) != Some("txt")
-            {
-                continue;
+            if name.starts_with(LOG_PREFIX) && is_txt(&path) {
+                push_log(&mut found, &mut names, &name, path);
             }
-            let meta = fs::metadata(&path).ok();
-            let len = meta.as_ref().map_or(0, |m| m.len());
-            if len > 0 && names.insert(name.clone()) {
-                let quiet_since = quiet_since(&path, len, meta.and_then(|m| m.modified().ok()));
-                found.push(Source::Log {
-                    name,
-                    path,
-                    len,
-                    quiet_since,
-                });
+        }
+    }
+    for folder in folders {
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let Some(file) = path.file_name().and_then(|n| n.to_str()).map(String::from) else {
+                continue;
+            };
+            if let Some(at) = file.find(LOG_PREFIX)
+                && is_txt(&path)
+            {
+                push_log(&mut found, &mut names, &file[at..], path);
             }
         }
     }
@@ -276,7 +302,7 @@ fn sources(wows: &[PathBuf], out: &Path) -> Vec<Source> {
             continue;
         };
         if let Some(name) = file.strip_suffix(".zst")
-            && name.starts_with("WoWCombatLog")
+            && name.starts_with(LOG_PREFIX)
             && !names.contains(name)
         {
             let len = entry.metadata().map_or(0, |m| m.len());
