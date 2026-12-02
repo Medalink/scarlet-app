@@ -42,7 +42,7 @@ pub fn derive(events: &[Event], deaths: &[Death]) -> Vec<Event> {
                     continue;
                 };
                 let named = match ev.fields.first().map(String::as_str) {
-                    Some(UNNAMED_CREATURE) => None,
+                    Some(UNNAMED_CREATURE | "") => None,
                     Some(id) => match id.parse::<i64>() {
                         Ok(npc) => Some(npc),
                         Err(_) => continue,

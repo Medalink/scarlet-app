@@ -4098,6 +4098,10 @@ const CHECKS = [
         expectEqual("the creatures the Creature menu offers, by the names of the client's cache", named.options, ["All creatures", ...listed].sort());
         expectEqual("the creature chips under the map", named.chips, spots.map((p) => `${p.name} ${p.kills}`).sort());
         expectEqual("the chips and kill places when one creature is picked", named.filtered, { chips: [`${COMBAT_SPOTS.rust.name} 1`], hits: [`${COMBAT_SPOTS.rust.name}|1 kill here`, ...pinnedOn(frames[0].key).map((p) => `${p.name}|${kills(p)}`)].sort() });
+        await open(app, "dungeons", new RegExp(COMBAT_SPOTS.slime.name), null, `dungeons/${GNOMEREGAN}/creatures`);
+        const rows = await app.evaluate(`[...document.querySelectorAll(".dg-creature:not(.dg-heads)")].map((r) => r.querySelector(".dg-cname").textContent + " " + r.querySelector("b").textContent).sort()`);
+        expectEqual("the creatures tab names every hidden kill the combat log placed, each counted once", rows, spots.map((p) => `${p.name} ${p.kills}`).sort());
+        await app.screenshot(path.join(ctx.dir, "dungeons-combat-creatures.png"));
         expectEqual("exceptions, console errors and failed requests", app.problems, []);
       } finally {
         if ((await app.close()) === 3) ctx.breach = true;

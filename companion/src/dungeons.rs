@@ -13,6 +13,7 @@ const PLACE_MERGE_RADIUS_TENTH_YARDS: i64 = 20;
 const WORLD_EDGE_TENTH_YARDS: i64 = 1_000_000;
 const MAX_KILL_PLACES_PER_DUNGEON: usize = 4000;
 const MAX_SEEN_KEYS: usize = 2000;
+const KP_AFTER_K_MS: i64 = 1;
 
 #[derive(Serialize, Default, Clone, Debug)]
 pub struct DungeonBook {
@@ -135,6 +136,8 @@ struct Acc {
     corpse_looted: BTreeMap<i64, u64>,
     pending_boss_units: HashMap<String, i64>,
     secret_kills: i64,
+    recent_kills: VecDeque<(i64, Option<String>)>,
+    placed_unkeyed: HashMap<String, i64>,
     plain_keys: VecDeque<String>,
     recovered_keys: VecDeque<String>,
     deaths: i64,
@@ -189,6 +192,19 @@ impl Acc {
 
     fn run(&mut self) -> Option<&mut Run> {
         self.runs.last_mut()
+    }
+
+    fn note_kill(&mut self, ms: i64, npc: Option<&str>) {
+        self.recent_kills.retain(|(t, _)| ms - t <= KP_AFTER_K_MS);
+        self.recent_kills.push_back((ms, npc.map(str::to_string)));
+    }
+
+    fn take_recent_kill(&mut self, ms: i64, npc: Option<&str>) -> bool {
+        let found = self
+            .recent_kills
+            .iter()
+            .position(|(t, n)| ms - t == KP_AFTER_K_MS && n.as_deref() == npc);
+        found.is_some_and(|at| self.recent_kills.remove(at).is_some())
     }
 }
 
@@ -425,7 +441,7 @@ impl Reader<'_> {
                 }
             }
             "K" => self.kill(ms, f),
-            "KP" => self.place(f),
+            "KP" => self.place(ms, f),
             "E" => self.encounter(ms, f),
             "IX" => self.split.reset(),
             "B" => self.boss_killed(ms, f),
@@ -470,9 +486,10 @@ impl Reader<'_> {
         let Some(inst) = self.split.inside() else {
             return;
         };
-        if text(f, 0) == "?" {
+        if matches!(text(f, 0), "?" | "") {
             if let Some((_, a)) = self.current() {
                 a.secret_kills += 1;
+                a.note_kill(ms, None);
                 if let Some(run) = a.run() {
                     run.kills += 1;
                 }
@@ -483,6 +500,7 @@ impl Reader<'_> {
         self.book(inst).apply(ms, "K", f);
         if let Some((_, a)) = self.current() {
             Self::remember_key(&mut a.plain_keys, key);
+            a.note_kill(ms, Some(text(f, 0)));
             *a.creatures.entry(text(f, 0).to_string()).or_default() += 1;
             if let Some(run) = a.run() {
                 run.kills += 1;
@@ -504,7 +522,12 @@ impl Reader<'_> {
                 return;
             }
             Self::remember_key(&mut a.recovered_keys, key);
-            if a.secret_kills > 0 && !a.plain_keys.iter().any(|k| k == key) {
+            if a.plain_keys.iter().any(|k| k == key) {
+                false
+            } else if let Some(n) = a.placed_unkeyed.get_mut(npc).filter(|n| **n > 0) {
+                *n -= 1;
+                false
+            } else if a.secret_kills > 0 {
                 a.secret_kills -= 1;
                 *a.creatures.entry(npc.to_string()).or_default() += 1;
                 true
@@ -538,7 +561,7 @@ impl Reader<'_> {
         }
     }
 
-    fn place(&mut self, f: &[String]) {
+    fn place(&mut self, ms: i64, f: &[String]) {
         let (Some(map), Some(x), Some(y)) = (num(f, 1), num(f, 2), num(f, 3)) else {
             return;
         };
@@ -547,7 +570,24 @@ impl Reader<'_> {
         let Some((inst, a)) = self.current() else {
             return;
         };
-        if map != inst || x.abs() > WORLD_EDGE_TENTH_YARDS || y.abs() > WORLD_EDGE_TENTH_YARDS {
+        if map != inst {
+            return;
+        }
+        if !a.take_recent_kill(ms, Some(&npc))
+            && a.secret_kills > 0
+            && npc.parse::<i64>().is_ok_and(|n| n > 0)
+            && a.take_recent_kill(ms, None)
+        {
+            a.secret_kills -= 1;
+            *a.creatures.entry(npc.clone()).or_default() += 1;
+            *a.placed_unkeyed.entry(npc.clone()).or_default() += 1;
+            let kill = [npc.clone(), String::new(), String::new()];
+            self.book(inst).apply(ms - KP_AFTER_K_MS, "K", &kill);
+        }
+        let Some((_, a)) = self.current() else {
+            return;
+        };
+        if x.abs() > WORLD_EDGE_TENTH_YARDS || y.abs() > WORLD_EDGE_TENTH_YARDS {
             return;
         }
         let key = (
