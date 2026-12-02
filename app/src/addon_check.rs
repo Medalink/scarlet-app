@@ -4,7 +4,7 @@
 //! key (`addon-signed\<version>.json` in the config folder), never the `.scarlet-app.json` marker,
 //! which sits in the folder and changes with it.
 
-use crate::addon_sync::{self as sync, Class};
+use crate::addon_sync::{self as sync, Class, MAIN};
 use crate::commands::{state, with_store};
 use crate::settings;
 use crate::updater::{self, AddonOffer};
@@ -618,6 +618,67 @@ fn lua_errors_check(
     }
 }
 
+fn installed_interface(dir: &Path) -> Option<u64> {
+    let text = fs::read_to_string(dir.join(format!("{MAIN}.toc"))).ok()?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    sync::toc_value(text, "Interface")?
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
+}
+
+fn client_interface(app: &AppHandle) -> Option<u64> {
+    with_store(app, |st| {
+        let newest = st
+            .events
+            .iter()
+            .filter(|r| r.code == "S" && r.fields.get(9).is_some_and(|v| !v.is_empty()))
+            .max_by_key(|r| r.ms)?;
+        newest.fields[9]
+            .split(|c: char| !c.is_ascii_digit())
+            .next()?
+            .parse()
+            .ok()
+    })
+}
+
+fn interface_check(app: &AppHandle, dir: &Path) -> Check {
+    const NAME: &str = "Interface";
+    let installed = installed_interface(dir);
+    let client = client_interface(app);
+    let Some(client) = client else {
+        return check(
+            NAME,
+            Level::Off,
+            "Not compared: no recorded session yet",
+            Vec::new(),
+        );
+    };
+    let Some(installed) = installed else {
+        return check(
+            NAME,
+            Level::Off,
+            "Not compared: the TOC has no Interface line",
+            Vec::new(),
+        );
+    };
+    let text = format!("TOC {installed} against client {client}");
+    if installed == client {
+        return check(NAME, Level::Ok, text, Vec::new());
+    }
+    let (older, newer) = (installed.min(client), installed.max(client));
+    check(
+        NAME,
+        Level::Warn,
+        format!(
+            "{text}: {} is older",
+            if installed < client { "TOC" } else { "client" }
+        ),
+        vec![format!("{older} < {newer}")],
+    )
+}
+
 fn oldest_installed(app: &AppHandle) -> Option<String> {
     let folders = state(app)
         .settings
@@ -672,6 +733,7 @@ pub fn addon_checks(app: AppHandle, refresh: bool) -> Vec<Report> {
             enabled_check(&accounts, &folder),
         ];
         if folder == sync::MAIN {
+            checks.push(interface_check(&app, &dir));
             checks.push(recording_check(&accounts));
             checks.push(lua_errors_check(
                 &app,

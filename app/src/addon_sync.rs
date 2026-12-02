@@ -112,7 +112,7 @@ fn walk(dir: &Path, depth: usize, seen: &mut usize, out: &mut Walk) {
 }
 
 /// The value of a `## Key:` line in a TOC, case-insensitively.
-fn toc_value(text: &str, key: &str) -> Option<String> {
+pub(crate) fn toc_value(text: &str, key: &str) -> Option<String> {
     for line in text.lines() {
         let Some(rest) = line.trim_start().strip_prefix("##") else {
             continue;
