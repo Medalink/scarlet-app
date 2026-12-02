@@ -1,6 +1,6 @@
 //! What is kept of one combat log between scans, and the fights it holds.
 
-const MAGIC: &str = "scarletfights\t1";
+const MAGIC: &str = "scarletfights\t2";
 
 /// One finished fight of one logging character, with its lines as `(code, fields after the fight number)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,7 +15,24 @@ pub struct Fight {
     pub lines: Vec<(String, String)>,
 }
 
-pub(crate) type Candidate = (String, String, u32);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SegState {
+    pub off: u64,
+    pub read: bool,
+    pub logger: String,
+    pub name: String,
+    pub known_ms: Option<i64>,
+}
+
+pub(crate) type Owned = (String, String, u64);
+
+/// What the first lines of a store say, read without parsing the fights.
+#[derive(Clone, Copy, Debug)]
+pub struct Head {
+    pub len: u64,
+    pub settled: bool,
+    pub copy: bool,
+}
 
 /// What is kept of one combat log between scans.
 #[derive(Default)]
@@ -32,8 +49,8 @@ pub struct Store {
     pub settled: bool,
     /// True when the read was of the `.zst` copy.
     pub copy: bool,
-    pub(crate) segs: Vec<(i64, Vec<Candidate>)>,
-    pub(crate) owners: Vec<(String, String)>,
+    pub(crate) segs: Vec<SegState>,
+    pub(crate) owners: Vec<Owned>,
     pub(crate) auras: Vec<(String, u32, i64)>,
     pub(crate) aura_types: Vec<(u32, bool)>,
     /// The finished fights.
@@ -53,15 +70,18 @@ impl Store {
             u8::from(self.settled),
             u8::from(self.copy)
         );
-        for (start, cands) in &self.segs {
-            t.push_str(&format!("seg\t{start}"));
-            for (g, n, c) in cands {
-                t.push_str(&format!("\t{g}\t{n}\t{c}"));
-            }
-            t.push('\n');
+        for s in &self.segs {
+            t.push_str(&format!(
+                "seg\t{}\t{}\t{}\t{}\t{}\n",
+                s.off,
+                u8::from(s.read),
+                s.logger,
+                s.name,
+                s.known_ms.map_or(String::new(), |v| v.to_string())
+            ));
         }
-        for (g, o) in &self.owners {
-            t.push_str(&format!("own\t{g}\t{o}\n"));
+        for (g, o, off) in &self.owners {
+            t.push_str(&format!("own\t{g}\t{o}\t{off}\n"));
         }
         for (g, s, start) in &self.auras {
             t.push_str(&format!("aura\t{g}\t{s}\t{start}\n"));
@@ -84,40 +104,25 @@ impl Store {
     /// Reads what [`Store::render`] wrote; `None` for another format.
     pub fn parse(text: &str) -> Option<Store> {
         let mut lines = text.lines();
-        if lines.next()? != MAGIC {
-            return None;
-        }
         let mut s = Store::default();
-        let mut state = lines.next()?.split('\t');
-        if state.next()? != "state" {
-            return None;
-        }
-        s.len = state.next()?.parse().ok()?;
-        s.scanned = state.next()?.parse().ok()?;
-        s.resume = state.next()?.parse().ok()?;
-        s.commit_ms = state.next()?.parse().ok();
-        s.commit_end = state.next()?.parse().ok();
-        s.settled = state.next()? == "1";
-        s.copy = state.next()? == "1";
+        Self::parse_head(&mut lines, &mut s)?;
         for line in lines {
             let mut p = line.split('\t');
             match p.next() {
                 Some("seg") => {
-                    let start = p.next()?.parse().ok()?;
-                    let rest: Vec<&str> = p.collect();
-                    let cands = rest
-                        .as_chunks::<3>()
-                        .0
-                        .iter()
-                        .filter_map(|c| {
-                            Some((c[0].to_string(), c[1].to_string(), c[2].parse().ok()?))
-                        })
-                        .collect();
-                    s.segs.push((start, cands));
+                    s.segs.push(SegState {
+                        off: p.next()?.parse().ok()?,
+                        read: p.next()? == "1",
+                        logger: p.next()?.to_string(),
+                        name: p.next()?.to_string(),
+                        known_ms: p.next()?.parse().ok(),
+                    });
                 }
                 Some("own") => {
-                    if let (Some(g), Some(o)) = (p.next(), p.next()) {
-                        s.owners.push((g.to_string(), o.to_string()));
+                    if let (Some(g), Some(o), Some(off)) = (p.next(), p.next(), p.next())
+                        && let Ok(off) = off.parse()
+                    {
+                        s.owners.push((g.to_string(), o.to_string(), off));
                     }
                 }
                 Some("aura") => {
@@ -154,5 +159,33 @@ impl Store {
             }
         }
         Some(s)
+    }
+
+    /// What the first lines of the store text say, `None` for another format. The fights are not parsed.
+    pub fn head(text: &str) -> Option<Head> {
+        let mut s = Store::default();
+        Self::parse_head(&mut text.lines(), &mut s)
+    }
+
+    fn parse_head<'a>(lines: &mut impl Iterator<Item = &'a str>, s: &mut Store) -> Option<Head> {
+        if lines.next()? != MAGIC {
+            return None;
+        }
+        let mut state = lines.next()?.split('\t');
+        if state.next()? != "state" {
+            return None;
+        }
+        s.len = state.next()?.parse().ok()?;
+        s.scanned = state.next()?.parse().ok()?;
+        s.resume = state.next()?.parse().ok()?;
+        s.commit_ms = state.next()?.parse().ok();
+        s.commit_end = state.next()?.parse().ok();
+        s.settled = state.next()? == "1";
+        s.copy = state.next()? == "1";
+        Some(Head {
+            len: s.len,
+            settled: s.settled,
+            copy: s.copy,
+        })
     }
 }

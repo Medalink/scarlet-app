@@ -313,13 +313,16 @@ pub fn derived_path(char_dir: &Path, prefix: &str, header: &str) -> std::path::P
         .join(format!("{prefix}{safe}.scl"))
 }
 
-/// Compresses `text` to `path` through a `.tmp` file and a rename, unless the file already holds those bytes.
-/// Returns true when it wrote.
+/// Compresses `text` to `path` through a `.tmp` file and a rename, unless the file already decompresses to that
+/// text, which costs no compression. Returns true when it wrote.
 pub fn write_derived(path: &Path, text: &str, level: i32) -> std::io::Result<bool> {
-    let bytes = zstd::stream::encode_all(text.as_bytes(), level)?;
-    if fs::read(path).ok().as_deref() == Some(bytes.as_slice()) {
+    let held = fs::read(path)
+        .ok()
+        .and_then(|b| zstd::stream::decode_all(b.as_slice()).ok());
+    if held.as_deref() == Some(text.as_bytes()) {
         return Ok(false);
     }
+    let bytes = zstd::stream::encode_all(text.as_bytes(), level)?;
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = std::path::PathBuf::from(tmp);

@@ -242,20 +242,31 @@ fn texts(n: Option<&Node>) -> Vec<&str> {
 }
 
 impl Builder {
-    pub(crate) fn advanced(&mut self, ms: i64, a: &[&str]) {
+    pub(crate) fn advanced(&mut self, off: u64, ms: i64, seg: u32, a: &[&str]) {
         let info = self.unit(a[0]);
         if a[1] != ZEROS && a[0] != a[1] && !self.is_player(info) {
             let own = self.unit(a[1]);
-            self.owner.insert(info, own);
+            self.owner.entry(info).or_insert((own, off));
         }
         if self.is_player(info) {
-            if let (Some(x), Some(y), Some(map)) = (tenths(a[14]), tenths(a[15]), int(a.get(16))) {
-                self.pos
-                    .entry(info)
-                    .or_default()
-                    .push(Pos { ms, x, y, map });
-            }
-            self.levels.entry(info).or_insert_with(|| a[18].to_string());
+            let place = (
+                tenths(a[14]).and_then(|v| i32::try_from(v).ok()),
+                tenths(a[15]).and_then(|v| i32::try_from(v).ok()),
+                a.get(16).and_then(|v| v.parse::<i32>().ok()),
+            );
+            let (x, y, map, placed) = match place {
+                (Some(x), Some(y), Some(map)) => (x, y, map, true),
+                _ => (0, 0, 0, false),
+            };
+            self.pos.entry(info).or_default().push(Pos {
+                ms,
+                x,
+                y,
+                map,
+                level: a[18].parse().unwrap_or(-1),
+                seg,
+                placed,
+            });
         }
     }
 
@@ -294,6 +305,9 @@ impl Builder {
             ok: false,
             act: false,
             crit: false,
+            seg: 0,
+            sn: 0,
+            dn: 0,
         };
         let spell = |s: Option<&&str>| s?.parse::<u32>().ok();
         match class {
@@ -397,7 +411,7 @@ impl Builder {
         Some(r)
     }
 
-    pub(crate) fn combatant(&mut self, off: u64, ms: i64, f: &[&str]) {
+    pub(crate) fn combatant(&mut self, off: u64, ms: i64, seg: u32, f: &[&str]) {
         if f.len() < 30 {
             return;
         }
@@ -463,6 +477,7 @@ impl Builder {
         self.cinfo.push(CInfo {
             off,
             ms,
+            seg,
             unit,
             spec: f[25].to_string(),
             stats,

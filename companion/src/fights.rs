@@ -4,14 +4,16 @@
 //! scans, so a growing log is read on from where the open part starts and a finished fight is never built twice.
 
 use crate::logline::{advanced_at, flags, short};
-use crate::store::{Fight, Store};
+use crate::store::{Fight, SegState, Store};
 use std::collections::HashMap;
 
 pub(crate) const GROUP: u32 = 0x7;
 pub(crate) const NPC_FLAG: u32 = 0x800;
 pub(crate) const ENV_BASE: u32 = 1 << 31;
+const MINE: u32 = 0x1;
 const MAX_RECS: usize = 1_500_000;
 const MARK_MS: i64 = 1000;
+const LOG_VERSION: &str = "22";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum UKind {
@@ -67,14 +69,20 @@ pub(crate) struct Rec {
     pub ok: bool,
     pub act: bool,
     pub crit: bool,
+    pub seg: u32,
+    pub sn: u32,
+    pub dn: u32,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct Pos {
     pub ms: i64,
-    pub x: i64,
-    pub y: i64,
-    pub map: i64,
+    pub x: i32,
+    pub y: i32,
+    pub map: i32,
+    pub level: i16,
+    pub seg: u32,
+    pub placed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -87,6 +95,7 @@ pub(crate) struct Vote {
 pub(crate) struct Enc {
     pub off: u64,
     pub ms: i64,
+    pub seg: u32,
     pub start: bool,
     pub id: String,
     pub name: String,
@@ -99,17 +108,13 @@ pub(crate) struct Enc {
 pub(crate) struct CInfo {
     pub off: u64,
     pub ms: i64,
+    pub seg: u32,
     pub unit: u32,
     pub spec: String,
     pub stats: String,
     pub talents: String,
     pub gear: String,
     pub auras: String,
-}
-
-pub(crate) struct Seg {
-    pub start: i64,
-    pub counts: Vec<(u32, u32)>,
 }
 
 pub(crate) struct Interner {
@@ -142,24 +147,24 @@ impl Interner {
 /// Builds the fights of one log from its lines, in order.
 pub struct Builder {
     pub(crate) units: Vec<Unit>,
-    unit_ix: HashMap<String, u32>,
+    pub(crate) unit_ix: HashMap<String, u32>,
     pub(crate) insts: Interner,
     pub(crate) npcs: Interner,
     pub(crate) envs: Interner,
-    pub(crate) owner: HashMap<u32, u32>,
-    pub(crate) names: HashMap<u32, String>,
-    pub(crate) levels: HashMap<u32, String>,
+    pub(crate) pnames: Interner,
+    pub(crate) owner: HashMap<u32, (u32, u64)>,
     pub(crate) pos: HashMap<u32, Vec<Pos>>,
     pub(crate) recs: Vec<Rec>,
     pub(crate) votes: Vec<Vote>,
     pub(crate) encs: Vec<Enc>,
     pub(crate) cinfo: Vec<CInfo>,
     pub(crate) marks: Vec<(i64, u64)>,
-    pub(crate) segs: Vec<Seg>,
+    pub(crate) segs: Vec<SegState>,
+    cur: Option<usize>,
+    flush_at: usize,
     pub(crate) aura_base: Vec<(u32, u32, i64)>,
     pub(crate) aura_type: HashMap<u32, bool>,
     pub(crate) fights: Vec<Fight>,
-    pub(crate) counted_from: u64,
     pub(crate) last_ms: i64,
     pub(crate) b: Option<i64>,
     pub(crate) commit_end: Option<i64>,
@@ -176,40 +181,29 @@ impl Builder {
             insts: Interner::new(),
             npcs: Interner::new(),
             envs: Interner::new(),
+            pnames: Interner::new(),
             owner: HashMap::new(),
-            names: HashMap::new(),
-            levels: HashMap::new(),
             pos: HashMap::new(),
             recs: Vec::new(),
             votes: Vec::new(),
             encs: Vec::new(),
             cinfo: Vec::new(),
             marks: Vec::new(),
-            segs: Vec::new(),
+            segs: store.segs,
+            cur: None,
+            flush_at: MAX_RECS,
             aura_base: Vec::new(),
             aura_type: HashMap::new(),
             fights: store.fights,
-            counted_from: store.scanned,
             last_ms: 0,
             b: store.commit_ms,
             commit_end: store.commit_end,
             resume: store.resume,
             fed: false,
         };
-        for (start, cands) in store.segs {
-            let counts = cands
-                .into_iter()
-                .map(|(g, n, c)| {
-                    let u = b.unit(&g);
-                    b.names.insert(u, n);
-                    (u, c)
-                })
-                .collect();
-            b.segs.push(Seg { start, counts });
-        }
-        for (g, o) in store.owners {
+        for (g, o, off) in store.owners {
             let (g, o) = (b.unit(&g), b.unit(&o));
-            b.owner.insert(g, o);
+            b.owner.entry(g).or_insert((o, off));
         }
         for (g, s, start) in store.auras {
             let g = b.unit(&g);
@@ -264,29 +258,78 @@ impl Builder {
         self.units[u as usize].kind == UKind::Player
     }
 
+    fn header(&mut self, off: u64, f: &[&str]) {
+        let read = f.get(1) == Some(&LOG_VERSION)
+            && f.get(2) == Some(&"ADVANCED_LOG_ENABLED")
+            && f.get(3) == Some(&"1");
+        let i = match self.segs.binary_search_by_key(&off, |s| s.off) {
+            Ok(i) => i,
+            Err(i) if i == self.segs.len() => {
+                self.segs.push(SegState {
+                    off,
+                    read,
+                    logger: String::new(),
+                    name: String::new(),
+                    known_ms: None,
+                });
+                i
+            }
+            Err(_) => return,
+        };
+        self.cur = Some(i);
+    }
+
+    fn segment(&mut self, off: u64) -> Option<usize> {
+        if self.cur.is_none() {
+            self.cur = self.segs.partition_point(|s| s.off <= off).checked_sub(1);
+        }
+        self.cur
+    }
+
+    fn player_name(&mut self, u: u32, name: &str) -> u32 {
+        let n = short(name);
+        if self.is_player(u) && n != "Unknown" {
+            self.pnames.get(n)
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn hostile_death(&self, r: &Rec) -> bool {
+        r.class == Class::Died
+            && matches!(
+                self.units[r.dst as usize].kind,
+                UKind::Creature | UKind::Vehicle
+            )
+            && r.df & GROUP == 0
+            && self.root_owner(r.dst, r.off).is_none()
+    }
+
     /// Takes one line of the log: `off` is where it starts, `ms` its time, `f` its fields.
     pub fn feed(&mut self, off: u64, ms: i64, f: &[&str]) {
+        let e = f[0];
+        if e == "COMBAT_LOG_VERSION" {
+            self.header(off, f);
+            return;
+        }
+        let Some(si) = self.segment(off) else {
+            return;
+        };
+        if !self.segs[si].read {
+            return;
+        }
+        let seg = u32::try_from(si).unwrap_or(u32::MAX);
         self.last_ms = ms;
         self.fed = true;
         if self.marks.last().is_none_or(|m| ms - m.0 >= MARK_MS) {
             self.marks.push((ms, off));
         }
-        let fresh = off >= self.counted_from;
-        let e = f[0];
         match e {
-            "COMBAT_LOG_VERSION" => {
-                if fresh {
-                    self.segs.push(Seg {
-                        start: ms,
-                        counts: Vec::new(),
-                    });
-                }
-                return;
-            }
             "ENCOUNTER_START" if f.len() >= 5 => {
                 self.encs.push(Enc {
                     off,
                     ms,
+                    seg,
                     start: true,
                     id: f[1].to_string(),
                     name: f[2].to_string(),
@@ -301,6 +344,7 @@ impl Builder {
                 self.encs.push(Enc {
                     off,
                     ms,
+                    seg,
                     start: false,
                     id: f[1].to_string(),
                     name: f[2].to_string(),
@@ -312,7 +356,7 @@ impl Builder {
                 return;
             }
             "COMBATANT_INFO" => {
-                self.combatant(off, ms, f);
+                self.combatant(off, ms, seg, f);
                 return;
             }
             _ => {}
@@ -322,39 +366,36 @@ impl Builder {
         }
         let (src, dst) = (self.unit(f[1]), self.unit(f[5]));
         let (sf, df) = (flags(f[3]), flags(f[7]));
-        for (u, name, fl) in [(src, f[2], sf), (dst, f[6], df)] {
-            if self.is_player(u) {
-                let n = short(name);
-                if self.names.get(&u).map(String::as_str) != Some(n) {
-                    self.names.insert(u, n.to_string());
-                }
-                if fresh
-                    && fl & 1 != 0
-                    && let Some(seg) = self.segs.last_mut()
-                {
-                    match seg.counts.iter_mut().find(|c| c.0 == u) {
-                        Some(c) => c.1 += 1,
-                        None => seg.counts.push((u, 1)),
-                    }
+        if self.segs[si].logger.is_empty() {
+            for (u, name, fl) in [(src, f[2], sf), (dst, f[6], df)] {
+                if self.is_player(u) && fl & MINE != 0 {
+                    let s = &mut self.segs[si];
+                    s.logger = self.units[u as usize].guid.clone();
+                    s.name = short(name).to_string();
+                    s.known_ms = Some(ms);
+                    break;
                 }
             }
         }
+        let (sn, dn) = (self.player_name(src, f[2]), self.player_name(dst, f[6]));
         if e == "SPELL_SUMMON" && self.is_player(src) && !self.is_player(dst) {
-            self.owner.entry(dst).or_insert(src);
+            self.owner.entry(dst).or_insert((src, off));
         }
         if let Some(a) = advanced_at(e)
             && f.len() >= a + 19
         {
-            self.advanced(ms, &f[a..a + 19]);
+            self.advanced(off, ms, seg, &f[a..a + 19]);
         }
         let (ia, ib) = (self.units[src as usize].inst, self.units[dst as usize].inst);
         if ia != 0 || ib != 0 {
             self.votes.push(Vote { ms, a: ia, b: ib });
         }
-        if let Some(rec) = self.record(off, ms, e, f, src, dst, sf, df) {
+        if let Some(mut rec) = self.record(off, ms, e, f, src, dst, sf, df) {
+            (rec.seg, rec.sn, rec.dn) = (seg, sn, dn);
             self.recs.push(rec);
-            if self.recs.len() >= MAX_RECS {
+            if self.recs.len() >= self.flush_at {
                 self.flush(false);
+                self.flush_at = MAX_RECS.max(self.recs.len() + MAX_RECS / 2);
             }
         }
     }
@@ -363,30 +404,15 @@ impl Builder {
     /// needs is returned with the finished fights.
     pub fn finish(mut self, len: u64, scanned: u64, settled: bool, copy: bool) -> Store {
         self.flush(settled);
-        let mut segs = Vec::new();
-        for s in &self.segs {
-            let cands = s
-                .counts
-                .iter()
-                .map(|(u, c)| {
-                    (
-                        self.units[*u as usize].guid.clone(),
-                        self.names.get(u).cloned().unwrap_or_default(),
-                        *c,
-                    )
-                })
-                .collect();
-            segs.push((s.start, cands));
-        }
-        let mut owners: Vec<(String, String)> = self
+        let mut owners: Vec<(String, String, u64)> = self
             .owner
-            .keys()
-            .filter_map(|g| {
-                let r = self.root_owner(*g)?;
-                Some((
+            .iter()
+            .map(|(g, (o, off))| {
+                (
                     self.units[*g as usize].guid.clone(),
-                    self.units[r as usize].guid.clone(),
-                ))
+                    self.units[*o as usize].guid.clone(),
+                    *off,
+                )
             })
             .collect();
         owners.sort();
@@ -398,7 +424,7 @@ impl Builder {
             commit_end: self.commit_end,
             settled,
             copy,
-            segs,
+            segs: self.segs,
             owners,
             auras: self
                 .aura_base

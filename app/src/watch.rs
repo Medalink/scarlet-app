@@ -151,7 +151,10 @@ fn watch_loop(app: AppHandle) {
         loop {
             let mut objs = vec![wake_handle()];
             objs.extend(&notes);
-            let timeout = if missing { RECHECK_MS } else { INFINITE };
+            let mut timeout = if missing { RECHECK_MS } else { INFINITE };
+            if let Some(due) = scarlet::export::settle_due(&wows, &out) {
+                timeout = timeout.min(u32::try_from(due.as_millis()).unwrap_or(u32::MAX - 1));
+            }
             // SAFETY: `objs` holds the wake event and at most MAX_FOLDERS open notification handles, and outlives the wait.
             let r =
                 unsafe { WaitForMultipleObjects(objs.len() as u32, objs.as_ptr(), FALSE, timeout) };

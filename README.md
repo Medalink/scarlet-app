@@ -139,13 +139,15 @@ unreadable log or a half-written last line is skipped without failing the export
 
 - `out/combatlogs/<log name>.deaths` is the kept store, one small text file per log: the offset and length read so far,
   then one `ms`, `instance`, `npc`, `x`, `y` row per death (x and y in tenths of yards). A growing log is read on from
-  its offset at the next export, an unchanged one costs a stat, and the store stays when the game deletes the log. Only a
-  log never read, or one that went quiet for 120 s since it was last read, starts an export on its own: the kills and
-  fights a log's new lines belong to reach the app with the addon's next save, which starts one. A log archived as
-  `out/combatlogs/<log name>.zst` whose `.txt` is gone is read from the archive once.
+  its offset at the next export, an unchanged one costs a stat, and the store stays when the game deletes the log. The
+  length and the time come from the file itself, not from the folder listing, which lags while the game holds the log
+  open. Only a log never read, or one the last read left unfinished that has gone quiet for 120 s, starts an export on
+  its own; the app's watcher sets its next check to the moment that window ends (`SCARLET_LOG_SETTLE_SECS` changes the
+  120 s). Otherwise the kills and fights a log's new lines belong to reach the app with the addon's next save, which
+  starts one. A log archived as `out/combatlogs/<log name>.zst` whose `.txt` is gone is read from the archive once.
 - `out/combatlogs/<log name>.fights` is the fight store of the same log, with its own offset: the builder's state at the
   last read, resume marks every second of log time, and the fights finished so far. The last fight of a growing log is
-  held back until the log has been quiet for 120 s.
+  held back until the log has been quiet for 120 s, and a read in steps stores the bytes of one read of the whole log.
 - For each character, every `K` inside an instance (the last `Z` instance type is not `none`) that has no `KP` of its own
   gets `KP <npc> <instance> <x> <y> ""`, one millisecond after the `K`. Inside an instance the client hides creatures, so
   the addon writes the kill as `K ? ?`: such a kill takes the nearest death in that instance within 5 s (the earlier
@@ -160,17 +162,25 @@ unreadable log or a half-written last line is skipped without failing the export
 
 ### Fights from the combat log
 
-The log's name-and-realm logger (`Name-Surname-<suffix>` with the suffix cut) is the character that recorded it. Its
+A log is read in segments, one per `COMBAT_LOG_VERSION` line (lines before the first are not read). A segment counts only when that line says
+version 22 and `ADVANCED_LOG_ENABLED,1`. Its logger, the character that recorded it, is the first player the segment's own
+lines show with the mine flag (`Name-Surname-<suffix>` with the suffix cut), so a relog in one file gives each segment its own
+character, and a fight never crosses a segment. A fight ends at its last event, a hostile creature's death within 1 s after
+a trash fight's end still belongs to it, and a trash fight or an encounter is cut at 30 minutes. Its
 fights go into that character's sessions by `S` and `ES` time, as `FT FP FZ FS FE FI FD FA` lines in
 `out/<Name-Surname>/payloads/fl-<header>.scl`: one derived file per payload header, rebuilt whole from the fights and
 rewritten only when its bytes change. Archived payloads are never rewritten, and a log whose logger matches no
 character in `out` writes nothing. The lines cover every fight and every player in it: gear, talents, stats, damage and
 healing by spell, deaths, interrupts and dispels, and aura uptime (`docs/FORMAT.md` in the addon repository has the
 fields). `FP` carries `logger` 1 on the logging character's own line and takes `classFile` from the session's `DP` and
-`DX` lines. Fights are numbered from 1 in each session. The `combatlog` part group carries these codes to scarletweb.io.
+`DX` lines. A player's name is the first one other than `Unknown` that the player's own events give, and its level the
+first one in the fight. Damage from the environment (falling, lava) is a hit of the `FD` line with its type where the spell id goes, and
+makes no `FS` row; a spell that only missed has an empty amount. Fights are numbered from 1 in each session. The
+`combatlog` part group carries these codes to scarletweb.io.
 
-Reading a 40 MB log once, for the creature deaths and the fights together, takes about 1.0 s on top of an export, and
-an export with nothing new about 0.08 s (the staleness check itself is stats only).
+An export that reads two real logs of 48 MB together, for the creature deaths and the fights, takes about 0.2 s (0.05 s with
+no logs), and an export with nothing new about 0.025 s: the check reads the first 512 bytes of each store, and the fight list and the
+derived files are neither parsed nor recompressed when nothing changed.
 
 ## Map place names
 

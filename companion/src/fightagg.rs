@@ -36,6 +36,7 @@ struct Agg {
     deaths: Vec<(i64, u32, Vec<Hit>, Option<Pos>)>,
     first: HashMap<u32, i64>,
     last: HashMap<u32, i64>,
+    name: HashMap<u32, u32>,
     evn: i64,
 }
 
@@ -70,10 +71,13 @@ impl Builder {
         }
     }
 
-    pub(crate) fn root_owner(&self, g: u32) -> Option<u32> {
+    pub(crate) fn root_owner(&self, g: u32, off: u64) -> Option<u32> {
         let (mut cur, mut depth) = (g, 0);
         loop {
-            let o = *self.owner.get(&cur)?;
+            let (o, named) = *self.owner.get(&cur)?;
+            if named > off {
+                return None;
+            }
             if self.is_player(o) {
                 return Some(o);
             }
@@ -85,11 +89,12 @@ impl Builder {
         }
     }
 
-    fn actor(&self, g: u32) -> Option<(u32, u32)> {
+    fn actor(&self, g: u32, off: u64) -> Option<(u32, u32)> {
         if self.is_player(g) {
             Some((g, 0))
         } else {
-            self.root_owner(g).map(|r| (r, self.units[g as usize].npc))
+            self.root_owner(g, off)
+                .map(|r| (r, self.units[g as usize].npc))
         }
     }
 
@@ -97,25 +102,31 @@ impl Builder {
         self.units[u as usize].kind
     }
 
-    fn logger_at(&self, start: i64) -> Option<u32> {
-        let i = self.segs.partition_point(|s| s.start <= start);
-        let seg = self.segs.get(i.checked_sub(1)?)?;
-        let mut best: Option<(u32, u32)> = None;
-        for (u, c) in &seg.counts {
-            if best.is_none_or(|b| *c > b.1) {
-                best = Some((*u, *c));
-            }
-        }
-        best.map(|b| b.0)
+    fn level_in(&self, g: u32, w: &Win) -> String {
+        let Some(v) = self.pos.get(&g) else {
+            return String::new();
+        };
+        let lo = v.partition_point(|x| x.ms < w.start);
+        v[lo..]
+            .iter()
+            .take_while(|x| x.ms <= w.end)
+            .find(|x| x.seg == w.seg && x.level >= 0)
+            .map_or(String::new(), |x| x.level.to_string())
     }
 
     pub(crate) fn build_fight(&self, w: &Win, ci: &[&CInfo], auras: &Auras) -> Option<Fight> {
-        let logger = self.logger_at(w.start)?;
+        let seg = self.segs.get(w.seg as usize)?;
+        if seg.logger.is_empty() || seg.known_ms.is_none_or(|k| k > w.end) {
+            return None;
+        }
+        let logger = self.unit_ix.get(&seg.logger).copied();
         let lo = self.recs.partition_point(|r| r.ms < w.start);
         let hi = self.recs.partition_point(|r| r.ms <= w.end);
         let mut ag = Agg::default();
         for i in lo..hi {
-            self.take(&mut ag, i);
+            if self.recs[i].seg == w.seg {
+                self.take(&mut ag, i);
+            }
         }
         let mut info: HashMap<u32, &CInfo> = HashMap::new();
         for c in ci {
@@ -200,12 +211,14 @@ impl Builder {
                 vec![
                     p.to_string(),
                     self.units[*g as usize].guid.clone(),
-                    self.names.get(g).cloned().unwrap_or_default(),
+                    ag.name
+                        .get(g)
+                        .map_or(String::new(), |n| self.pnames.items[*n as usize].clone()),
                     String::new(),
                     info.get(g).map_or(String::new(), |c| c.spec.clone()),
-                    self.levels.get(g).cloned().unwrap_or_default(),
+                    self.level_in(*g, w),
                     act,
-                    if *g == logger {
+                    if Some(*g) == logger {
                         "1".into()
                     } else {
                         String::new()
@@ -255,7 +268,11 @@ impl Builder {
                     ag.idx[g].to_string(),
                     self.npcs.items[*by as usize].clone(),
                     self.spell_str(*sp),
-                    r[0].to_string(),
+                    if r[2] == 0 && r[4] > 0 {
+                        String::new()
+                    } else {
+                        r[0].to_string()
+                    },
                     empty0(r[1]),
                     empty0(r[2]),
                     empty0(r[3]),
@@ -436,14 +453,23 @@ impl Builder {
         }
         Some(Fight {
             start: w.start,
-            logger_guid: self.units[logger as usize].guid.clone(),
-            logger: self.names.get(&logger).cloned().unwrap_or_default(),
+            logger_guid: seg.logger.clone(),
+            logger: logger.and_then(|u| ag.name.get(&u)).map_or_else(
+                || seg.name.clone(),
+                |n| self.pnames.items[*n as usize].clone(),
+            ),
             lines,
         })
     }
 
     fn take(&self, ag: &mut Agg, i: usize) {
         let r = self.recs[i];
+        if r.sn != 0 {
+            ag.name.entry(r.src).or_insert(r.sn);
+        }
+        if r.dn != 0 {
+            ag.name.entry(r.dst).or_insert(r.dn);
+        }
         let (sgrp, dgrp) = (r.sf & GROUP != 0, r.df & GROUP != 0);
         let creature = |u: u32, grp: bool, fl: u32| {
             matches!(self.kind(u), UKind::Creature | UKind::Vehicle) && !grp && fl & NPC_FLAG != 0
@@ -472,7 +498,7 @@ impl Builder {
             Class::Damage if r.ok => {
                 ag.evn += 1;
                 let dk = self.kind(r.dst);
-                if let Some((p, pet)) = self.actor(r.src)
+                if let Some((p, pet)) = self.actor(r.src, r.off)
                     && (r.df & NPC_FLAG != 0
                         || matches!(dk, UKind::Creature | UKind::Vehicle | UKind::Pet)
                         || (dst_player && r.dst != r.src))
@@ -506,16 +532,11 @@ impl Builder {
                 ag.evn += 1;
                 if dst_player {
                     ag.pl(r.dst);
-                    let row = ag.spell.entry((b't', r.dst, 0, r.spell)).or_default();
-                    row[0] += r.a;
-                    row[1] += r.b;
-                    row[2] += 1;
-                    row[5] += r.c;
                 }
             }
             Class::Heal if r.ok => {
                 ag.evn += 1;
-                if let Some((p, pet)) = self.actor(r.src) {
+                if let Some((p, pet)) = self.actor(r.src, r.off) {
                     ag.pl(p);
                     let row = ag.spell.entry((b'h', p, pet, r.spell)).or_default();
                     row[0] += (r.a - r.b).max(0);
@@ -530,7 +551,7 @@ impl Builder {
             }
             Class::Miss if r.ok => {
                 ag.evn += 1;
-                if let Some((p, pet)) = self.actor(r.src) {
+                if let Some((p, pet)) = self.actor(r.src, r.off) {
                     ag.pl(p);
                     ag.spell.entry((b'd', p, pet, r.spell)).or_default()[4] += 1;
                 }
@@ -542,7 +563,7 @@ impl Builder {
             }
             Class::Absorbed if r.ok => {
                 ag.evn += 1;
-                if let Some((p, pet)) = self.actor(r.other) {
+                if let Some((p, pet)) = self.actor(r.other, r.off) {
                     ag.pl(p);
                     let row = ag.spell.entry((b'a', p, pet, r.spell)).or_default();
                     row[0] += r.a;
@@ -553,13 +574,13 @@ impl Builder {
                 }
             }
             Class::Cast if r.ok => {
-                if let Some((p, pet)) = self.actor(r.src) {
+                if let Some((p, pet)) = self.actor(r.src, r.off) {
                     ag.pl(p);
                     *ag.casts.entry((p, pet, r.spell)).or_default() += 1;
                 }
             }
             Class::Interrupt | Class::Dispel | Class::Steal if r.ok => {
-                if let Some((p, _)) = self.actor(r.src) {
+                if let Some((p, _)) = self.actor(r.src, r.off) {
                     ag.pl(p);
                     let k = match r.class {
                         Class::Interrupt => b'i',
@@ -570,7 +591,7 @@ impl Builder {
                 }
             }
             Class::Resurrect if r.ok => {
-                if let Some((p, _)) = self.actor(r.src) {
+                if let Some((p, _)) = self.actor(r.src, r.off) {
                     ag.pl(p);
                     *ag.inter.entry((b'r', p, r.spell, NO_EXTRA)).or_default() += 1;
                 }
@@ -584,12 +605,15 @@ impl Builder {
                     let hits = self.last_hits(i, r.dst);
                     let pos = self.pos.get(&r.dst).and_then(|v| {
                         let k = v.partition_point(|x| x.ms <= t);
-                        v.get(k.checked_sub(1)?)
-                            .filter(|x| t - x.ms <= POSITION_MS)
+                        v[..k]
+                            .iter()
+                            .rev()
+                            .take_while(|x| t - x.ms <= POSITION_MS)
+                            .find(|x| x.placed && x.seg == r.seg)
                             .copied()
                     });
                     ag.deaths.push((t, r.dst, hits, pos));
-                } else if matches!(self.kind(r.dst), UKind::Creature | UKind::Vehicle) {
+                } else if self.hostile_death(&r) {
                     let en = ag.enemy.entry(self.units[r.dst as usize].npc).or_default();
                     en.0.insert(r.dst);
                     en.1 += 1;
@@ -603,8 +627,9 @@ impl Builder {
     fn last_hits(&self, i: usize, player: u32) -> Vec<Hit> {
         let t = self.recs[i].ms;
         let mut hits = Vec::new();
+        let seg = self.recs[i].seg;
         for r in self.recs[..i].iter().rev() {
-            if t - r.ms > RECENT_MS {
+            if t - r.ms > RECENT_MS || r.seg != seg {
                 break;
             }
             if r.dst == player && r.ok && matches!(r.class, Class::Damage | Class::Env) {

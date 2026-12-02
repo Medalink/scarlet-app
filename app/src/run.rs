@@ -243,6 +243,7 @@ fn export_new(app: &AppHandle) {
 fn run_ended(app: &AppHandle, from: i64) {
     let run = Run { from, to: now_ms() };
     export_new(app);
+    crate::watch::wake();
     if !commands::with_store(app, |st| recorded(st, run.from, run.to)) {
         commands::reload(app);
         if !commands::with_store(app, |st| recorded(st, run.from, run.to)) {

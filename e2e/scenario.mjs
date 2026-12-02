@@ -1056,6 +1056,81 @@ export function writeFights(wow) {
   return wow;
 }
 
+export const RULES_LOG = "WoWCombatLog-121426_190000.txt";
+
+/** The first hit of each fight in `rulesLog()` that a character's fights hold, in epoch milliseconds, with who logged it. */
+export const RULES_FIGHTS = [[10, FIGHTS.name], [60, FIGHTS.name], [300, FIGHTS.stranger], [900, FIGHTS.name]].map(([second, who]) => [(FIGHTS_START + second) * 1000, who]);
+
+/**
+ * One combat log that holds, in order: a relog of the mage's client with its header stamped two minutes after its
+ * first lines, two fights of the mage (a fall, a creature the mage's pet owns, a miss-only spell, a level-up, a
+ * player's death), a segment of another character, a segment with advanced logging off, a segment of an older
+ * version, and the mage again.
+ */
+export function rulesLog() {
+  const t = (second) => Math.round((FIGHTS_START + second) * 1000);
+  const mage = { guid: "Player-4242-0A1B2C01", name: `"${FIGHTS.name}-Hollow"`, flags: "0x511" };
+  const friend = { guid: "Player-4242-0A1B2C02", name: `"${FIGHTS.ally}-Hollow"`, flags: "0x514" };
+  const stray = { guid: "Player-4242-0A1B2C03", name: `"${FIGHTS.stranger}-Hollow"`, flags: "0x511" };
+  const bear = (n) => ({ guid: combatGuid(GNOMEREGAN, FIGHTS_BEAR, n), name: '"Cave Bear"', flags: "0xa48" });
+  const imp = { guid: combatGuid(GNOMEREGAN, 3003, 77), name: '"Imp"', flags: "0xa48" };
+  const spot = FIGHTS_SPOT;
+  const info = (guid, level, owner = "0000000000000000") =>
+    `${guid},${owner},500,1000,0,0,0,0,0,0,100,0,0,0,${spot.x.toFixed(2)},${spot.y.toFixed(2)},${spot.map},1.5708,${level}`;
+  const ends = "nil,nil,nil,nil";
+  const damage = (at, from, to, level, amount, over, owner) => [t(at), `SPELL_DAMAGE,${from.guid},${from.name},${from.flags},0x0,${to.guid},${to.name},${to.flags},0x0,133,"Fireball",0x4,${info(from.guid, level, owner)},${amount},${amount},${over},4,0,0,0,${ends}`];
+  const died = (at, who) => [t(at), `UNIT_DIED,0000000000000000,nil,0x80000000,0x80000000,${who.guid},${who.name},${who.flags},0x0`];
+  const fall = (at, who, level, amount) => [t(at), `ENVIRONMENTAL_DAMAGE,0000000000000000,nil,0x80000000,0x80000000,${who.guid},${who.name},${who.flags},0x0,${info(who.guid, level)},Falling,${amount},${amount},0,1,0,0,0,nil,nil,nil`];
+  const volley = (at, from, to, level) => [0, 1, 2, 3, 4, 5].map((i) => damage(at + i, from, to, level, 100 + i, i === 5 ? 20 : -1));
+  const header = (at, version = 22, advanced = 1) => [t(at), `COMBAT_LOG_VERSION,${version},ADVANCED_LOG_ENABLED,${advanced},BUILD_VERSION,1.15.8,PROJECT_ID,5`];
+  const heal = (at, level) => [t(at), `SPELL_HEAL,${friend.guid},${friend.name},${friend.flags},0x0,${mage.guid},${mage.name},${mage.flags},0x0,2061,"Flash Heal",0x2,${info(friend.guid, level)},60,60,10,0,nil`];
+  const lines = [
+    header(130),
+    damage(10, mage, bear(1), 60, 110, -1),
+    heal(11, 60),
+    damage(14, mage, bear(1), 60, 130, 20),
+    died(14.04, bear(1)),
+    damage(16, mage, bear(2), 60, 120, -1),
+    fall(18, mage, 60, 250),
+    damage(19, imp, bear(2), 60, 30, -1, mage.guid),
+    damage(21, mage, bear(2), 60, 140, 30),
+    died(21.055, bear(2)),
+    died(21.5, imp),
+    [t(60), `SPELL_MISSED,${mage.guid},${mage.name},${mage.flags},0x0,${bear(3).guid},${bear(3).name},${bear(3).flags},0x0,116,"Frostbolt",0x10,MISS,nil`],
+    damage(62, mage, bear(3), 61, 120, -1),
+    heal(63, 60),
+    fall(64, friend, 60, 400),
+    died(64.01, friend),
+    damage(66, mage, bear(3), 61, 150, 40),
+    died(66.07, bear(3)),
+    header(400),
+    ...volley(300, stray, bear(4), 60),
+    died(305.035, bear(4)),
+    header(520, 22, 0),
+    [t(500), `SWING_DAMAGE,${mage.guid},${mage.name},${mage.flags},0x0,${bear(5).guid},${bear(5).name},${bear(5).flags},0x0,12,-1,1,0,0,0,nil,nil,nil`],
+    [t(503), `SWING_DAMAGE,${mage.guid},${mage.name},${mage.flags},0x0,${bear(5).guid},${bear(5).name},${bear(5).flags},0x0,22,-1,1,0,0,0,nil,nil,nil`],
+    died(503.04, bear(5)),
+    header(720, 21, 1),
+    ...volley(700, mage, bear(6), 61),
+    died(705.03, bear(6)),
+    header(1020),
+    ...volley(900, mage, bear(7), 61),
+    died(905.045, bear(7)),
+  ];
+  return lines.map(([ms, text]) => `${combatStamp(ms)}  ${text}\n`).join("");
+}
+
+/** Writes `rulesLog()` whole into the game folder's `Logs`, dated ten minutes ago. */
+export function writeRulesLog(wow) {
+  const dir = path.join(wow, "_forever_", "Logs");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, RULES_LOG);
+  fs.writeFileSync(file, rulesLog());
+  const quiet = new Date(Date.now() - 600_000);
+  fs.utimesSync(file, quiet, quiet);
+  return file;
+}
+
 const noonDaysAgo = (now, days) => {
   const d = new Date(now);
   return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate() - days, 12).getTime() / 1000);

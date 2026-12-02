@@ -7,7 +7,7 @@
 //! Each log has two stores in `<out>/combatlogs/`: `<log name>.deaths` records how far the log was read and the
 //! deaths found, and `<log name>.fights` holds the fight builder's state and the fights it finished. A growing
 //! log is read on from where its stores stopped, a log that has not changed is not opened, and both stores stay
-//! after the game's own log is deleted. The last fight of a log is final once the log was quiet for `SETTLE`.
+//! after the game's own log is deleted. The last fight of a log is final once the log stopped growing for the settle time.
 //! A log whose `.txt` is gone but whose `.zst` copy (`export::logs_all`) is kept is read from the copy once,
 //! from where the reading of the `.txt` stopped.
 
@@ -17,10 +17,10 @@ use crate::logline::{Clock, split_fields, tenths};
 use crate::store::{Fight, Store};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// One creature that died inside an instance. `ms` is epoch milliseconds, `x` and `y` are world yards times
 /// 10, rounded (x north, y west, the same as a `KP` line).
@@ -36,7 +36,10 @@ pub struct Death {
 const DIR: &str = "combatlogs";
 const STORE_EXT: &str = "deaths";
 const FIGHTS_EXT: &str = "fights";
-const SETTLE: Duration = Duration::from_secs(120);
+const SETTLE_SECS: u64 = 120;
+const SETTLE_ENV: &str = "SCARLET_LOG_SETTLE_SECS";
+const HEAD_BYTES: usize = 512;
+const MIN_DUE: Duration = Duration::from_secs(1);
 const MAGIC: &str = "scarletdeaths\t1";
 const FIRST_INSTANCE_MAP: i64 = 2;
 const OVERLAP_BYTES: u64 = 4 << 20;
@@ -47,6 +50,21 @@ const POSITION_AFTER_INFO_GUID: usize = 14;
 const FIRST_INFO_FIELD: usize = 9;
 
 static FAILED: Mutex<Vec<(PathBuf, u64)>> = Mutex::new(Vec::new());
+static GROWTH: Mutex<Vec<(PathBuf, u64, SystemTime)>> = Mutex::new(Vec::new());
+type FightStamp = (PathBuf, u64, Option<SystemTime>);
+type LoadedFights = Option<(Vec<FightStamp>, Arc<Vec<Fight>>)>;
+static LOADED: Mutex<LoadedFights> = Mutex::new(None);
+
+fn settle() -> Duration {
+    static SETTLE: OnceLock<Duration> = OnceLock::new();
+    *SETTLE.get_or_init(|| {
+        let secs = std::env::var(SETTLE_ENV)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(SETTLE_SECS);
+        Duration::from_secs(secs)
+    })
+}
 
 struct Record {
     offset: u64,
@@ -60,6 +78,16 @@ const COPY_READ: &str = "copy";
 impl Record {
     fn parse(text: &str) -> Option<Record> {
         let mut lines = text.lines();
+        let mut record = Self::head_of(&mut lines)?;
+        record.deaths = lines.filter_map(parse_death).collect();
+        Some(record)
+    }
+
+    fn head(text: &str) -> Option<Record> {
+        Self::head_of(&mut text.lines())
+    }
+
+    fn head_of(lines: &mut std::str::Lines) -> Option<Record> {
         if lines.next()? != MAGIC {
             return None;
         }
@@ -70,12 +98,11 @@ impl Record {
         let offset = head.next()?.parse().ok()?;
         let len = head.next()?.parse().ok()?;
         let copy_read = head.next() == Some(COPY_READ);
-        let deaths = lines.filter_map(parse_death).collect();
         Some(Record {
             offset,
             len,
             copy_read,
-            deaths,
+            deaths: Vec::new(),
         })
     }
 
@@ -112,7 +139,7 @@ enum Source {
         name: String,
         path: PathBuf,
         len: u64,
-        modified: Option<SystemTime>,
+        quiet_since: SystemTime,
     },
     Copy {
         name: String,
@@ -131,16 +158,72 @@ impl Source {
         }
     }
 
-    fn quiet_since(&self) -> Option<SystemTime> {
+    fn settles_at(&self) -> Option<SystemTime> {
         match self {
-            Source::Log { modified, .. } => modified.map(|m| m + SETTLE),
+            Source::Log { quiet_since, .. } => Some(*quiet_since + settle()),
             Source::Copy { .. } => None,
         }
     }
 
     fn settled(&self, now: SystemTime) -> bool {
-        self.quiet_since().is_none_or(|t| now >= t)
+        self.settles_at().is_none_or(|t| now >= t)
     }
+}
+
+fn quiet_since(path: &Path, len: u64, modified: Option<SystemTime>) -> SystemTime {
+    let now = SystemTime::now();
+    let mut seen = GROWTH.lock().unwrap_or_else(|e| e.into_inner());
+    let changed = match seen.iter_mut().find(|e| e.0 == path) {
+        Some(e) => {
+            if e.1 != len {
+                e.1 = len;
+                e.2 = now;
+            }
+            e.2
+        }
+        None => {
+            seen.push((path.to_path_buf(), len, UNIX_EPOCH));
+            UNIX_EPOCH
+        }
+    };
+    modified.map_or(changed, |m| m.max(changed))
+}
+
+fn read_head(path: &Path) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let mut buf = [0u8; HEAD_BYTES];
+    let mut n = 0;
+    while n < buf.len() {
+        match file.read(&mut buf[n..]).ok()? {
+            0 => break,
+            k => n += k,
+        }
+    }
+    Some(String::from_utf8_lossy(&buf[..n]).into_owned())
+}
+
+struct Done {
+    deaths: bool,
+    fights: bool,
+}
+
+fn done(out: &Path, source: &Source, now: SystemTime) -> Done {
+    let (name, _, len) = source.parts();
+    let copy = matches!(source, Source::Copy { .. });
+    let settled = source.settled(now);
+    let deaths = read_head(&store_path(out, name))
+        .and_then(|t| Record::head(&t))
+        .is_some_and(|r| if copy { r.copy_read } else { r.len == len });
+    let fights = read_head(&fights_path(out, name))
+        .and_then(|t| Store::head(&t))
+        .is_some_and(|h| {
+            if copy {
+                h.copy
+            } else {
+                h.len == len && (h.settled || !settled)
+            }
+        });
+    Done { deaths, fights }
 }
 
 fn store_path(out: &Path, name: &str) -> PathBuf {
@@ -174,14 +257,15 @@ fn sources(wows: &[PathBuf], out: &Path) -> Vec<Source> {
             {
                 continue;
             }
-            let meta = entry.metadata().ok();
+            let meta = fs::metadata(&path).ok();
             let len = meta.as_ref().map_or(0, |m| m.len());
             if len > 0 && names.insert(name.clone()) {
+                let quiet_since = quiet_since(&path, len, meta.and_then(|m| m.modified().ok()));
                 found.push(Source::Log {
                     name,
                     path,
                     len,
-                    modified: meta.and_then(|m| m.modified().ok()),
+                    quiet_since,
                 });
             }
         }
@@ -221,24 +305,33 @@ fn fail(path: &Path, len: u64) {
         .push((path.to_path_buf(), len));
 }
 
-/// True when a combat log, or the `.zst` copy of one whose `.txt` is gone, has no store yet, or when a log that
-/// went quiet for `SETTLE` was last read before it did, so its last fight is still open. A log that only grew
-/// is read by the next export and starts none. Three stats per log. A log that could not be read, or whose
-/// store could not be written, at its present length is not asked about again until it changes or the program
-/// starts again.
+/// True when [`refresh`] would read something: a combat log, or the `.zst` copy of one whose `.txt` is gone,
+/// whose stores do not hold its present length, or whose last fight is still open though the log went quiet
+/// for the settle time. Both use the same rule, read from the first bytes of the two stores. A log that could
+/// not be read, or whose store could not be written, at its present length is not asked about again until it
+/// changes or the program starts again.
 pub fn stale(wows: &[PathBuf], out: &Path) -> bool {
     let now = SystemTime::now();
     sources(wows, out).iter().any(|s| {
-        let (name, path, len) = s.parts();
+        let (_, path, len) = s.parts();
         if failed_at(path, len) {
             return false;
         }
-        let (deaths, fights) = (store_path(out, name), fights_path(out, name));
-        let Ok(written) = fs::metadata(&fights).and_then(|m| m.modified()) else {
-            return true;
-        };
-        !deaths.is_file() || s.quiet_since().is_some_and(|t| now >= t && written < t)
+        let d = done(out, s, now);
+        !(d.deaths && d.fights)
     })
+}
+
+/// How long until the open last fight of a log that is not growing becomes final, the soonest of them, or
+/// `None` when no log waits for that. The watcher wakes then to run the export.
+pub fn settle_due(wows: &[PathBuf], out: &Path) -> Option<Duration> {
+    let now = SystemTime::now();
+    sources(wows, out)
+        .iter()
+        .filter(|s| !failed_at(s.parts().1, s.parts().2))
+        .filter_map(|s| s.settles_at()?.duration_since(now).ok())
+        .min()
+        .map(|d| d.max(MIN_DUE))
 }
 
 /// What a refresh changed.
@@ -270,21 +363,15 @@ pub fn refresh(wows: &[PathBuf], out: &Path) -> Changed {
         let (name, path, len) = source.parts();
         let copy = matches!(source, Source::Copy { .. });
         let settled = source.settled(now);
-        let held = load_record(out, name);
-        let kept = load_fight_store(out, name);
-        let deaths_done = held
-            .as_ref()
-            .is_some_and(|r| if copy { r.copy_read } else { r.len == len });
-        let fights_done = kept.as_ref().is_some_and(|s| {
-            if copy {
-                s.copy
-            } else {
-                s.len == len && (s.settled || !settled)
-            }
-        });
+        let Done {
+            deaths: deaths_done,
+            fights: fights_done,
+        } = done(out, &source, now);
         if failed_at(path, len) || (deaths_done && fights_done) {
             continue;
         }
+        let held = load_record(out, name);
+        let kept = load_fight_store(out, name);
         let (mut deaths, resume) = match held {
             Some(r) if copy || r.offset <= len => (r.deaths, r.offset),
             _ => (Vec::new(), 0),
@@ -378,23 +465,39 @@ pub fn refresh(wows: &[PathBuf], out: &Path) -> Changed {
     changed
 }
 
-/// Every fight in every store under `<out>/combatlogs`, oldest first.
-pub fn load_fights(out: &Path) -> Vec<Fight> {
-    let mut all = Vec::new();
+/// Every fight in every store under `<out>/combatlogs`, oldest first. Stores that have not changed since the
+/// last call are not read again.
+pub fn load_fights(out: &Path) -> Arc<Vec<Fight>> {
+    let mut stamps: Vec<FightStamp> = Vec::new();
     for entry in fs::read_dir(out.join(DIR)).into_iter().flatten().flatten() {
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some(FIGHTS_EXT) {
             continue;
         }
-        if let Some(s) = fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| Store::parse(&t))
-        {
+        let meta = entry.metadata().ok();
+        stamps.push((
+            path,
+            meta.as_ref().map_or(0, |m| m.len()),
+            meta.and_then(|m| m.modified().ok()),
+        ));
+    }
+    stamps.sort();
+    let mut kept = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((was, fights)) = kept.as_ref()
+        && *was == stamps
+    {
+        return Arc::clone(fights);
+    }
+    let mut all = Vec::new();
+    for (path, _, _) in &stamps {
+        if let Some(s) = fs::read_to_string(path).ok().and_then(|t| Store::parse(&t)) {
             all.extend(s.fights);
         }
     }
     all.sort_by(|a, b| (a.start, &a.logger_guid).cmp(&(b.start, &b.logger_guid)));
     all.dedup();
+    let all = Arc::new(all);
+    *kept = Some((stamps, Arc::clone(&all)));
     all
 }
 

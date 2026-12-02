@@ -389,6 +389,11 @@ pub fn has_new_all(wows: &[PathBuf], out: &Path) -> bool {
         })
 }
 
+/// How long until a combat log that stopped growing makes its last fight final, so the caller checks again then.
+pub fn settle_due(wows: &[PathBuf], out: &Path) -> Option<std::time::Duration> {
+    combatlog::settle_due(wows, out)
+}
+
 /// Every SavedVariables file with its modification time. Two clients write their own file at
 /// their own moments, so a caller takes this before an export and compares it after: a file
 /// written during the export shows as different and is exported again.
@@ -516,8 +521,11 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
         }
     }
     let log_changed = combatlog::refresh(wows, out);
-    let deaths = combatlog::load(out);
-    let fights = combatlog::load_fights(out);
+    let (deaths, fights) = if runs.is_empty() && !log_changed.deaths && !log_changed.fights {
+        (Vec::new(), Default::default())
+    } else {
+        (combatlog::load(out), combatlog::load_fights(out))
+    };
     let stop = AtomicBool::new(false);
     let jobs: Vec<Box<dyn FnOnce() -> Result<(), String> + Send + '_>> = runs
         .iter()

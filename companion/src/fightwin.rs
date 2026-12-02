@@ -5,10 +5,12 @@ use crate::fights::{Builder, CInfo, Class};
 use std::collections::HashMap;
 
 const GAP_MS: i64 = 15_000;
-const STALE_START_MS: i64 = 2 * 3_600_000;
+const MAX_FIGHT_MS: i64 = 30 * 60_000;
+const LAST_KILL_MS: i64 = 1000;
 const BACKTRACK_MS: i64 = 30_000;
 
 pub(crate) struct EncWin {
+    pub(crate) seg: u32,
     pub(crate) start: i64,
     pub(crate) end: i64,
     pub(crate) id: String,
@@ -20,6 +22,7 @@ pub(crate) struct EncWin {
 }
 
 pub(crate) struct Win {
+    pub(crate) seg: u32,
     pub(crate) start: i64,
     pub(crate) end: i64,
     pub(crate) enc: Vec<EncWin>,
@@ -94,7 +97,8 @@ impl Builder {
             } else {
                 let j = wins.partition_point(|w| w.start < c.ms);
                 (j < wins.len() && wins[j].start - c.ms <= 2000).then_some(j)
-            };
+            }
+            .filter(|i| wins[*i].seg == c.seg);
             if let Some(wi) = wi
                 && wi < n
             {
@@ -135,9 +139,13 @@ impl Builder {
         for (i, e) in self.encs.iter().enumerate() {
             if e.start {
                 open.insert(&e.id, i);
-            } else if let Some(si) = open.remove(e.id.as_str()) {
+            } else if let Some(si) = open.remove(e.id.as_str())
+                && self.encs[si].seg == e.seg
+                && e.ms - self.encs[si].ms <= MAX_FIGHT_MS
+            {
                 let s = &self.encs[si];
                 found.push(EncWin {
+                    seg: s.seg,
                     start: s.ms,
                     end: e.ms,
                     id: e.id.clone(),
@@ -151,12 +159,16 @@ impl Builder {
         }
         found.retain(|w| w.start >= b_old);
         found.sort_by_key(|w| (w.start, w.end));
+        let last_seg = u32::try_from(self.segs.len().saturating_sub(1)).unwrap_or(u32::MAX);
         let open_min = if settled {
             None
         } else {
             open.values()
-                .map(|i| self.encs[*i].ms)
-                .filter(|ms| self.last_ms - ms <= STALE_START_MS && *ms >= b_old)
+                .map(|i| &self.encs[*i])
+                .filter(|e| {
+                    e.seg == last_seg && self.last_ms - e.ms <= MAX_FIGHT_MS && e.ms >= b_old
+                })
+                .map(|e| e.ms)
                 .min()
         };
         (found, open_min)
@@ -166,6 +178,7 @@ impl Builder {
         let mut merged: Vec<Win> = Vec::new();
         for w in encw {
             let one = EncWin {
+                seg: w.seg,
                 start: w.start,
                 end: w.end,
                 id: w.id.clone(),
@@ -176,11 +189,12 @@ impl Builder {
                 dur: w.dur,
             };
             match merged.last_mut() {
-                Some(m) if w.start <= m.end => {
+                Some(m) if w.start <= m.end && w.seg == m.seg => {
                     m.end = m.end.max(w.end);
                     m.enc.push(one);
                 }
                 _ => merged.push(Win {
+                    seg: w.seg,
                     start: w.start,
                     end: w.end,
                     enc: vec![one],
@@ -188,31 +202,47 @@ impl Builder {
             }
         }
         let starts: Vec<i64> = merged.iter().map(|w| w.start).collect();
-        let mut trash: Vec<(i64, i64)> = Vec::new();
-        let mut cur: Option<(i64, i64)> = None;
-        let lo = self.recs.partition_point(|r| r.ms < b_old);
-        for r in self.recs[lo..].iter().filter(|r| r.act) {
-            let t = r.ms;
+        let inside = |t: i64| {
             let i = starts.partition_point(|s| *s <= t);
-            if i > 0 && t <= merged[i - 1].end {
-                if let Some(c) = cur.take() {
-                    trash.push(c);
-                }
-                continue;
-            }
-            match cur {
-                Some(c) if t - c.1 <= GAP_MS => cur = Some((c.0, t)),
-                _ => {
-                    if let Some(c) = cur {
+            i > 0 && t <= merged[i - 1].end
+        };
+        let mut trash: Vec<(u32, i64, i64)> = Vec::new();
+        let mut cur: Option<(u32, i64, i64)> = None;
+        let lo = self.recs.partition_point(|r| r.ms < b_old);
+        for r in &self.recs[lo..] {
+            let t = r.ms;
+            if r.act {
+                if inside(t) {
+                    if let Some(c) = cur.take() {
                         trash.push(c);
                     }
-                    cur = Some((t, t));
+                    continue;
                 }
+                match cur {
+                    Some(c) if c.0 == r.seg && t - c.2 <= GAP_MS && t - c.1 < MAX_FIGHT_MS => {
+                        cur = Some((c.0, c.1, t));
+                    }
+                    _ => {
+                        if let Some(c) = cur {
+                            trash.push(c);
+                        }
+                        cur = Some((r.seg, t, t));
+                    }
+                }
+            } else if let Some(c) = cur
+                && c.0 == r.seg
+                && t >= c.2
+                && t - c.2 <= LAST_KILL_MS
+                && !inside(t)
+                && self.hostile_death(r)
+            {
+                cur = Some((c.0, c.1, t));
             }
         }
         trash.extend(cur);
         let mut all = merged;
-        all.extend(trash.into_iter().map(|(start, end)| Win {
+        all.extend(trash.into_iter().map(|(seg, start, end)| Win {
+            seg,
             start,
             end,
             enc: Vec::new(),
