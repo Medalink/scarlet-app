@@ -18,6 +18,14 @@ const freePort = () =>
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const UNSAFE_IN_CODE = { "<": "\\u003C", ">": "\\u003E", "/": "\\u002F", "\u2028": "\\u2028", "\u2029": "\\u2029" };
+
+/**
+ * `value` as a JavaScript literal to write into an expression for `evaluate` or `until`: JSON with `<`, `>`, `/` and the
+ * two line separators escaped, so a string reads the same and cannot end the code it is written into.
+ */
+export const js = (value) => (JSON.stringify(value) ?? "undefined").replace(/[<>/\u2028\u2029]/g, (c) => UNSAFE_IN_CODE[c]);
+
 const ATTACH_MS = 15000;
 const ANSWER_MS = 2000;
 const CLOSE_MS = 10000;

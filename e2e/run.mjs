@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { AROUND } from "../app/ui/around.js";
-import { launch } from "./cdp.mjs";
+import { js, launch } from "./cdp.mjs";
 import { impactChecks } from "./impact-checks.mjs";
 import { gearChecks } from "./gear-checks.mjs";
 import { FEATURES, featuresOf, inventedDetail } from "./map-detail-fixture.mjs";
@@ -806,7 +806,7 @@ const NOT_A_NUMBER = /NaN|undefined|Infinity|\bnull\b/;
 
 const ledgerDay = (ctx, back) => utcDay(Date.parse(`${utcDay(ctx.now)}T12:00:00Z`) - back * DAY_MS);
 
-const treasury = (app, command, args) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}))()`);
+const treasury = (app, command, args) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${js(command)}, ${js(args)}))()`);
 
 const panelRows = (app, title, joiner) =>
   app.evaluate(`(() => {
@@ -831,12 +831,12 @@ const isPair = (v) => v !== null && typeof v === "object" && !Array.isArray(v) &
 const chosenOnly = (v) => (isPair(v) ? v.chosen : Array.isArray(v) ? v.map(chosenOnly) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, chosenOnly(x)])) : v);
 
 const professionsPairs = async (app, ctx, tab, period = "all", ch = gatherer(ctx.now).name, basis = "now") =>
-  JSON.parse(await app.evaluate(`(async () => JSON.stringify(await (await import("/bridge.js")).invoke("professions_view", { ch: ${JSON.stringify(ch)}, period: ${JSON.stringify(period)}, tab: ${JSON.stringify(tab)}, basis: ${JSON.stringify(basis)} })))()`));
+  JSON.parse(await app.evaluate(`(async () => JSON.stringify(await (await import("/bridge.js")).invoke("professions_view", { ch: ${js(ch)}, period: ${js(period)}, tab: ${js(tab)}, basis: ${js(basis)} })))()`));
 
 const professionsView = async (app, ctx, tab, period = "all", ch = gatherer(ctx.now).name, basis = "now") => chosenOnly(await professionsPairs(app, ctx, tab, period, ch, basis));
 
 const professionItemPairs = async (app, ctx, tab, item, crafted, period = "all", basis = "now", ch = gatherer(ctx.now).name) =>
-  JSON.parse(await app.evaluate(`(async () => JSON.stringify(await (await import("/bridge.js")).invoke("profession_item", { ch: ${JSON.stringify(ch)}, period: ${JSON.stringify(period)}, tab: ${JSON.stringify(tab)}, item: ${item}, crafted: ${crafted}, basis: ${JSON.stringify(basis)} })))()`));
+  JSON.parse(await app.evaluate(`(async () => JSON.stringify(await (await import("/bridge.js")).invoke("profession_item", { ch: ${js(ch)}, period: ${js(period)}, tab: ${js(tab)}, item: ${item}, crafted: ${crafted}, basis: ${js(basis)} })))()`));
 
 const professionItem = async (app, ctx, tab, item, crafted, period = "all", basis = "now", ch = gatherer(ctx.now).name) => chosenOnly(await professionItemPairs(app, ctx, tab, item, crafted, period, basis, ch));
 
@@ -869,7 +869,7 @@ const openProfessions = async (app, tab) => {
 };
 
 const tradesSkills = async (app, pick, ch = "Trades-Fixture") =>
-  JSON.parse(await app.evaluate(`(async () => { const skills = (await (await import("/bridge.js")).invoke("goals", { ch: ${JSON.stringify(ch)} })).caps.skills; return JSON.stringify(${pick}); })()`));
+  JSON.parse(await app.evaluate(`(async () => { const skills = (await (await import("/bridge.js")).invoke("goals", { ch: ${js(ch)} })).caps.skills; return JSON.stringify(${pick}); })()`));
 
 const skillGroups = (app) =>
   app.evaluate(`(() => {
@@ -950,7 +950,7 @@ function detailKit(ctx, s) {
     for (let i = 3; i < px.length; i += 4 * 61) { total++; if (px[i] > 0) seen++; }
     return seen / total;
   })()`;
-  const goTo = (name) => `[...document.querySelectorAll("#body .map-item")].find((b) => b.textContent.includes(${JSON.stringify(name)})).click()`;
+  const goTo = (name) => `[...document.querySelectorAll("#body .map-item")].find((b) => b.textContent.includes(${js(name)})).click()`;
   const roof = async (app) => {
     const { frame, building } = FEATURES;
     await app.evaluate(`(() => {
@@ -2411,7 +2411,7 @@ const CHECKS = [
       fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "characters", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
       const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
       const roster = async () => JSON.parse(await app.evaluate(`(async () => { const r = await (await import("/bridge.js")).invoke("roster"); return JSON.stringify({ chars: r.chars.map((c) => ({ name: c.name, money: c.money, sessions: c.sessions.length, former: c.former ?? [] })), warband: r.warband }); })()`));
-      const call = (cmd, args) => app.evaluate(`(async () => { try { await (await import("/bridge.js")).invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)}); return "ok"; } catch (e) { return String(e); } })()`);
+      const call = (cmd, args) => app.evaluate(`(async () => { try { await (await import("/bridge.js")).invoke(${js(cmd)}, ${js(args)}); return "ok"; } catch (e) { return String(e); } })()`);
       try {
         await booted(app);
         const split = await roster();
@@ -2424,7 +2424,7 @@ const CHECKS = [
         expectEqual("the characters after combining", one.chars.map((c) => [c.name, c.former]), [[SPLIT.after, [SPLIT.before]]]);
         expectEqual("the gold of every character after combining", one.chars.reduce((a, c) => a + (c.money ?? 0), 0), balance);
         expectEqual("the sessions of the combined character", one.chars[0].sessions, 3);
-        const imported = JSON.parse(await app.evaluate(`(async () => JSON.stringify((await (await import("/bridge.js")).invoke("overview", { ch: ${JSON.stringify(SPLIT.after)} }))?.ov?.imported ?? null))()`));
+        const imported = JSON.parse(await app.evaluate(`(async () => JSON.stringify((await (await import("/bridge.js")).invoke("overview", { ch: ${js(SPLIT.after)} }))?.ov?.imported ?? null))()`));
         expectEqual("the imported history of both folders on the combined character", [imported?.sources, imported?.sales, imported?.sales_copper], [["NewSource", "OldSource"], 33, 330000]);
         expectEqual("the book of joined names", JSON.parse(read(path.join(s.out, "characters.json"))).joined, { [SPLIT.before]: SPLIT.after });
         expectEqual("the folders after combining", characterFolders(s), [SPLIT.before, SPLIT.after]);
@@ -2440,7 +2440,7 @@ const CHECKS = [
         expectEqual("the book after separating", JSON.parse(read(path.join(s.out, "characters.json"))).joined ?? {}, {});
 
         const cards = `[...document.querySelectorAll("#body .ch-card")].map((c) => c.querySelector(".ch-name").textContent)`;
-        const cardOf = (name) => `[...document.querySelectorAll("#body .ch-card")].find((c) => c.querySelector(".ch-name").textContent === ${JSON.stringify(name)})`;
+        const cardOf = (name) => `[...document.querySelectorAll("#body .ch-card")].find((c) => c.querySelector(".ch-name").textContent === ${js(name)})`;
         const selector = `[...document.querySelectorAll("#char option")].map((o) => o.value)`;
         const shownAs = (name) => name.replace("-", " ");
         await open(app, "characters", new RegExp(shownAs(SPLIT.before)));
@@ -2574,7 +2574,7 @@ const CHECKS = [
       await selectCharacter(app, "");
       await app.evaluate(`location.hash = "overview"`);
       await open(app, "data", /Data health .*Testa Fixture .*Probe Lane|Data health .*Probe Lane .*Testa Fixture/);
-      const call = (command, args = {}) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}))()`);
+      const call = (command, args = {}) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${js(command)}, ${js(args)}))()`);
       const health = await call("data_health");
       expectEqual("rows in data_health", health.map((r) => r.character).sort(), CHARACTERS.map((c) => c.name).sort());
       for (const row of health) {
@@ -2601,7 +2601,7 @@ const CHECKS = [
       const settingsFile = path.join(ctx.site.app.home, "settings.json");
       const original = read(settingsFile);
       const folder = path.join(ctx.dir, "backups");
-      const call = (command, args = {}) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}))()`);
+      const call = (command, args = {}) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${js(command)}, ${js(args)}))()`);
       const view = (v) => v.items.map((i) => i.name);
       const outFiles = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).length;
 
@@ -2609,7 +2609,7 @@ const CHECKS = [
       expectEqual("backing up before choosing a folder says so", await app.evaluate(`(async () => { try { await (await import("/bridge.js")).invoke("backup_now"); return "ok"; } catch (e) { return String(e); } })()`), "Choose a folder for backups first.");
       const set = await call("backup_set", { folder, auto: false });
       expectEqual("defaults after choosing a folder", [set.backup.keep, set.backup.every_days, set.backup.auto, set.items.length], [10, 1, false, 0]);
-      const refuse = (args) => app.evaluate(`(async () => { try { await (await import("/bridge.js")).invoke("backup_set", ${JSON.stringify(args)}); return "saved"; } catch (e) { return String(e); } })()`);
+      const refuse = (args) => app.evaluate(`(async () => { try { await (await import("/bridge.js")).invoke("backup_set", ${js(args)}); return "saved"; } catch (e) { return String(e); } })()`);
       for (const inside of [ctx.site.app.out, path.join(ctx.site.app.out, "later"), ctx.site.app.out.toUpperCase()]) {
         expectEqual(`a backup folder in the data folder is refused: ${inside}`, await refuse({ folder: inside }), "Choose a folder outside the data folder.");
       }
@@ -2737,10 +2737,10 @@ const CHECKS = [
       await selectCharacter(app, TESTA);
       await open(app, "ledger", /Results Pin as goal Rows/);
       const rows = `document.querySelectorAll("#body .ld-wrap tbody tr").length`;
-      const click = (text, within = "button") => app.evaluate(`[...document.querySelectorAll("#body .ld-wrap ${within}")].find((b) => b.textContent.trim() === ${JSON.stringify(text)}).click()`);
+      const click = (text, within = "button") => app.evaluate(`[...document.querySelectorAll("#body .ld-wrap ${within}")].find((b) => b.textContent.trim() === ${js(text)}).click()`);
       const set = (label, value, event = "change") =>
-        app.evaluate(`(() => { const c = document.querySelector('#body [aria-label=${JSON.stringify(label)}]'); c.value = ${JSON.stringify(String(value))}; c.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true })); })()`);
-      const ask = (q) => app.evaluate(`(async () => (await import("/bridge.js")).invoke("ledger_query", { q: ${JSON.stringify(q)} }))()`);
+        app.evaluate(`(() => { const c = document.querySelector('#body [aria-label=${js(label)}]'); c.value = ${js(String(value))}; c.dispatchEvent(new Event(${js(event)}, { bubbles: true })); })()`);
+      const ask = (q) => app.evaluate(`(async () => (await import("/bridge.js")).invoke("ledger_query", { q: ${js(q)} }))()`);
 
       await click("Every fall-damage death");
       await app.until(`${rows} === 1 && /Killed by Falling/.test(${BODY})`, "the fall-damage preset lists the fall");
@@ -2810,8 +2810,8 @@ const CHECKS = [
       const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
       try {
         await booted(app);
-        const click = (text, within = "button") => app.evaluate(`[...document.querySelectorAll("#body .ld-wrap ${within}")].find((b) => b.textContent.trim() === ${JSON.stringify(text)}).click()`);
-        const invoke = (command, args) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}))()`);
+        const click = (text, within = "button") => app.evaluate(`[...document.querySelectorAll("#body .ld-wrap ${within}")].find((b) => b.textContent.trim() === ${js(text)}).click()`);
+        const invoke = (command, args) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${js(command)}, ${js(args)}))()`);
         await open(app, "ledger", /Goals New goal Season rank Made by a newer Scarlet/);
         await app.until(`document.querySelectorAll("#body .ld-goal").length === 2`, "both goals this build cannot read are listed");
         expectEqual("buttons on the goals this build cannot read", await app.evaluate(`[...document.querySelectorAll("#body .ld-goal")].map((g) => [...g.querySelectorAll("button")].map((b) => b.textContent))`), [["Remove"], ["Remove"]]);
@@ -2846,7 +2846,7 @@ const CHECKS = [
       const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
       try {
         await booted(app);
-        const invoke = (command, args) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}))()`);
+        const invoke = (command, args) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${js(command)}, ${js(args)}))()`);
         const goalsLua = path.join(s.wow, "_forever_", "Interface", "AddOns", "ScarletData", "Goals.lua");
         const goalsJson = path.join(s.out, "goals.json");
         const title = 'Say "hi" \\ twice';
@@ -2886,7 +2886,7 @@ const CHECKS = [
       try {
         await booted(app);
         const ask = (subject, rest = {}) =>
-          app.evaluate(`(async () => (await import("/bridge.js")).invoke("ledger_query", { q: ${JSON.stringify({ ch: LEDGER.name, subject, filters: [], group: null, sort: { by: "time", desc: true }, limit: null, ...rest })} }))()`);
+          app.evaluate(`(async () => (await import("/bridge.js")).invoke("ledger_query", { q: ${js({ ch: LEDGER.name, subject, filters: [], group: null, sort: { by: "time", desc: true }, limit: null, ...rest })} }))()`);
         const meter = (key) => ({ filters: [{ type: "meter", meter: key }] });
 
         const fights = await ask("fights");
@@ -2922,7 +2922,7 @@ const CHECKS = [
         const creatures = await ask("kills", { group: "creature", limit: 1 });
         expectEqual("a grouping with one row shown", [creatures.rows.length, creatures.rows_total, creatures.total_count], [1, 2, allKills]);
 
-        const invoke = (command, args) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}))()`);
+        const invoke = (command, args) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${js(command)}, ${js(args)}))()`);
         const deathsQuery = { ch: null, subject: "deaths", filters: [], group: null, sort: { by: "time", desc: true }, limit: null };
         const save = (title, ch, kind) => invoke("ledger_goal_save", { goal: { id: "", title, ch, kind } });
         const worth = (target_copper) => ({ type: "net_worth", target_copper });
@@ -2955,10 +2955,10 @@ const CHECKS = [
       const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
       try {
         await booted(app);
-        const invoke = (command, args) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}))()`);
+        const invoke = (command, args) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${js(command)}, ${js(args)}))()`);
         const set = (label, value, event = "input") =>
-          app.evaluate(`(() => { const c = document.querySelector('#body [aria-label=${JSON.stringify(label)}]'); c.value = ${JSON.stringify(String(value))}; c.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true })); })()`);
-        const click = (text, within = "button") => app.evaluate(`[...document.querySelectorAll("#body .ld-wrap ${within}")].find((b) => b.textContent.trim() === ${JSON.stringify(text)}).click()`);
+          app.evaluate(`(() => { const c = document.querySelector('#body [aria-label=${js(label)}]'); c.value = ${js(String(value))}; c.dispatchEvent(new Event(${js(event)}, { bubbles: true })); })()`);
+        const click = (text, within = "button") => app.evaluate(`[...document.querySelectorAll("#body .ld-wrap ${within}")].find((b) => b.textContent.trim() === ${js(text)}).click()`);
         const results = `document.querySelector("#body .ld-wrap .panel:last-child").innerText.replace(/\\s+/g, " ")`;
         await open(app, "ledger", /Results Pin as goal Rows/);
         await set("Add filter", "level", "change");
@@ -3445,7 +3445,7 @@ const CHECKS = [
       const cards = path.join(s.home, "cards");
       fs.mkdirSync(cards, { recursive: true });
       const box = (inner) => `document.querySelector(".share-box ${inner}")`;
-      const button = (label) => `[...document.querySelectorAll(".share-box .share-actions .sc-btn")].find((b) => b.textContent === ${JSON.stringify(label)})`;
+      const button = (label) => `[...document.querySelectorAll(".share-box .share-actions .sc-btn")].find((b) => b.textContent === ${js(label)})`;
       const recapAt = `sessions/${from}-${to}`;
       const kinds = [
         { kind: "recap", hash: recapAt, press: "#body .recap-actions .share-btn", route: true, shot: true },
@@ -4372,7 +4372,7 @@ const CHECKS = [
         await app.evaluate(fit);
 
         const pressed = await app.evaluate(`[...document.querySelectorAll("#body .map-layers button")].map((b, i) => [i, b.getAttribute("aria-pressed") === "true"]).filter(([, on]) => on).map(([i]) => i)`);
-        const layers = (indexes) => app.evaluate(`(() => { const all = [...document.querySelectorAll("#body .map-layers button")]; ${JSON.stringify(indexes)}.forEach((i) => all[i].click()); })()`);
+        const layers = (indexes) => app.evaluate(`(() => { const all = [...document.querySelectorAll("#body .map-layers button")]; ${js(indexes)}.forEach((i) => all[i].click()); })()`);
         await layers(pressed);
         {
           const { frame, lake, building, wet } = FEATURES;
@@ -5198,7 +5198,7 @@ const CHECKS = [
       await open(app, "map", /Elwynn Forest 2m 9s Westfall 2m 4s/);
       const overlay = (n = 0) => app.evaluate(`(() => { const o = document.querySelectorAll("#body .rp-over")[${n}]; return o ? { points: Number(o.dataset.points), marks: Number(o.dataset.marks), arrow: o.dataset.arrow } : null; })()`);
       const slide = (v) => app.evaluate(`(() => { const s = document.querySelector("#body .rp-slider"); s.value = ${v}; s.dispatchEvent(new Event("input", { bubbles: true })); })()`);
-      const mode = (name) => app.evaluate(`[...document.querySelectorAll("#body .rp-modes button")].find((b) => b.textContent.trim() === ${JSON.stringify(name)}).click()`);
+      const mode = (name) => app.evaluate(`[...document.querySelectorAll("#body .rp-modes button")].find((b) => b.textContent.trim() === ${js(name)}).click()`);
       const toggle = `[...document.querySelectorAll("#body .rp-toggle")].find((b) => b.textContent.trim() === "Replay")`;
       expectEqual("the Replay host before it is opened", await app.evaluate(`document.querySelector("#body .rp-host").hidden`), true);
       expectEqual("overlays before Replay is opened", await app.evaluate(`document.querySelectorAll("#body .rp-over").length`), 0);
@@ -5461,7 +5461,7 @@ const CHECKS = [
       await app.evaluate(`document.querySelectorAll("#body .lg-cell")[1].click()`);
       await app.until(`document.querySelectorAll("#body .lg-cell.on").length === 1`, "a run is picked");
       await selectCharacter(app, "");
-      await app.until(`document.querySelectorAll("#body .lg-cell").length > 0 && [...document.querySelectorAll("#body .lg-cell")].every((c) => c.innerText.includes(${JSON.stringify(SHOWN.alt)}))`, "a summary of both characters");
+      await app.until(`document.querySelectorAll("#body .lg-cell").length > 0 && [...document.querySelectorAll("#body .lg-cell")].every((c) => c.innerText.includes(${js(SHOWN.alt)}))`, "a summary of both characters");
       expectEqual("summaries of both characters: one for each WoW run, not for each session", (await text(app, "#body .lg-cell")).length, GRIND.sessions.length);
       const account = await text(app, "#body .lg-cell");
       if (!account.every((c) => new RegExp(`^30m .* ${SHOWN.grind}, ${SHOWN.alt} XP [\\d,]+ Gold 0 Kills 20`).test(c)) || !/XP 6,000 /.test(account[0])) throw mismatch("a WoW run of both characters", `30m ... ${SHOWN.grind}, ${SHOWN.alt} XP 6,000 Gold 0 Kills 20 for the newest`, JSON.stringify(account));
@@ -5492,7 +5492,7 @@ const CHECKS = [
       const file = path.join(ctx.site.app.home, "settings.json");
       const cards = () => app.evaluate(`[...document.querySelectorAll("#body .sc-sessions > *")].map((c) => c.innerText.replace(/\\s+/g, " "))`);
       const cardCount = (n, what) => app.until(`document.querySelectorAll("#body .sc-sessions > *").length === ${n}`, what);
-      const press = (text, scope = "#body button") => app.evaluate(`[...document.querySelectorAll(${JSON.stringify(scope)})].find((b) => b.textContent === ${JSON.stringify(text)}).click()`);
+      const press = (text, scope = "#body button") => app.evaluate(`[...document.querySelectorAll(${JSON.stringify(scope)})].find((b) => b.textContent === ${js(text)}).click()`);
       const modeSaved = async (mode) => {
         let saved;
         for (let i = 0; i < 150; i++) {
@@ -5628,7 +5628,7 @@ const CHECKS = [
       await selectCharacter(app, TESTA);
       await open(app, "log", /kill Stonetusk Boar/);
       const search = async (term, shows) => {
-        await app.evaluate(`(() => { const q = document.querySelector('#body input[placeholder^="Search"]'); q.value = ${JSON.stringify(term)}; q.dispatchEvent(new Event("input")); })()`);
+        await app.evaluate(`(() => { const q = document.querySelector('#body input[placeholder^="Search"]'); q.value = ${js(term)}; q.dispatchEvent(new Event("input")); })()`);
         await app.until(`${patternExpression(shows)}.test(${BODY})`, `the timeline searched for ${term} shows ${shows}`);
       };
       await search("avoidable", /^(?=.*Reaper Slam \(5101\) for 412 from Harvest Reaper \(115\), the killing blow \(37 overkill\), avoidable, deadly, the killer was a creature \(level 12, elite\), 7 hits in the recap)(?=.*a fall for 640, the killing blow \(12 overkill\), avoidable, 2 hits in the recap)(?!.*from the environment)/);
@@ -5641,7 +5641,7 @@ const CHECKS = [
     async run(ctx) {
       const app = running(ctx);
       await selectCharacter(app, TESTA);
-      const spots = (map, ch) => app.evaluate(`(async () => (await import("/bridge.js")).invoke("map_layers", { map: ${map}, ch: ${JSON.stringify(ch)} }))().then((l) => l.deaths.length)`);
+      const spots = (map, ch) => app.evaluate(`(async () => (await import("/bridge.js")).invoke("map_layers", { map: ${map}, ch: ${js(ch)} }))().then((l) => l.deaths.length)`);
       await open(app, "character", /Deaths .* 2 deaths\. Killed most by (Fall|Harvest Reaper), 1 time\./);
       await open(app, "stats", / 2 Deaths /);
       await open(app, "stats", /What killed you (Fall 1 Harvest Reaper 1|Harvest Reaper 1 Fall 1) /);
@@ -5819,7 +5819,7 @@ const CHECKS = [
         app.evaluate(`${target}.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(name)}, bubbles: true, cancelable: true${extra} }))`);
       const spot = `document.querySelector(".sp")`;
       const typeIn = (value) =>
-        app.evaluate(`(() => { const i = document.querySelector(".sp input"); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+        app.evaluate(`(() => { const i = document.querySelector(".sp input"); i.value = ${js(value)}; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
       const rows = () => text(app, ".sp li");
       await app.evaluate(`document.querySelector("#char").focus()`);
       expectEqual("the spotlight before Ctrl+K", await app.evaluate(`${spot} === null`), true);
@@ -5921,10 +5921,10 @@ const CHECKS = [
       const app = running(ctx);
       const clickSetup = async (name) => {
         await app.until(
-          `[...document.querySelectorAll("#setup button")].some((b) => b.textContent === ${JSON.stringify(name)})`,
+          `[...document.querySelectorAll("#setup button")].some((b) => b.textContent === ${js(name)})`,
           `the setup shows the ${name} button`,
         );
-        await app.evaluate(`[...document.querySelectorAll("#setup button")].find((b) => b.textContent === ${JSON.stringify(name)}).click()`);
+        await app.evaluate(`[...document.querySelectorAll("#setup button")].find((b) => b.textContent === ${js(name)}).click()`);
       };
       await open(app, "settings", /WoW folders/);
       await app.evaluate(`[...document.querySelectorAll("#body button")].find((b) => b.textContent === "Run setup again").click()`);
@@ -6013,7 +6013,7 @@ const CHECKS = [
         const panel = `[...document.querySelectorAll("#body .panel")].find((p) => p.querySelector("h3")?.textContent === "Recent lines")`;
         const seen = () => app.evaluate(`(() => { const p = ${panel}; const pager = p.querySelector(".recent-pager"); const [newer, older] = pager.querySelectorAll("button");
           return JSON.stringify({ rows: p.querySelectorAll("tbody tr").length, first: p.querySelector("tbody tr td:last-child")?.textContent, range: pager.querySelector("span").textContent, shown: getComputedStyle(pager).display !== "none", newer: !newer.disabled, older: !older.disabled }); })()`).then(JSON.parse);
-        const click = (label) => app.evaluate(`[...${panel}.querySelectorAll(".recent-pager button")].find((b) => b.textContent === ${JSON.stringify(label)}).click()`);
+        const click = (label) => app.evaluate(`[...${panel}.querySelectorAll(".recent-pager button")].find((b) => b.textContent === ${js(label)}).click()`);
         const first = await seen();
         expectEqual("the first page", { ...first, first: undefined }, { rows: 25, first: undefined, range: "1–25 of 60", shown: true, newer: false, older: true });
         await click("Older");
@@ -6082,7 +6082,7 @@ const CHECKS = [
         uploads.server.close();
         throw error;
       });
-      const press = (text) => app.evaluate(`[...document.querySelectorAll("#body .sc-seg button")].find((b) => b.textContent === ${JSON.stringify(text)}).click()`);
+      const press = (text) => app.evaluate(`[...document.querySelectorAll("#body .sc-seg button")].find((b) => b.textContent === ${js(text)}).click()`);
       const webButton = `[...document.querySelectorAll("#body .recap-actions button")].find((b) => b.textContent.startsWith("Open on the website"))`;
       const recapOpen = async (hash) => {
         await app.evaluate(`location.hash = ${JSON.stringify(hash)}`);
@@ -6094,7 +6094,7 @@ const CHECKS = [
       try {
         await booted(app);
         await app.evaluate(`(async () => (await import("/bridge.js")).invoke("upload_now"))()`);
-        await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${JSON.stringify(JOINED.name)} && c.last_sync > 0))()`, "the joined loads are uploaded", 30000);
+        await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${js(JOINED.name)} && c.last_sync > 0))()`, "the joined loads are uploaded", 30000);
         await app.evaluate(`window.dispatchEvent(new Event("scarlet:web"))`);
 
         const address = await recapOpen("sessions");
@@ -6229,7 +6229,7 @@ const CHECKS = [
       const character = german(ctx.now);
       const goals = await tradesSkills(app, `skills.map((s) => [s.name, Boolean(s.unlearned)]).sort()`, character.name);
       expectEqual("how many skills the goals command reports and which of them are unlearned", goals.map(([, gone]) => gone).sort(), [false, false, true]);
-      const roster = JSON.parse(await app.evaluate(`(async () => JSON.stringify((await (await import("/bridge.js")).invoke("roster")).chars.find((c) => c.name === ${JSON.stringify(character.name)}).professions.map((p) => p.name)))()`));
+      const roster = JSON.parse(await app.evaluate(`(async () => JSON.stringify((await (await import("/bridge.js")).invoke("roster")).chars.find((c) => c.name === ${js(character.name)}).professions.map((p) => p.name)))()`));
       expectEqual("the roster's professions leave out the unlearned one under either name", roster.filter((n) => n === "Alchemy" || n === "Alchimie"), []);
     },
   },
@@ -6246,7 +6246,7 @@ const CHECKS = [
       const groups = await skillGroups(app);
       expectEqual("a group for unlearned skills", groups.Unlearned, undefined);
       expectEqual("the professions drawn", groups.Professions.map((r) => r.split(" ")[0]), ["Mining"]);
-      const roster = JSON.parse(await app.evaluate(`(async () => JSON.stringify((await (await import("/bridge.js")).invoke("roster")).chars.find((c) => c.name === ${JSON.stringify(character.name)}).professions.map((p) => p.name)))()`));
+      const roster = JSON.parse(await app.evaluate(`(async () => JSON.stringify((await (await import("/bridge.js")).invoke("roster")).chars.find((c) => c.name === ${js(character.name)}).professions.map((p) => p.name)))()`));
       expectEqual("the roster's professions", roster, ["Mining"]);
     },
   },
@@ -6311,7 +6311,7 @@ const CHECKS = [
       expectMatch("the second card", cards[1], /11s sold later/);
       expectMatch("the oldest card", cards[2], /44s 80c sold later/);
       await app.screenshot(path.join(ctx.dir, "sold-later-list.png"));
-      const { sessions } = JSON.parse(await app.evaluate(`(async () => JSON.stringify(await (await import("/bridge.js")).invoke("session_list", { ch: ${JSON.stringify(sales(ctx.now).name)} })))()`));
+      const { sessions } = JSON.parse(await app.evaluate(`(async () => JSON.stringify(await (await import("/bridge.js")).invoke("session_list", { ch: ${js(sales(ctx.now).name)} })))()`));
       const oldest = sessions[sessions.length - 1];
       await open(app, "sessions", /Earned 2s · spent 0c · sold later 44s 80c|2s in 2m .* sold later 44s 80c/, null, `sessions/${oldest.from}-${oldest.to}`);
       await app.screenshot(path.join(ctx.dir, "sold-later.png"));
@@ -6369,7 +6369,7 @@ const CHECKS = [
       await openProfessions(app, "herb");
       expectMatch("the chart of a gathering tab", await app.evaluate(BODY), /Worth by (day|week)/);
       expectEqual("place rows", (await text(app, "#body .pf-place")).length, 2);
-      const key = (selector, k, index = 0) => app.evaluate(`(() => { const n = document.querySelectorAll(${JSON.stringify(selector)})[${index}]; n.focus(); const e = new KeyboardEvent("keydown", { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }); n.dispatchEvent(e); return e.defaultPrevented; })()`);
+      const key = (selector, k, index = 0) => app.evaluate(`(() => { const n = document.querySelectorAll(${js(selector)})[${index}]; n.focus(); const e = new KeyboardEvent("keydown", { key: ${js(k)}, bubbles: true, cancelable: true }); n.dispatchEvent(e); return e.defaultPrevented; })()`);
       const opened = `document.querySelector("#body .pf-detail .pf-detail-name")?.textContent`;
       await app.until(`document.querySelector("#body .pf-table tbody tr").classList.contains("pf-on") && ${opened}`, "the first item open when the tab opens");
       const first = await app.evaluate(opened);
@@ -6668,12 +6668,12 @@ const CHECKS = [
         uploads.server.close();
         throw error;
       });
-      const invoke = (command, args = {}) => app.evaluate(`(async () => JSON.stringify(await (await import("/bridge.js")).invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})))()`).then(JSON.parse);
+      const invoke = (command, args = {}) => app.evaluate(`(async () => JSON.stringify(await (await import("/bridge.js")).invoke(${js(command)}, ${js(args)})))()`).then(JSON.parse);
       try {
         await booted(app);
         await selectCharacter(app, gatherer(ctx.now).name);
         await app.evaluate(`(async () => (await import("/bridge.js")).invoke("upload_now"))()`);
-        await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${JSON.stringify(gatherer(ctx.now).name)} && c.last_sync > 0))()`, "the gatherer is uploaded and the install registered", 30000);
+        await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${js(gatherer(ctx.now).name)} && c.last_sync > 0))()`, "the gatherer is uploaded and the install registered", 30000);
         await open(app, "professions", /All professions/, null, "professions");
         await allTime(app);
         await app.until(`/Auction prices from Fixture Ledger/.test(document.querySelector("#body .pf-prices")?.innerText ?? "")`, "the credit line", 15000);
@@ -6744,7 +6744,7 @@ const CHECKS = [
         await booted(app);
         await selectCharacter(app, hoarder(ctx.now).name);
         await app.evaluate(`(async () => (await import("/bridge.js")).invoke("upload_now"))()`);
-        await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${JSON.stringify(hoarder(ctx.now).name)} && c.last_sync > 0))()`, "the hoarder is uploaded and the install registered", 30000);
+        await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${js(hoarder(ctx.now).name)} && c.last_sync > 0))()`, "the hoarder is uploaded and the install registered", 30000);
         await refresh();
         const first = askedDays();
         expectEqual("ids in the day value requests of the first refresh", first.map((c) => c.ids.length), [200, 200, 50]);
@@ -6871,7 +6871,7 @@ const CHECKS = [
         await booted(app);
         await selectCharacter(app, who.name);
         await app.evaluate(`(async () => (await import("/bridge.js")).invoke("upload_now"))()`);
-        await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${JSON.stringify(who.name)} && c.last_sync > 0))()`, "the pricer is uploaded and the install registered", 30000);
+        await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${js(who.name)} && c.last_sync > 0))()`, "the pricer is uploaded and the install registered", 30000);
         await app.evaluate(`(async () => (await import("/bridge.js")).invoke("prices_refresh"))()`);
         expectEqual("a day a haul was priced on is a day before the first price, one is after it, one is today", [sixAgo > FIRST_AGO, twoAgo < FIRST_AGO, today], [true, true, 0]);
         const thenView = await professionsPairs(app, ctx, "herb", "all", who.name, "then");
@@ -6909,8 +6909,8 @@ const CHECKS = [
         const rowText = (name) => app.evaluate(`[...document.querySelectorAll("#body .pf-table tbody tr")].find((r) => /^${name}/.test(r.innerText))?.innerText.replace(/\\s+/g, " ").trim() ?? ""`);
         const pressed = (label) => app.evaluate(`[...document.querySelectorAll('#body .seg[aria-label="${label}"] button')].find((b) => b.getAttribute("aria-pressed") === "true")?.textContent ?? ""`);
         const pick = async (label, text) => {
-          await app.evaluate(`window.__top = document.querySelector("#body .pf-top"); [...document.querySelectorAll('#body .seg[aria-label="${label}"] button')].find((b) => b.textContent === ${JSON.stringify(text)}).click()`);
-          await app.until(`document.querySelector("#body .pf-top") !== window.__top && [...document.querySelectorAll('#body .seg[aria-label="${label}"] button')].find((b) => b.getAttribute("aria-pressed") === "true")?.textContent === ${JSON.stringify(text)} && document.querySelectorAll("#body .pf-table tbody tr").length > 0`, `${text} chosen and the view redrawn`);
+          await app.evaluate(`window.__top = document.querySelector("#body .pf-top"); [...document.querySelectorAll('#body .seg[aria-label="${label}"] button')].find((b) => b.textContent === ${js(text)}).click()`);
+          await app.until(`document.querySelector("#body .pf-top") !== window.__top && [...document.querySelectorAll('#body .seg[aria-label="${label}"] button')].find((b) => b.getAttribute("aria-pressed") === "true")?.textContent === ${js(text)} && document.querySelectorAll("#body .pf-table tbody tr").length > 0`, `${text} chosen and the view redrawn`);
         };
         const stored = () => app.evaluate(`localStorage.getItem("scarlet.professionsBasis")`);
 
@@ -6983,7 +6983,7 @@ const CHECKS = [
         await booted(app);
         await selectCharacter(app, gatherer(ctx.now).name);
         await app.evaluate(`(async () => (await import("/bridge.js")).invoke("upload_now"))()`);
-        await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${JSON.stringify(gatherer(ctx.now).name)} && c.last_sync > 0))()`, "the gatherer is uploaded and the install registered", 30000);
+        await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${js(gatherer(ctx.now).name)} && c.last_sync > 0))()`, "the gatherer is uploaded and the install registered", 30000);
         await openProfessions(app, "c197");
         await app.until(`/Auction prices from Fixture Ledger/.test(document.querySelector("#body .pf-prices")?.innerText ?? "")`, "the credit line", 15000);
 

@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { launch } from "../e2e/cdp.mjs";
+import { js, launch } from "../e2e/cdp.mjs";
 import { writeGrind, writeWow } from "../e2e/scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
@@ -71,7 +71,7 @@ try {
   const last = rows[rows.length - 1];
   const run = values.run ? `sessions/${values.run}` : last ? `sessions/${last.start}-${last.end}` : "sessions";
   const names = (values.views ?? "system,sessions,run,feats,character,character/class,character/talents,stats,map,loot,characters,items,activity,log,data,settings").split(",");
-  if (values.char) await app.evaluate(`(() => { const s = document.querySelector("#char"); s.value = ${JSON.stringify(values.char)}; s.dispatchEvent(new Event("change")); })()`);
+  if (values.char) await app.evaluate(`(() => { const s = document.querySelector("#char"); s.value = ${js(values.char)}; s.dispatchEvent(new Event("change")); })()`);
   if (values.width) await app.viewport(Number(values.width), 900);
   if (!values.fit) await app.evaluate(`(() => { const s = document.createElement("style"); s.textContent = "html,body,#shell,main,#body{height:auto!important;overflow:visible!important}body{display:block!important}#shell{display:flex;min-height:calc(100vh - 54px)}#nav{min-height:calc(100vh - 54px)}"; document.head.append(s); })()`);
   for (const name of names) {
@@ -93,11 +93,11 @@ try {
       await sleep(values.upload ? 5000 : 300);
     }
     const file = path.join(values.out, `${name.replace(/\//g, "-")}${timed ? `-at-${values.delay}ms` : ""}.png`);
-    const rect = values.clip ? await app.evaluate(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(values.clip)})].at(${Number(values.nth ?? 0)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: Math.max(0, r.left + scrollX - 12), y: Math.max(0, r.top + scrollY - 12), width: r.width + 24, height: r.height + 24 }; })()`) : null;
+    const rect = values.clip ? await app.evaluate(`(() => { const e = [...document.querySelectorAll(${js(values.clip)})].at(${Number(values.nth ?? 0)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: Math.max(0, r.left + scrollX - 12), y: Math.max(0, r.top + scrollY - 12), width: r.width + 24, height: r.height + 24 }; })()`) : null;
     await app.screenshot(file, rect ? { clip: rect } : values.fit ? {} : { full: true });
     console.log(`${name}: ${file} (drawn in ${drawnMs} ms)`);
     if (values.click) {
-      const opened = await app.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(values.click)}); if (!e) return false; e.click(); return true; })()`);
+      const opened = await app.evaluate(`(() => { const e = document.querySelector(${js(values.click)}); if (!e) return false; e.click(); return true; })()`);
       if (opened) {
         await app.until(`location.hash.slice(1) !== ${JSON.stringify(hash)} && document.querySelector("#body")?.dataset.ready === "1" && document.querySelector("#body").dataset.route === location.hash.slice(1)`, `${name} opened a page`, 60000);
         await app.until(`!document.querySelector("#body .play")`, `${name}'s opened page settled`, 6000).catch(() => {});

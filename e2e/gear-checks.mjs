@@ -2,7 +2,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { launch } from "./cdp.mjs";
+import { js, launch } from "./cdp.mjs";
 import { BARE, GEAR, GEAR_ITEMS, writeGear } from "./gear-scenario.mjs";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
@@ -183,7 +183,7 @@ export function gearChecks({ booted, selectCharacter, open, expectEqual, exportS
           await booted(app);
           await selectCharacter(app, GEAR.name);
           await app.evaluate(`(async () => (await import("/bridge.js")).invoke("upload_now"))()`);
-          await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${JSON.stringify(GEAR.name)} && c.last_sync > 0))()`, "the character is uploaded and the install registered", 30000);
+          await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.name === ${js(GEAR.name)} && c.last_sync > 0))()`, "the character is uploaded and the install registered", 30000);
           await open(app, "character", /Gear/, null, "character");
           await app.until(`document.querySelectorAll("#body .gear .gr-ic.loaded").length === 2`, "the two icons the website has are drawn", 15000);
           const drawn = (await tiles(app)).filter((t) => t.icon).map((t) => t.slot);
