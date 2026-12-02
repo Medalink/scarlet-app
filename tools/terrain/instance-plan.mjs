@@ -7,6 +7,7 @@
 // A plan with `ground: true` is drawn from the map's terrain inside its frame, with the buildings and props standing on it
 // (renderGround); its `cut` lies above everything the frame holds and its `floor` is null. The map's filler ground
 // (tools/terrain/filler.mjs) is not drawn: it stays the sheet's background, unless the row has `fields`.
+// renderPlan also gives the plan's floor mask (floorMask), which plans.json carries; a ground row has none.
 import { NO_GROUND, buildingGroups, mapBuildings } from "./files.mjs";
 import { sampleGround } from "./ground.mjs";
 import { planOf } from "./plan.mjs";
@@ -53,21 +54,58 @@ export function drawPlan(dir, map, plan, width = PLAN_WIDTH, groups = planGroups
   return planOf(groups, plan.frame, width, planHeight(width), plan.cut, plan.floor ?? -Infinity);
 }
 
-/** The picture of a plan: { rgba, width, height, share, lo, hi } as drawn by sheets.mjs draws a city's floor plan. */
+/**
+ * The picture of a plan: { rgba, width, height, share, lo, hi, mask }, drawn as sheets.mjs draws a city's floor plan.
+ * `mask` is floorMask of the plan.
+ */
 export function renderPlan(dir, map, plan, width = PLAN_WIDTH, groups = planGroups(dir, map, plan)) {
   const drawn = drawPlan(dir, map, plan, width, groups);
-  return { rgba: surveyPlan(drawn, planToneOf(drawn)), width, height: planHeight(width), ...coverageOf(drawn) };
+  return { rgba: surveyPlan(drawn, planToneOf(drawn)), width, height: planHeight(width), ...coverageOf(drawn), mask: floorMask(drawn) };
+}
+
+export const MASK_CELL = 16;
+
+/**
+ * Where a plan has floor, as the bit grid a reader tests with one lookup: { cell, width, height, bits }. The picture is cut
+ * into square cells of `cell` pixels, `width` across and `height` down, row by row from the top left. Bit n = row * width +
+ * column sits in byte n >> 3 of `bits` (base64, standard alphabet, padded) at bit n & 7, the least significant bit first,
+ * and is set when the plan draws a floor or a liquid in any pixel of that cell or of one of its 8 neighbours, so a reader
+ * does not look at the neighbours. A point at the share (px, py) of the picture is in column floor(px * pictureWidth / cell)
+ * and row floor(py * pictureHeight / cell), each at most the last. A ground row has no mask.
+ */
+export function floorMask(plan, cell = MASK_CELL) {
+  const columns = Math.ceil(plan.width / cell), rows = Math.ceil(plan.height / cell);
+  const drawn = new Uint8Array(columns * rows);
+  for (let y = 0; y < plan.height; y++) {
+    for (let x = 0; x < plan.width; x++) {
+      const i = y * plan.width + x;
+      if (!Number.isNaN(plan.floor[i]) || plan.liquid[i]) drawn[Math.floor(y / cell) * columns + Math.floor(x / cell)] = 1;
+    }
+  }
+  const bits = Buffer.alloc(Math.ceil((columns * rows) / 8));
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      let near = false;
+      for (let r = Math.max(row - 1, 0); r <= Math.min(row + 1, rows - 1) && !near; r++) {
+        for (let c = Math.max(column - 1, 0); c <= Math.min(column + 1, columns - 1); c++) if (drawn[r * columns + c]) near = true;
+      }
+      const n = row * columns + column;
+      if (near) bits[n >> 3] |= 1 << (n & 7);
+    }
+  }
+  return { cell, width: columns, height: rows, bits: bits.toString("base64") };
 }
 
 /**
  * The picture of a ground row (`ground: true`): the terrain of `map` inside the row's frame with the buildings and built props
- * standing on it, as a Survey sheet draws a zone (tools/terrain/sheets.mjs). Returns { rgba, width, height, share, lo, hi }.
+ * standing on it, as a Survey sheet draws a zone (tools/terrain/sheets.mjs). Returns { rgba, width, height, share, lo, hi,
+ * mask: null }: the ground has floor everywhere in its frame.
  */
 export function renderGround(dir, map, plan, width = PLAN_WIDTH) {
   const height = planHeight(width);
   const ground = sampleGround(dir, { map, zone: 0, ...plan.frame }, width, height, { buildings: true, props: true, filler: !plan.fields });
   forgetInstance(dir, map);
-  return { rgba: survey(ground, 1, toneOf(ground)), width, height, ...groundCoverage(ground) };
+  return { rgba: survey(ground, 1, toneOf(ground)), width, height, ...groundCoverage(ground), mask: null };
 }
 
 /** { share, lo, hi }: the share of the pixels of a Ground that have terrain, and the lowest and highest height of them in yards. */

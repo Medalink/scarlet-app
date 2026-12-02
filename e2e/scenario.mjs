@@ -589,19 +589,17 @@ export function writeDungeons(wow) {
 export const GNOMEREGAN = 90;
 
 /**
- * Kill places in Gnomeregan (map 90, five levels in `app/maps-dark/instances/plans.json`), in world yards and
- * the level each belongs to: the lowest cut above its height whose frame holds it, or above every cut the highest
- * level whose frame holds it. `z` is absent for a place
- * recorded without a height, which belongs to every level whose frame holds it.
+ * Kill places in Gnomeregan (map 90, five levels in `app/maps-dark/instances/plans.json`), in world yards. The levels
+ * each belongs to are `levelsOf` those plans. `z` is absent for a place recorded without a height.
  */
 export const PLAN_SPOTS = {
-  slime: { npc: 3001, name: "Irradiated Slime", x: -500, y: 300, z: -160, kills: 3, levels: ["l1"] },
-  leper: { npc: 3002, name: "Leper Gnome", x: -500, y: 300, z: -250, kills: 2, levels: ["l3"] },
-  agent: { npc: 3003, name: "Dark Iron Agent", x: -400, y: 200, kills: 2, levels: ["l1", "l2"] },
-  above: { npc: 3001, name: "Irradiated Slime", x: -450, y: 250, z: -100, kills: 1, levels: ["l1"] },
-  outside: { npc: 3001, name: "Irradiated Slime", x: 0, y: 0, z: -160, kills: 1, levels: [] },
-  grubbis: { npc: 4001, name: "Grubbis", x: -600, y: 200, z: -195, kills: 1, levels: ["l2"], boss: true },
-  thermaplugg: { npc: 4002, name: "Mekgineer Thermaplugg", x: -700, y: 600, z: -330, kills: 1, levels: ["l5"], boss: true },
+  slime: { npc: 3001, name: "Irradiated Slime", x: -500, y: 300, z: -160, kills: 3 },
+  leper: { npc: 3002, name: "Leper Gnome", x: -500, y: 300, z: -250, kills: 2 },
+  agent: { npc: 3003, name: "Dark Iron Agent", x: -400, y: 200, kills: 2 },
+  above: { npc: 3001, name: "Irradiated Slime", x: -450, y: 250, z: -100, kills: 1 },
+  outside: { npc: 3001, name: "Irradiated Slime", x: 0, y: 0, z: -160, kills: 1 },
+  grubbis: { npc: 4001, name: "Grubbis", x: -600, y: 200, z: -195, kills: 1, boss: true },
+  thermaplugg: { npc: 4002, name: "Mekgineer Thermaplugg", x: -700, y: 600, z: -330, kills: 1, boss: true },
 };
 
 const PLAN_START = 1795700000 + 6 * 86400;
@@ -658,6 +656,321 @@ export function writePlans(wow) {
   fs.writeFileSync(file, savedVariables(PLANS, null));
   fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
   return wow;
+}
+
+const MASK_PICTURE = [2004, 1336];
+
+/** Whether a plan of plans.json has floor at the world point (`x` north, `y` west, in yards): its frame holds it and its mask, if any, is set there. */
+export function planHasFloor(plan, point) {
+  const at = shareOf(plan, point);
+  if (!at) return false;
+  if (!plan.mask) return true;
+  const { cell, width, height } = plan.mask;
+  const bytes = Buffer.from(plan.mask.bits, "base64");
+  const column = Math.min(width - 1, Math.floor((at[0] * MASK_PICTURE[0]) / cell));
+  const row = Math.min(height - 1, Math.floor((at[1] * MASK_PICTURE[1]) / cell));
+  const n = row * width + column;
+  return ((bytes[n >> 3] >> (n & 7)) & 1) === 1;
+}
+
+const shareOf = (plan, { x, y }) => {
+  const { xNorth, xSouth, yWest, yEast } = plan.frame;
+  const at = [(yWest - y) / (yWest - yEast), (xNorth - x) / (xNorth - xSouth)];
+  return at[0] >= 0 && at[0] <= 1 && at[1] >= 0 && at[1] <= 1 ? at : null;
+};
+
+/**
+ * The keys of the plans a kill place at `point` (`x`, `y`, and `z` in yards, none for a place recorded without a height) goes
+ * on, by the rule in `app/maps-dark/README.md`: among the plans that have floor there, with a height the lowest cut at or
+ * above it, else the highest cut; without one all of them; and the frames alone when no plan has floor there.
+ */
+export function levelsOf(plans, point) {
+  const framed = plans.filter((plan) => shareOf(plan, point));
+  const floored = framed.filter((plan) => planHasFloor(plan, point));
+  const held = floored.length ? floored : framed;
+  if (point.z == null) return held.map((plan) => plan.key);
+  const byCut = [...held].sort((a, b) => a.cut - b.cut);
+  const level = byCut.find((plan) => plan.cut >= point.z) ?? byCut.at(-1);
+  return level ? [level.key] : [];
+}
+
+export const MASK_HALL = 9990;
+
+const MASK_FRAME = { xNorth: 100, xSouth: -200, yWest: 250, yEast: -200 };
+
+const maskOf = (isSet) => {
+  const cell = 16;
+  const width = Math.ceil(MASK_PICTURE[0] / cell);
+  const height = Math.ceil(MASK_PICTURE[1] / cell);
+  const bits = Buffer.alloc(Math.ceil((width * height) / 8));
+  for (let row = 0; row < height; row++) {
+    for (let column = 0; column < width; column++) {
+      const n = row * width + column;
+      if (isSet(column, row)) bits[n >> 3] |= 1 << (n & 7);
+    }
+  }
+  return { cell, width, height, bits: bits.toString("base64") };
+};
+
+const maskPicture = (mask, tone) => {
+  const [w, h] = [501, 334];
+  const bytes = Buffer.from(mask.bits, "base64");
+  const rows = Buffer.alloc(h * (1 + w * 3));
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const n = Math.min(mask.height - 1, y >> 2) * mask.width + Math.min(mask.width - 1, x >> 2);
+      const floor = ((bytes[n >> 3] >> (n & 7)) & 1) === 1;
+      const at = y * (1 + w * 3) + 1 + x * 3;
+      [rows[at], rows[at + 1], rows[at + 2]] = floor ? tone : [18, 20, 26];
+    }
+  }
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(w, 0);
+  head.writeUInt32BE(h, 4);
+  head[8] = 8;
+  head[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk("IHDR", head), pngChunk("IDAT", zlib.deflateSync(rows)), pngChunk("IEND", Buffer.alloc(0))]);
+};
+
+/**
+ * Two levels of the invented map `MASK_HALL` over one frame: `l1` (cut 0) has floor in the western 56 columns and in the
+ * southern 24 rows, `l2` (cut 100) in the eastern 56 columns. Their floors overlap in the south-east, and nothing has floor
+ * between the two halves in the north.
+ */
+export const MASK_PLANS = [
+  { key: "l1", name: "Ground Hall", cut: 0, tone: [150, 158, 168], isSet: (column, row) => column <= 55 || row >= 60 },
+  { key: "l2", name: "Upper Hall", cut: 100, tone: [168, 150, 176], isSet: (column) => column >= 70 },
+].map((plan) => {
+  const mask = maskOf(plan.isSet);
+  return { key: plan.key, name: plan.name, file: `${MASK_HALL}.${plan.key}.png`, frame: MASK_FRAME, cut: plan.cut, low: null, floor: [-20, plan.cut], width: 2004, height: 1336, mask, picture: maskPicture(mask, plan.tone) };
+});
+
+/**
+ * Kill places in `MASK_HALL`, in world yards, and the levels each belongs to by the placing rule. The gap between the halves
+ * is x -50, y 25. `z` is absent for a place recorded without a height.
+ */
+export const MASK_SPOTS = {
+  ash: { npc: 9001, name: "Ash Wisp", x: -50, y: 160, kills: 3, levels: ["l1"] },
+  bright: { npc: 9002, name: "Bright Wisp", x: -50, y: -110, kills: 2, levels: ["l2"] },
+  cinder: { npc: 9003, name: "Cinder Wisp", x: -50, y: 25, kills: 1, levels: ["l1", "l2"] },
+  echo: { npc: 9004, name: "Echo Wisp", x: -50, y: -110, z: -20, kills: 1, levels: ["l2"] },
+  flint: { npc: 9005, name: "Flint Wisp", x: -155, y: -110, z: -20, kills: 1, levels: ["l1"] },
+  gale: { npc: 9006, name: "Gale Wisp", x: -155, y: -110, z: 50, kills: 1, levels: ["l2"] },
+  hush: { npc: 9007, name: "Hush Wisp", x: -155, y: -110, kills: 1, levels: ["l1", "l2"] },
+  drift: { npc: 9008, name: "Drift Wisp", x: 1000, y: 0, kills: 1, levels: [] },
+  ox: { npc: 9101, name: "Hallkeeper Ox", x: -50, y: -110, z: 150, kills: 1, levels: ["l2"], boss: true },
+  ume: { npc: 9102, name: "Gatekeeper Ume", x: -50, y: 160, z: 50, kills: 1, levels: ["l1"], boss: true },
+  ivo: { npc: 9103, name: "Cellar Keeper Ivo", x: -50, y: 25, z: -20, kills: 1, levels: ["l1"], boss: true },
+  ada: { npc: 9104, name: "Twin Keeper Ada", x: -155, y: -110, kills: 1, levels: ["l1", "l2"], boss: true },
+};
+
+const MASK_START = 1795700000 + 10 * 86400;
+
+const masksSession = () => {
+  const kill = (s, key) => [["K", s.npc, 1, key], ["KP", s.npc, MASK_HALL, s.x * 10, s.y * 10, ...(s.z == null ? [] : [s.z * 10])]];
+  const kills = (s) => Array.from({ length: s.kills }, (_, i) => kill(s, `${s.npc}-${i}`)).flat();
+  const boss = (s) => [["E", 1, s.npc, 1, 5, s.name], ...kills(s), ["E", 0, s.npc, 1, 95], ["B", s.npc, s.name]];
+  const spots = Object.values(MASK_SPOTS);
+  const inside = [...spots.map((s) => ["N", s.npc, s.name]), ...spots.flatMap((s) => (s.boss ? boss(s) : kills(s)))];
+  let at = 100;
+  return session(MASK_START, [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [60, "Z", 1581, MASK_HALL, "party", 1, "Mask Hall", "Mask Hall"],
+    [61, "GP", 1, 5],
+    ...inside.map((row) => [at++, ...row]),
+    [at + 20, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [at + 30, "ES"],
+  ]);
+};
+
+/** A character with kills in `MASK_HALL`, an instance only the folder from `writeMaskHall` carries plans for. */
+export const MASKS = { name: "Masks-Lane", account: "E2EMASKS", sessions: [masksSession()] };
+
+/** Writes a World of Warcraft folder that holds `MASKS` and no OpenMap. */
+export function writeMasks(wow) {
+  const file = savedVariablesPath(wow, MASKS);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(MASKS, null));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
+/** Writes the plans of `MASK_HALL`, `plans.json` and the pictures it names, to `dir` (`dark/instances` of an app folder). */
+export function writeMaskHall(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  const plans = MASK_PLANS.map(({ picture, ...plan }) => ({ ...plan, bytes: picture.length }));
+  fs.writeFileSync(path.join(dir, "plans.json"), JSON.stringify({ [MASK_HALL]: { name: "Mask Hall", plans } }));
+  for (const plan of MASK_PLANS) fs.writeFileSync(path.join(dir, plan.file), plan.picture);
+}
+
+/**
+ * Kills in Gnomeregan that the addon recorded without a place, in world yards: the combat log supplies the place.
+ * Inside an instance the client hides creatures, so each kill is `K ? ?` and the session has no `N` line for its
+ * creature (the one named kill is the pup's); names come from the creature cache (`COMBAT_NAMES`).
+ * `flags` is the creature's flags in the log (0xa48 hostile, 0xa28 neutral, 0x10000 more while it is the player's target).
+ */
+export const COMBAT_SPOTS = {
+  slime: { npc: 3001, name: "Irradiated Slime", x: -500, y: 300, kills: 3, flags: "0xa48" },
+  agent: { npc: 3003, name: "Dark Iron Agent", x: -400, y: 200, kills: 2, flags: "0xa48" },
+  pup: { npc: 3004, name: "Gnome Pup", x: -300, y: 100, kills: 1, flags: "0xa28" },
+  rust: { npc: 3005, name: "Rust Sentry", x: -450, y: 250, kills: 1, flags: "0xa48" },
+  bolt: { npc: 3006, name: "Bolt Sentry", x: -470, y: 270, kills: 1, flags: "0xa48" },
+  grubbis: { npc: 4001, name: "Grubbis", x: -600, y: 200, kills: 1, flags: "0x10a48", boss: true },
+  thermaplugg: { npc: 4002, name: "Mekgineer Thermaplugg", x: -700, y: 600, kills: 1, flags: "0x10a48", boss: true },
+};
+
+const COMBAT_START = 1795700000 + 8 * 86400;
+const COMBAT_ZONE_OFFSET = -6;
+export const COMBAT_PLAYER = { guid: "Player-4242-0A1B2C3D", x: 1234.5, y: -4321.5 };
+
+const combatBuild = () => {
+  const kills = [];
+  const rows = [
+    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [60, "Z", 1581, DEADMINES, "party", 1, "The Deadmines", "The Deadmines"],
+    [61, "GP", 1, 5],
+    [62, "N", 1000, "Defias Pillager"],
+    [63, "K", 1000, 1, "m1"],
+    [63, "KP", 1000, DEADMINES, 10000, 8000, 1500],
+    [65, "K", 1001, 1, "m2"],
+    [90, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    [91, "K", 5001, 1, "o1"],
+    [95, "Z", 1581, GNOMEREGAN, "party", 1, "Gnomeregan", "Gnomeregan"],
+    [96, "GP", 1, 5],
+  ];
+  kills.push({ npc: 1000, map: DEADMINES, at: 63, own: true }, { npc: 1001, map: DEADMINES, at: 65 }, { npc: 5001, map: 0, at: 91 });
+  const { slime, agent, pup, rust, bolt, grubbis, thermaplugg } = COMBAT_SPOTS;
+  const order = [
+    ...[0, 1, 2].map(() => ({ spot: slime })),
+    { spot: agent },
+    { spot: pup, named: true },
+    { spot: agent, sameSecond: true, deathBefore: 100 },
+    { spot: rust, deathBefore: 100 },
+    { spot: bolt, sameSecond: true },
+    { spot: grubbis },
+    { spot: thermaplugg },
+  ];
+  let at = 100;
+  let killAt = at;
+  const count = {};
+  for (const { spot, named, sameSecond, deathBefore } of order) {
+    if (spot.boss) rows.push([at++, "E", 1, spot.npc, 1, 5, spot.name]);
+    if (!sameSecond) killAt = at++;
+    const n = (count[spot.npc] = (count[spot.npc] ?? -1) + 1);
+    rows.push([killAt, "K", ...(named ? [spot.npc, 1, `${spot.npc}-${n}`] : ["?", "?"])]);
+    kills.push({ npc: spot.npc, map: GNOMEREGAN, at: killAt, spot, named: !!named, deathBefore: deathBefore ?? 300 });
+    if (spot.boss) rows.push([at++, "E", 0, spot.npc, 1, 95], [at++, "B", spot.npc, spot.name]);
+  }
+  rows.push([at + 20, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"], [at + 30, "ES"]);
+  return { rows, kills };
+};
+
+const combatBuilt = combatBuild();
+
+/** A character whose kills in Gnomeregan have no `KP` line: the addon cannot read its position inside an instance. */
+export const COMBAT = { name: "Combat-Lane", account: "E2ECOMBAT", sessions: [session(COMBAT_START, combatBuilt.rows)] };
+
+/** Each kill of `COMBAT` with its time in epoch milliseconds and, for a kill in Gnomeregan, the line that gives it a place. */
+export const COMBAT_KILLS = combatBuilt.kills.map((k) => {
+  const ms = (COMBAT_START + k.at) * 1000;
+  return { ...k, ms, place: k.spot ? `${ms + 1}\tKP\t${k.npc}\t${GNOMEREGAN}\t${k.spot.x * 10}\t${k.spot.y * 10}\t` : null };
+});
+
+const combatStamp = (ms) => {
+  const t = new Date(ms + COMBAT_ZONE_OFFSET * 3_600_000);
+  const p = (n, w = 2) => String(n).padStart(w, "0");
+  return `${t.getUTCMonth() + 1}/${t.getUTCDate()}/${t.getUTCFullYear()} ${p(t.getUTCHours())}:${p(t.getUTCMinutes())}:${p(t.getUTCSeconds())}.${p(t.getUTCMilliseconds(), 3)}${COMBAT_ZONE_OFFSET}`;
+};
+
+const combatInfo = (guid, x, y, map) => `${guid},0000000000000000,500,1000,0,0,0,0,0,0,100,0,0,0,${x.toFixed(2)},${y.toFixed(2)},${map},1.5708,60`;
+
+const combatGuid = (map, npc, n) => `Creature-0-4242-${map}-${100 + (n % 7)}-${npc}-${(0x1a000000 + n).toString(16).toUpperCase().padStart(10, "0")}`;
+
+const COMBAT_NAMES = { 1000: "Defias Pillager", 1001: "Defias Watchman", 3001: "Irradiated Slime", 3003: "Dark Iron Agent", 3004: "Gnome Pup", 3005: "Rust Sentry", 3006: "Bolt Sentry", 4001: "Grubbis, the Fat", 4002: "Mekgineer Thermaplugg", 5001: "Young Wolf" };
+
+/** The creature names of the invented client cache: what the app shows for a creature the session never named. */
+export const COMBAT_CACHE = { 1000: "Defias Pillager", 1001: "Defias Watchman", 3001: "Irradiated Slime", 3003: "Dark Iron Agent", 3004: "Gnome Pup", 3005: "Rust Sentry", 3006: "Bolt Sentry", 4001: "Grubbis", 4002: "Mekgineer Thermaplugg", 5001: "Young Wolf" };
+
+const creatureCache = (names) => {
+  const header = Buffer.alloc(24);
+  header.write("BOMW", 0, "latin1");
+  header.writeUInt32LE(4, 16);
+  const records = Object.entries(names).map(([id, name]) => {
+    const text = Buffer.from(name, "utf8");
+    const payload = Buffer.alloc(Math.max(16, 15 + text.length + 1));
+    payload.writeUInt16LE(text.length + 1, 4);
+    text.copy(payload, 15);
+    const head = Buffer.alloc(8);
+    head.writeUInt32LE(Number(id), 0);
+    head.writeUInt32LE(payload.length, 4);
+    return Buffer.concat([head, payload]);
+  });
+  return Buffer.concat([header, ...records, Buffer.alloc(8)]);
+};
+
+const COMBAT_HEADER = "COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,1,BUILD_VERSION,1.15.8,PROJECT_ID,5";
+
+const combatLines = ({ advanced }) => {
+  const lines = [[COMBAT_KILLS[0].ms - 30_000, COMBAT_HEADER]];
+  const player = COMBAT_PLAYER;
+  COMBAT_KILLS.forEach((k, n) => {
+    if (advanced && !k.spot && !k.own && k.map !== 0) return;
+    const spot =k.spot ?? { name: COMBAT_NAMES[k.npc], flags: "0xa48", x: 0, y: 0 };
+    const guid = combatGuid(k.map, k.npc, n);
+    const name = `"${COMBAT_NAMES[k.npc] ?? spot.name}"`;
+    const hit = (ms, info, how) => (advanced ? [ms, how(info)] : [ms, how(null)]);
+    const spell = (info) => `SPELL_DAMAGE,${player.guid},"${COMBAT.name}",0x511,0x0,${guid},${name},${spot.flags},0x0,133,"Fireball",0x4,${info ?? "0000000000000000,0000000000000000"},41,-1,4,0,0,0,1,nil,nil`;
+    const swing = (info) => `SWING_DAMAGE,${player.guid},"${COMBAT.name}",0x511,0x0,${guid},${name},${spot.flags},0x0,${info ?? "0000000000000000,0000000000000000"},12,-1,1,0,0,0,nil,nil,nil`;
+    const heal = (info) => `SPELL_HEAL,${player.guid},"${COMBAT.name}",0x511,0x0,${player.guid},"${COMBAT.name}",0x511,0x0,2061,"Flash Heal",0x2,${info ?? "0000000000000000,0000000000000000"},30,0,0,nil`;
+    const first = advanced ? combatInfo(guid, spot.x + 5.25, spot.y - 4.75, k.map) : null;
+    const last = advanced ? combatInfo(guid, spot.x + 0.04, spot.y + 0.04, k.map) : null;
+    const died = k.ms - (k.deathBefore ?? 300);
+    lines.push(hit(died - 600, first, spell));
+    lines.push(hit(died - 400, advanced ? combatInfo(player.guid, player.x, player.y, k.map) : null, heal));
+    lines.push(hit(died - 100, last, swing));
+    lines.push([died, `UNIT_DIED,0000000000000000,nil,0x80000000,0x80000000,${guid},${name},${spot.flags},0x0`]);
+    if (k.npc === 3003 && k.ms === COMBAT_KILLS.find((c) => c.npc === 3003).ms) {
+      const pet = combatGuid(k.map, 3003, 900 + n);
+      lines.push(hit(k.ms - 150, advanced ? combatInfo(pet, 4567.8, -3456.7, k.map) : null, (info) => `SWING_DAMAGE,${pet},"Imp",0x1148,0x0,${guid},${name},${spot.flags},0x0,${info ?? "0000000000000000,0000000000000000"},5,-1,1,0,0,0,nil,nil,nil`));
+      lines.push([k.ms - 100, `UNIT_DIED,0000000000000000,nil,0x80000000,0x80000000,${pet},"Imp",0x1148,0x0`]);
+    }
+  });
+  return lines.sort((a, b) => a[0] - b[0]).map(([ms, text]) => `${combatStamp(ms)}  ${text}\n`);
+};
+
+export const COMBAT_LOGS = { advanced: "WoWCombatLog-120126_201500.txt", plain: "WoWCombatLog-120126_233000.txt" };
+
+/** Writes the World of Warcraft folder of `COMBAT`, with its creature cache and no combat log yet. */
+export function writeCombat(wow) {
+  const file = savedVariablesPath(wow, COMBAT);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, savedVariables(COMBAT, null));
+  const cache = path.join(wow, "_forever_", "Cache", "WDB", "enUS");
+  fs.mkdirSync(cache, { recursive: true });
+  fs.writeFileSync(path.join(cache, "creaturecache.wdb"), creatureCache(COMBAT_CACHE));
+  fs.mkdirSync(path.join(wow, "_forever_", "Interface", "AddOns", "Scarlet"), { recursive: true });
+  return wow;
+}
+
+/**
+ * Writes or grows a combat log in the game folder's `Logs`. `plain` is a log without advanced positions. For the
+ * advanced one, `first` writes the first half and the start of the next line, `rest` appends the rest, and `all`
+ * writes it whole.
+ */
+export function writeCombatLog(wow, stage) {
+  const dir = path.join(wow, "_forever_", "Logs");
+  fs.mkdirSync(dir, { recursive: true });
+  if (stage === "plain") return fs.writeFileSync(path.join(dir, COMBAT_LOGS.plain), combatLines({ advanced: false }).join(""));
+  const lines = combatLines({ advanced: true });
+  const whole = lines.join("");
+  const cut = lines.slice(0, Math.floor(lines.length / 2)).join("");
+  const halfway = cut + lines[Math.floor(lines.length / 2)].slice(0, 40);
+  const file = path.join(dir, COMBAT_LOGS.advanced);
+  if (stage === "first") return fs.writeFileSync(file, halfway);
+  if (stage === "rest") return fs.appendFileSync(file, whole.slice(halfway.length));
+  return fs.writeFileSync(file, whole);
 }
 
 const noonDaysAgo = (now, days) => {

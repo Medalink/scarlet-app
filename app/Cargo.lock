@@ -3087,7 +3087,7 @@ dependencies = [
 [[package]]
 name = "scarlet-part"
 version = "0.1.0"
-source = "git+https://github.com/Medalink/scarlet-web?rev=2ed77e37151f55a7ffff5baf070a147543b836fd#2ed77e37151f55a7ffff5baf070a147543b836fd"
+source = "git+https://github.com/Medalink/scarlet-web?rev=4ceca3de68f84a0f82619f36ee69fcf35d43e4c7#4ceca3de68f84a0f82619f36ee69fcf35d43e4c7"
 dependencies = [
  "lexopt",
  "serde_json",

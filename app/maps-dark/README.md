@@ -36,7 +36,7 @@ node tools/terrain/around.mjs <files dir> app/maps-dark all --quality 0.6
 
 `instances/` holds 54 plans of 29 dungeon and raid maps, `<map id>.<key>.webp` at 2004 x 1336, and `plans.json`
 (each plan's name, file, bytes, frame in world yards, cut and lower bound in yards, lowest and highest floor drawn in
-yards, width and height). A plan is drawn like the Ironforge and Undercity sheets: the map's own building model seen
+yards, width, height and mask). A plan is drawn like the Ironforge and Undercity sheets: the map's own building model seen
 from above with everything above the cut height left out, floors in greys shaded by height, steps and walls as edge
 lines, lava, water and slime as muted fills. A level drawn with a lower bound shows its own floor only; one drawn
 without shows the highest floor under its cut, so it also holds the open rooms below it. A plan of an instance that
@@ -44,9 +44,22 @@ stands on outdoor ground (`ground: true` in the table) is a Survey sheet instead
 with water, buildings and props, and a cut above everything the frame holds. The flat placeholder ground around the
 played area (tools/terrain/filler.mjs: chunks within 1 yard of flat, in a region of at least 100 chunks of one height) is
 left as the sheet's background, except on a row with `fields: true` (Stratholme, which stands in the middle of that
-ground). A point at height z belongs to the plan
-with the lowest cut above z whose frame holds it, and a point above every cut to the highest of the plans whose frame
-holds it.
+ground).
+
+A plan's `mask` says where the plan draws floor or liquid, so a point inside the frame of a level it does not draw
+(the open air over a lower level, or a room that belongs to another level) is not put on it. It is
+`{ "cell": 16, "width": 126, "height": 84, "bits": "<base64>" }`, or `null` for a ground plan, which has floor
+everywhere in its frame. The picture is cut into 16 pixel cells, `width` across and `height` down, row by row from the
+top left. Bit n = row * width + column is in byte n >> 3 of `bits` (base64, standard alphabet, padded) at bit n & 7, the
+least significant bit first; the decoded bytes are ceil(width * height / 8) long. A bit is set when the plan draws floor
+or liquid in any pixel of its cell or of one of its 8 neighbours (widened when the file is written, so a reader tests one
+cell). A point at the share (px, py) of the picture, each 0 to 1, is in column floor(px * 2004 / cell) and row
+floor(py * 1336 / cell), each at most the last.
+
+A plan has floor at a point when its frame holds the point and its mask, if it has one, is set at the point's cell. A
+point at height z belongs, among the plans that have floor at it, to the one with the lowest cut at or above z, and above
+every such cut to the one with the highest cut. A point with no height belongs to every plan that has floor at it. When
+no plan has floor at a point but some frame holds it, the frames alone decide in the same way.
 `tools/terrain/instances.mjs` is the table of what is drawn: per map, each plan's frame, cut height, lower bound and, when
 needed, the buildings it draws and the groups it leaves out. It is a reviewed table, not a rule: a draft comes from
 `node tools/terrain/instances-draft.mjs <files dir> <map id>`, which also proposes a ground row, and a map is in the

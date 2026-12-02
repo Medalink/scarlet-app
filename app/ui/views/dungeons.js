@@ -324,6 +324,7 @@ function lootTab(e) {
   return [q, grid, note];
 }
 
+const creatureLabel = (k) => k.name || `Creature ${k.npc}`;
 const CREATURE_COLORS = ["#2f9ec4", "#9a7df2", "#e0a33a", "#4fbf8a", "#d46fb0", "#7fb2ff", "#c7d65a", "#e8845a", "#8fd6d0", "#b69bff"];
 const colorOf = (order, npc) => CREATURE_COLORS[Math.max(0, order.indexOf(npc)) % CREATURE_COLORS.length];
 
@@ -396,6 +397,30 @@ function placeOnFloor(floor, k) {
   return px >= 0 && px <= 1 && py >= 0 && py <= 1 ? [px, py] : null;
 }
 
+const PLAN_PICTURE = [2004, 1336];
+
+function floorMask(raw) {
+  if (!raw) return { has: () => true };
+  const bytes = Uint8Array.from(atob(raw.bits), (c) => c.charCodeAt(0));
+  const at = (share, size, count) => Math.min(count - 1, Math.max(0, Math.floor((share * size) / raw.cell)));
+  return {
+    has(px, py) {
+      const n = at(py, PLAN_PICTURE[1], raw.height) * raw.width + at(px, PLAN_PICTURE[0], raw.width);
+      return ((bytes[n >> 3] >> (n & 7)) & 1) === 1;
+    },
+  };
+}
+
+function placing(floors, k) {
+  const framed = floors.map((f) => ({ f, at: placeOnFloor(f, k) })).filter((h) => h.at);
+  const floored = framed.filter((h) => h.f.mask.has(h.at[0], h.at[1]));
+  const held = (floored.length ? floored : framed).map((h) => h.f);
+  if (k.z == null) return held;
+  const byCut = held.sort((a, b) => a.cut - b.cut);
+  const level = byCut.find((f) => f.cut >= k.z / TENTH) ?? byCut.at(-1);
+  return level ? [level] : [];
+}
+
 const words = (s) => norm(s).replace(/’/g, "'").replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
 const wordsIn = (whole, part) => part.length > 0 && whole.some((_, i) => part.every((w, k) => whole[i + k] === w));
 
@@ -413,31 +438,22 @@ function planFloors(plans, e, journal) {
     credit: SURVEY_CREDIT,
     cut: p.cut,
     yards: [WORLD_ORIGIN - p.frame.yWest, WORLD_ORIGIN - p.frame.xNorth, p.frame.yWest - p.frame.yEast],
+    mask: floorMask(p.mask),
     mine: new Set(),
     pins: [],
   }));
-  const holding = (k) => {
-    const z = k.z == null ? null : k.z / TENTH;
-    const held = floors.filter((f) => placeOnFloor(f, k));
-    if (z == null) return held;
-    const byCut = held.sort((a, b) => a.cut - b.cut);
-    const level = byCut.find((f) => f.cut >= z) ?? byCut.at(-1);
-    return level ? [level] : [];
-  };
-  for (const k of places) for (const f of holding(k)) f.mine.add(k);
-  const npcsOf = new Map();
-  for (const c of e.rec?.creatures ?? []) npcsOf.set(norm(c.name), [...(npcsOf.get(norm(c.name)) ?? []), c.npc]);
+  const on = new Map(places.map((k) => [k, placing(floors, k)]));
+  for (const [k, held] of on) for (const f of held) f.mine.add(k);
   bossRows(e).forEach(({ name, stat }, i) => {
-    const npcs = npcsOf.get(norm(name)) ?? [];
     let best = null;
-    for (const k of places) if (npcs.includes(k.npc) && (!best || k.n > best.n) && holding(k).length) best = k;
+    for (const k of places) if (k.name && norm(k.name) === norm(name) && (!best || k.n > best.n) && on.get(k).length) best = k;
     if (!best) {
       const spot = journalSpot(journal, name);
       const floor = spot && floors.find((f) => f.plan === spot.plan);
       if (floor) floor.pins.push({ n: i + 1, name, x: spot.x / 1000, y: spot.y / 1000, stat });
       return;
     }
-    const floor = holding(best)[0];
+    const floor = on.get(best)[0];
     const [x, y] = placeOnFloor(floor, best);
     floor.pins.push({ n: i + 1, name, x, y, stat });
   });
@@ -461,7 +477,6 @@ function drawFloor(canvas, bitmap, e, floor, filter, order) {
   let placed = 0;
   const places = e.rec?.kill_places ?? [];
   if (floor.yards) {
-    const names = new Map((e.rec?.creatures ?? []).map((c) => [c.npc, c.name]));
     for (const k of places) {
       if (filter !== NO_CREATURE && k.npc !== filter) continue;
       if (floor.mine && !floor.mine.has(k)) continue;
@@ -471,7 +486,7 @@ function drawFloor(canvas, bitmap, e, floor, filter, order) {
       const x = at[0] * canvas.width;
       const y = at[1] * canvas.height;
       const r = drawDot(ctx, x, y, k.n, colorOf(order, k.npc));
-      hits.push({ x, y, r, text: `${names.get(k.npc) || `Creature ${k.npc}`}|${plural(k.n, "kill", "kills")} here` });
+      hits.push({ x, y, r, text: `${creatureLabel(k)}|${plural(k.n, "kill", "kills")} here` });
     }
   }
   for (const p of bossPins(e, floor)) {
@@ -484,7 +499,7 @@ function drawFloor(canvas, bitmap, e, floor, filter, order) {
   return placed;
 }
 
-function drawPlot(canvas, places, names, filter, order) {
+function drawPlot(canvas, places, filter, order) {
   const ctx = prepare(canvas);
   const shown = places.filter((k) => filter === NO_CREATURE || k.npc === filter);
   const hits = [];
@@ -534,7 +549,7 @@ function drawPlot(canvas, places, names, filter, order) {
     const x = (-p.y / TENTH) * k + ox;
     const y = (-p.x / TENTH) * k + oy;
     const r = drawDot(ctx, x, y, p.n, colorOf(order, p.npc));
-    hits.push({ x, y, r, text: `${names.get(p.npc) || `Creature ${p.npc}`}|${plural(p.n, "kill", "kills")} here` });
+    hits.push({ x, y, r, text: `${creatureLabel(p)}|${plural(p.n, "kill", "kills")} here` });
   }
   canvas._hits = hits;
 }
@@ -554,7 +569,7 @@ function mapTab(e, data, token) {
   const plans = data.plans?.[e.instance] ?? [];
   const floors = plans.length ? planFloors(plans, e, data.bosses?.[e.instance] ?? []) : data.catalog ? (e.cat?.floors ?? []) : [];
   const places = e.rec?.kill_places ?? [];
-  const names = new Map((e.rec?.creatures ?? []).map((c) => [c.npc, c.name]));
+  const names = new Map(places.filter((k) => k.name).map((k) => [k.npc, k.name]));
   const order = [...new Set(places.map((k) => k.npc))];
   const counts = new Map();
   for (const k of places) counts.set(k.npc, (counts.get(k.npc) ?? 0) + k.n);
@@ -619,7 +634,7 @@ function mapTab(e, data, token) {
       else status.textContent = `${num(placed)} of ${plural(total, "kill place", "kill places")} on this floor.`;
       plotPanel.hidden = Boolean(floor.yards) || !places.length;
     }
-    if (!plotPanel.hidden) drawPlot(plot, places, names, filter, order);
+    if (!plotPanel.hidden) drawPlot(plot, places, filter, order);
     drawLegend();
   };
 

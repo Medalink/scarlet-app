@@ -3,7 +3,8 @@
 // Draws the floor plans of the dungeons and raids in tools/terrain/instances.mjs: one image per plan,
 // <out dir>/<map id>.<key>.<format>, 2004 x 1336, and <out dir>/plans.json, which lists for each instance and plan its
 // name, key, file, bytes, frame in yards, cut and lower bound (`low`, or null) in yards, the lowest and highest floor
-// drawn in yards, and its width and height.
+// drawn in yards, its width and height, and its `mask`: where the plan has floor, in 16 pixel cells (floorMask in
+// tools/terrain/instance-plan.mjs, which gives the layout), or null for a ground row, which has floor everywhere in its frame.
 // A plan is drawn like the floor plan of Ironforge and Undercity (tools/terrain/plan.mjs, `surveyPlan`): everything
 // above its cut height is left out, floors are greys shaded by height, steps and walls are edge lines. A row of the table
 // names its frame, cut, lower bound and buildings, so nothing is guessed here (tools/terrain/instance-plan.mjs). A row with
@@ -93,7 +94,7 @@ async function main() {
           size = data.length;
           plans++;
           bytes += size;
-          list[id].plans.push({ key: plan.key, name: plan.name, file, bytes: size, frame: plan.frame, cut: plan.cut, low: plan.floor, floor: [yards(drawn.lo), yards(drawn.hi)], width: drawn.width, height: drawn.height });
+          list[id].plans.push({ key: plan.key, name: plan.name, file, bytes: size, frame: plan.frame, cut: plan.cut, low: plan.floor, floor: [yards(drawn.lo), yards(drawn.hi)], width: drawn.width, height: drawn.height, mask: drawn.mask });
           console.log(`${id}.${plan.key} ${drawn.width}x${drawn.height} ${(drawn.share * 100).toFixed(0)}% ${((Date.now() - t0) / 1000).toFixed(1)}s`);
         } catch (e) {
           if (e instanceof EncoderGone) throw e;

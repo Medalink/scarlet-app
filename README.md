@@ -66,7 +66,7 @@ one-file change; printed apart from the checks) and writes an invented World of 
   Feats view with uploading off (nothing sent to a local stand-in for the website), the
   character filter, the Sessions list in each mode with its Start and Stop, its cards with the route on the survey picture, the five players grouped with a run and a count of the rest, the experience or net gold an hour and every character of a run, sessions recorded through two sources counted once and in time order, the website settings with Counts from other addons on, a saved setting, an export from inside the app, no reported errors and a clean close with nothing written to the
   app's default settings, profile or Documents folders, the Run key or the build folders.
-- 154 checks take about 170 s, 2 s of that the app starting.
+- 171 checks take about 320 s, 2 s of that the app starting.
 - The app runs on a Windows desktop of its own (`e2e/hidden-desktop.ps1`), so no window appears and nothing takes the
   keyboard. The command exits 3 if a window of the app is ever found on the desktop in use. Exit 1 is a failed check,
   exit 2 a usage error.
@@ -110,19 +110,51 @@ cuts every map into a folder with no window and writes `cut.log` there.
 The Dungeons view (`#dungeons/<instance>/<overview|bosses|creatures|loot|map>`) folds a character's events into
 runs, bosses, creatures, boss drops and kill places for every party or raid instance. `scarlet export` writes the runs to
 `tables/dungeon_runs.csv`. The app carries Survey floor plans of 18 dungeons and raids (`app/maps-dark/instances/`, bundled
-as `dark/instances/`); the `dungeons` command returns each instance's plans from `plans.json` with the character's book, and
+as `dark/instances/`); the `dungeons` command returns each instance's plans from `plans.json`, floor masks included, with the character's book, and
 `dungeon_plan_image` returns one plan's WebP by instance and key, only for a plan `plans.json` names. For any other instance
 the app reads the dungeon list, the bosses in the game's order, the floors and the boss pins from the player's OpenMap tables
 (`Places.lua`, `DungeonMaps.lua`, `DungeonDrawn.lua`, `DungeonMinimap.lua`, `DungeonBosses.lua`), and `dungeon_floor_image`
 returns one floor as a WebP, cut from OpenMap's tiles into `<data folder>\openmap-dungeons\<OpenMap version>-<cut version>`
 and darkened. Nothing of OpenMap's is copied into this repository.
 
-Kill places come from `KP` lines (the player's position when a creature died, inside an instance). On a plan, a kill place
-goes on the plan with the lowest cut above its height whose frame holds it, or, above every cut, on the highest of the
-plans whose frame holds it (a place with no height goes on every plan whose frame holds it), and a boss is pinned at the kill place with the most kills of a creature of its name. On an OpenMap floor
+Kill places come from `KP` lines. The addon cannot write them inside an instance, where the client hides the player's
+position, so the `scarlet` command adds them from the game's combat log (see below). A plan has floor at a point when
+its frame holds the point and its floor mask (`app/maps-dark/README.md`), if it has one, is set at that point. A kill
+place goes on the plan with the lowest cut above its height among the plans that have floor there, or, above every cut,
+on the highest of them; a place with no height goes on every plan that has floor there. Where no plan has floor but some
+frame holds the point, the frames alone decide. A boss is pinned at the kill place with the most kills of a creature of
+its name, on the first plan the place goes on. On an OpenMap floor
 with `yards` they are drawn on the picture; on a floor without, they are drawn in a Kill places plot in yards. Without `KP`
 lines every tab still shows its runs, bosses and drops, and the map says no kill places are recorded. An instance with plans
 shows its Map tab without OpenMap; any other still asks for it.
+
+### Kill places from the combat log
+
+Every export reads the creature deaths in the game folder's `Logs/WoWCombatLog-*.txt` (the advanced combat log, which
+carries each creature's position). A death counts when the creature is a hostile or neutral NPC (flags `0xa48` or
+`0xa28`) inside an instance (map id above 1); its place is the last position the log gave that creature before it died.
+A player's position is never read, kept or written, and totems and pets are not kills. A log without positions, an
+unreadable log or a half-written last line is skipped without failing the export.
+
+- `out/combatlogs/<log name>.deaths` is the kept store, one small text file per log: the offset and length read so far,
+  then one `ms`, `instance`, `npc`, `x`, `y` row per death (x and y in tenths of yards). A growing log is read on from
+  its offset at the next export, an unchanged one costs a stat, and the store stays when the game deletes the log. Only a
+  log never read starts an export on its own: the kills a log's new lines belong to reach the app with the addon's next
+  save, which starts one. A log archived as
+  `out/combatlogs/<log name>.zst` whose `.txt` is gone is read from the archive once.
+- For each character, every `K` inside an instance (the last `Z` instance type is not `none`) that has no `KP` of its own
+  gets `KP <npc> <instance> <x> <y> ""`, one millisecond after the `K`. Inside an instance the client hides creatures, so
+  the addon writes the kill as `K ? ?`: such a kill takes the nearest death in that instance within 5 s (the earlier
+  one on a tie), and the `KP` carries the npc id the combat log gives that death. A `K` that names its creature needs a
+  death of that creature within 5 s. Each death is used once, so two creatures dying in the same second each get
+  their own place. Recordings made before 2026-12-02 have no `N` line for a creature killed inside an instance. The
+  creature's name comes from the client's creature cache (`Cache/WDB/<locale>/creaturecache.wdb`, kept as
+  `out/wdb-creatures.json`), the same fallback every recap and table uses, and each kill place carries it. These lines live in
+  `out/<Name-Surname>/payloads/kp-<header>.scl`, one derived file per payload header, rebuilt whole from the `K` events and
+  the store and rewritten only when its bytes change. Archived payloads are never rewritten. Every reader takes the file
+  like any other payload, so past sessions, the Dungeons view, tables and uploads need nothing extra.
+
+Reading a 40 MB log once takes about 0.1 s on top of an export, and an export with nothing new about 0.04 s.
 
 ## Map place names
 

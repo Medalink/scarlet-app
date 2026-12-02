@@ -3,6 +3,7 @@
 
 use crate::addons;
 use crate::archive;
+use crate::combatlog;
 use crate::counts;
 use crate::dungeonjournal;
 use crate::events;
@@ -15,6 +16,7 @@ use crate::importarchive::Archive;
 use crate::intel;
 use crate::inventory::{self, Inventory};
 use crate::joins;
+use crate::killplaces;
 use crate::lua::{self, Lua};
 use crate::market_lua;
 use crate::marks::{self, Cursor, Seen};
@@ -303,6 +305,7 @@ pub fn has_new_all(wows: &[PathBuf], out: &Path) -> bool {
         || imports_stale(wows, out)
         || fishing_stale(wows, out)
         || counts_stale(wows, out)
+        || combatlog::stale(wows, out)
         || find_sv_all(wows).unwrap_or_default().iter().any(|sv| {
             let t = fs::metadata(sv).and_then(|m| m.modified()).ok();
             match (t, done) {
@@ -454,6 +457,8 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
             own.push(name.clone());
         }
     }
+    let deaths_changed = combatlog::refresh(wows, out);
+    let deaths = combatlog::load(out);
     for (name, run) in &runs {
         let dir = out.join(name);
         let payloads = dir.join("payloads");
@@ -474,6 +479,7 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
             run.first_t,
             &payload,
         )?;
+        place_kills(&dir, name, &deaths);
 
         rebuild_derived(&dir, name, &own, addon.get(name))?;
         out!(
@@ -493,10 +499,23 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
         );
     }
 
-    for r in &moved {
-        let dir = out.join(&r.to);
-        if !runs.contains_key(&r.to) && dir.join("payloads").is_dir() {
-            rebuild_derived(&dir, &r.to, &own, addon.get(&r.to))?;
+    let mut placed: Vec<String> = Vec::new();
+    if deaths_changed {
+        for name in own.iter().filter(|n| !runs.contains_key(*n)) {
+            let dir = out.join(name);
+            if dir.join("payloads").is_dir() && place_kills(&dir, name, &deaths) {
+                placed.push(name.clone());
+            }
+        }
+    }
+
+    let mut again: Vec<&String> = moved.iter().map(|r| &r.to).chain(&placed).collect();
+    again.sort();
+    again.dedup();
+    for name in again {
+        let dir = out.join(name);
+        if !runs.contains_key(name) && dir.join("payloads").is_dir() {
+            rebuild_derived(&dir, name, &own, addon.get(name))?;
         }
     }
 
@@ -516,6 +535,7 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
 
     let mut touched: Vec<String> = runs.keys().cloned().collect();
     touched.extend(moved.iter().map(|r| r.to.clone()));
+    touched.extend(placed.iter().cloned());
     let rebuild_tables = tables_rev_differs(out);
     let mut tables_rebuilt = true;
     if rebuild_tables {
@@ -560,6 +580,7 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
         || counts_wrote
         || creatures_wrote
         || rejoined
+        || !placed.is_empty()
         || !moved.is_empty();
     if runs.is_empty() && addon_runs.is_empty() {
         let fail = if bad > 0 {
@@ -647,6 +668,21 @@ fn rebuild_derived(
         crosscheck(name, &ov, rows);
     }
     Ok(())
+}
+
+fn place_kills(dir: &Path, name: &str, deaths: &[combatlog::Death]) -> bool {
+    match killplaces::rebuild(dir, deaths) {
+        Ok(changed) => {
+            if changed {
+                out!("{name}: kill places from the combat log updated");
+            }
+            changed
+        }
+        Err(e) => {
+            err!("scarlet: {name}: kill places: {e}");
+            false
+        }
+    }
 }
 
 /// Every payload of one character, in time order.

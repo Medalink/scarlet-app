@@ -16,7 +16,7 @@ import { impactChecks } from "./impact-checks.mjs";
 import { gearChecks } from "./gear-checks.mjs";
 import { FEATURES, featuresOf, inventedDetail } from "./map-detail-fixture.mjs";
 import zlib from "node:zlib";
-import { AHEAD, ALT, BLANK, CACHED, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, cached, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, writeIntel, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariables, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeCached, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, GNOMEREGAN, PLANS, PLAN_SPOTS, writePlans, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots, DIGEST, writeDigest, SHARE, CLEARED, writeShare, JOURNEY, NO_PATH, writeJourney, LONG, writeLong } from "./scenario.mjs";
+import { AHEAD, ALT, BLANK, CACHED, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, cached, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, writeIntel, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariables, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeCached, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, GNOMEREGAN, PLANS, PLAN_SPOTS, writePlans, levelsOf, MASKS, MASK_HALL, MASK_PLANS, MASK_SPOTS, writeMasks, writeMaskHall, COMBAT, COMBAT_CACHE, COMBAT_KILLS, COMBAT_LOGS, COMBAT_PLAYER, COMBAT_SPOTS, writeCombat, writeCombatLog, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots, DIGEST, writeDigest, SHARE, CLEARED, writeShare, JOURNEY, NO_PATH, writeJourney, LONG, writeLong } from "./scenario.mjs";
 import { ROUTE, writeRoute } from "./scenario.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..");
@@ -453,6 +453,8 @@ const payloadHeaders = (dir) =>
 const characterFolders = (s) => fs.readdirSync(s.out).filter((name) => fs.existsSync(path.join(s.out, name, "payloads")));
 
 const read = (file) => fs.readFileSync(file, "utf8");
+
+const readScl = (file) => zlib.zstdDecompressSync(fs.readFileSync(file)).toString();
 
 function zipEntries(file) {
   const zip = fs.readFileSync(file);
@@ -1590,6 +1592,176 @@ const CHECKS = [
         [ESCAPE.name],
       );
       expectEqual("folders the site root holds", fs.readdirSync(path.join(s.out, "..")).sort(), ["out", "wow"]);
+    },
+  },
+  {
+    lane: "cli",
+    name: "a combat log gives the kills of an instance their places, a growing log is read on, and nothing is written twice",
+    run(ctx) {
+      const s = ctx.site.combat;
+      writeCombat(s.wow);
+      const payloads = path.join(s.out, COMBAT.name, "payloads");
+      const derived = () => (fs.existsSync(payloads) ? fs.readdirSync(payloads).filter((file) => file.startsWith("kp-")) : []);
+      const places = () => derived().flatMap((file) => readScl(path.join(payloads, file)).split("\n").slice(1).filter(Boolean));
+      const wanted = COMBAT_KILLS.filter((k) => k.place).map((k) => k.place);
+      const run = (what) => {
+        const said = exportSite(ctx, s);
+        expectEqual(`exit code of the export ${what} (${said.err})`, said.code, 0);
+        expectNoMatch(`the export ${what}`, said.out + said.err, /skipping|panicked/);
+        return said;
+      };
+
+      run("with no combat log");
+      expectEqual("kill places with no combat log", places(), []);
+      expectEqual("the creature names kept from the client's cache", JSON.parse(read(path.join(s.out, "wdb-creatures.json"))), Object.fromEntries(Object.entries(COMBAT_CACHE)));
+      const recorded = fs.readdirSync(payloads).filter((file) => !file.startsWith("kp-")).flatMap((file) => readScl(path.join(payloads, file)).split("\n"));
+      expectEqual("kills in Gnomeregan the session holds with no creature", recorded.filter((line) => /\tK\t\?\t\?(\t|$)/.test(line)).length, COMBAT_KILLS.filter((k) => k.spot && !k.named).length);
+      expectEqual("lines that name a creature of Gnomeregan", recorded.filter((line) => /\tN\t(3\d\d\d|400\d)\t/.test(line)).length, 0);
+
+      writeCombatLog(s.wow, "plain");
+      run("with a log that has no positions");
+      expectEqual("kill places from a log without advanced positions", places(), []);
+      expectEqual("derived payloads from a log without advanced positions", derived(), []);
+
+      writeCombatLog(s.wow, "first");
+      const half = run("with half a log and half a line");
+      expectMatch("the export reading half a log", half.out, /WoWCombatLog-120126_201500\.txt: \d+ creature deaths with a place/);
+      const early = places();
+      if (!early.length || early.length >= wanted.length) throw mismatch("kill places from half a log", `1 to ${wanted.length - 1}`, String(early.length));
+      expectEqual("the places from half a log are the first kills", early, wanted.slice(0, early.length));
+
+      writeCombatLog(s.wow, "rest");
+      run("with the rest of the log");
+      expectEqual("kill places from the whole log, in the order of the kills", places(), wanted);
+      expectEqual("one derived payload for the one payload header", derived(), [`kp-${COMBAT.name}.scl`]);
+      expectEqual("the derived payload names the character", readScl(path.join(payloads, derived()[0])).split("\n")[0], `scarlet\t1\t${COMBAT.name}`);
+
+      const store = path.join(s.out, "combatlogs");
+      expectEqual("the death stores of the two logs", fs.readdirSync(store).sort(), [`${COMBAT_LOGS.advanced}.deaths`, `${COMBAT_LOGS.plain}.deaths`]);
+      const fingerprint = () => {
+        const seen = {};
+        const walk = (dir) => {
+          for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const file = path.join(dir, entry.name);
+            if (entry.isDirectory()) walk(file);
+            else seen[path.relative(s.out, file)] = `${crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex")} ${entry.name === "state.json" ? "" : fs.statSync(file).mtimeMs}`;
+          }
+        };
+        walk(s.out);
+        return seen;
+      };
+      const before = fingerprint();
+      const again = run("with nothing new");
+      expectMatch("the export with nothing new", again.out, /no new chunks/);
+      expectEqual("files of the output after an export with nothing new, by hash and time", fingerprint(), before);
+
+      const texts = [];
+      const collect = (dir) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const file = path.join(dir, entry.name);
+          if (entry.isDirectory()) collect(file);
+          else texts.push(file.endsWith(".scl") ? readScl(file) : fs.readFileSync(file).toString("latin1"));
+        }
+      };
+      collect(s.out);
+      const player = [COMBAT_PLAYER.x * 10, COMBAT_PLAYER.y * 10, COMBAT_PLAYER.x, COMBAT_PLAYER.y, COMBAT_PLAYER.guid];
+      expectEqual("files under the output that hold a player's position or GUID from the combat log", texts.filter((t) => player.some((p) => t.includes(String(p)))).length, 0);
+      expectEqual("files under the output that hold the pet's place", texts.filter((t) => t.includes("45678") || t.includes("-34567")).length, 0);
+
+      fs.rmSync(path.join(s.wow, "_forever_", "Logs"), { recursive: true });
+      const gone = fingerprint();
+      run("after the game's logs were deleted");
+      expectEqual("kill places after the game's logs were deleted", places(), wanted);
+      expectEqual("files of the output after the game's logs were deleted", fingerprint(), gone);
+    },
+  },
+  {
+    lane: "cli",
+    name: "a combat log that is only kept as a .zst copy is read once",
+    run(ctx) {
+      const s = ctx.site.combatCopy;
+      writeCombat(s.wow);
+      writeCombatLog(s.wow, "all");
+      const logs = path.join(s.wow, "_forever_", "Logs");
+      const copy = path.join(s.out, "combatlogs");
+      fs.mkdirSync(copy, { recursive: true });
+      fs.writeFileSync(path.join(copy, `${COMBAT_LOGS.advanced}.zst`), zlib.zstdCompressSync(fs.readFileSync(path.join(logs, COMBAT_LOGS.advanced))));
+      fs.rmSync(logs, { recursive: true });
+      const said = exportSite(ctx, s);
+      expectEqual(`exit code of the export (${said.err})`, said.code, 0);
+      const payloads = path.join(s.out, COMBAT.name, "payloads");
+      const places = fs.readdirSync(payloads).filter((file) => file.startsWith("kp-")).flatMap((file) => readScl(path.join(payloads, file)).split("\n").slice(1).filter(Boolean));
+      expectEqual("kill places read from the archived log", places, COMBAT_KILLS.filter((k) => k.place).map((k) => k.place));
+      expectEqual("the death store of the archived log", fs.readdirSync(copy).sort(), [`${COMBAT_LOGS.advanced}.deaths`, `${COMBAT_LOGS.advanced}.zst`]);
+    },
+  },
+  {
+    lane: "cli",
+    name: "a combat log read halfway and then deleted is finished from its kept .zst copy, once",
+    run(ctx) {
+      const s = site(path.join(ctx.dir, "combathalfcopy"));
+      writeCombat(s.wow);
+      writeCombatLog(s.wow, "first");
+      const logs = path.join(s.wow, "_forever_", "Logs");
+      const copy = path.join(s.out, "combatlogs");
+      const store = path.join(copy, `${COMBAT_LOGS.advanced}.deaths`);
+      const payloads = path.join(s.out, COMBAT.name, "payloads");
+      const places = () => fs.readdirSync(payloads).filter((file) => file.startsWith("kp-")).flatMap((file) => readScl(path.join(payloads, file)).split("\n").slice(1).filter(Boolean));
+      const wanted = COMBAT_KILLS.filter((k) => k.place).map((k) => k.place);
+      expectEqual("exit code of the export of half a log", exportSite(ctx, s).code, 0);
+      const half = places().length;
+      expectEqual(`kill places from half a log (${half}) are some and not all (${wanted.length})`, half > 0 && half < wanted.length, true);
+
+      writeCombatLog(s.wow, "rest");
+      fs.writeFileSync(path.join(copy, `${COMBAT_LOGS.advanced}.zst`), zlib.zstdCompressSync(fs.readFileSync(path.join(logs, COMBAT_LOGS.advanced))));
+      fs.rmSync(logs, { recursive: true });
+      expectEqual("exit code of the export after the log was deleted", exportSite(ctx, s).code, 0);
+      expectEqual("kill places after the rest was read from the copy", places(), wanted);
+      const read = fs.readFileSync(store);
+      const at = fs.statSync(store).mtimeMs;
+      expectEqual("exit code of the export that has nothing to read", exportSite(ctx, s).code, 0);
+      expectEqual("the death store is not written again", [fs.readFileSync(store).equals(read), fs.statSync(store).mtimeMs], [true, at]);
+    },
+  },
+  {
+    lane: "cli",
+    needs: "the Windows credential store",
+    name: "the upload part of a session changes when its combat log arrives and carries the kill places",
+    async run(ctx) {
+      const s = ctx.site.combatUp;
+      writeCombat(s.wow);
+      expectEqual("exit code of the export", exportSite(ctx, s).code, 0);
+      const uploads = await listenRenames();
+      const cli = uploadCli(ctx, s);
+      const manifests = () => uploads.calls.filter((call) => call.route === "/upload/manifest");
+      try {
+        expectEqual("exit code of turning uploading on", (await cli.run("set", "--enable", "--server", uploads.url)).code, 0);
+        const first = await cli.run("sync", "--character", COMBAT.name);
+        expectEqual(`exit code of the upload before the log (${first.err})`, first.code, 0);
+        const held = manifests()[0].ids;
+        const kpLines = () => uploads.parts.flatMap((part) => part.text.split("\n").filter((line) => /\tKP\t/.test(line)));
+        expectEqual("kill places in the parts before the log", kpLines().length, 1);
+        uploads.parts.length = 0;
+
+        writeCombatLog(s.wow, "all");
+        expectEqual("exit code of the export after the log", exportSite(ctx, s).code, 0);
+        const second = await cli.run("sync", "--character", COMBAT.name);
+        expectEqual(`exit code of the upload after the log (${second.err})`, second.code, 0);
+        const now = manifests().at(-1).ids;
+        expectEqual("parts the manifest after the log has that the first lacked", now.filter((id) => !held.includes(id)).length > 0, true);
+        const combat = uploads.parts.filter((part) => part.header[4] === "combat").flatMap((part) => part.text.split("\n").slice(1).filter((line) => /\tKP\t/.test(line)).map((line) => line.split("\t").slice(1).join("\t").replace(/\t+$/, "")));
+        const expected = [["KP", 1000, DEADMINES, 10000, 8000, 1500].join("\t"), ...COMBAT_KILLS.filter((k) => k.place).map((k) => ["KP", k.npc, GNOMEREGAN, k.spot.x * 10, k.spot.y * 10].join("\t"))];
+        expectEqual("the kill places in the combat parts after the log", combat.sort(), expected.sort());
+        const named = new Set(uploads.parts.flatMap((part) => part.text.split("\n").map((line) => line.split("\t")).filter((f) => f[1] === "N").map((f) => `${f[2]} ${f[3]}`)));
+        const wanted = [...new Set(COMBAT_KILLS.filter((k) => k.place && COMBAT_CACHE[k.npc]).map((k) => `${k.npc} ${COMBAT_CACHE[k.npc]}`))];
+        expectEqual("kill place creatures the invented cache names", wanted.length > 0, true);
+        expectEqual("the creatures of the kill places that the upload does not name", wanted.filter((n) => !named.has(n)), []);
+        const sessions = new Set(uploads.parts.filter((part) => part.header[4] === "combat").map((part) => part.header[3]));
+        expectEqual("the session of the combat parts", [...sessions], [String(COMBAT.sessions[0].start)]);
+      } finally {
+        await cli.run("forget-identity");
+        uploads.server.close();
+      }
     },
   },
   {
@@ -3502,7 +3674,7 @@ const CHECKS = [
               const data = sheet.getContext("2d").getImageData(0, 0, sheet.width, sheet.height).data;
               for (let i = 0; i < data.length; i += 4) if (data[i + 2] > 150 && data[i] < 120) dots++;
             }
-            return { lit, dots, status: document.querySelector(".dg-stage > p")?.textContent ?? "" };
+            return { lit, dots, status: document.querySelector(".dg-stage > p")?.textContent ?? "", hits: (canvas._hits ?? []).map((h) => h.text) };
           })()`);
         const sheet = await drawn(0, /no coordinates/);
         if (sheet.lit < 500) throw mismatch("lit pixels on the drawn floor's canvas", "500 or more", String(sheet.lit));
@@ -3514,6 +3686,8 @@ const CHECKS = [
         const minimap = await drawn(1, /^6 of 7 kill places on this floor\.$/);
         if (minimap.lit < 500) throw mismatch("lit pixels on the minimap floor's canvas", "500 or more", String(minimap.lit));
         expectMatch("the minimap floor's status", minimap.status, /^6 of 7 kill places on this floor\.$/);
+        expectEqual("kill places of the minimap floor that carry a creature's id instead of its name", minimap.hits.filter((text) => /^Creature \d+\|/.test(text)).length, 0);
+        expectEqual("kill places of the minimap floor named Defias Pillager", minimap.hits.filter((text) => text.startsWith("Defias Pillager|")).length > 0, true);
         await app.screenshot(path.join(ctx.dir, "dungeons-floor-minimap.png"));
         await open(app, "dungeons", /Fixture Hall 30/, null, `dungeons/${DEADMINES}/overview`);
         const picked = await app.evaluate(`(() => {
@@ -3601,11 +3775,12 @@ const CHECKS = [
           })()`);
         const spots = Object.values(PLAN_SPOTS);
         const levels = ["l1", "l2", "l3", "l4", "l5"];
-        const here = (key) => spots.filter((p) => p.levels.includes(key));
+        const plans = JSON.parse(read(path.join(REPO, "app", "maps-dark", "instances", "plans.json")))[String(GNOMEREGAN)].plans;
+        const here = (key) => spots.filter((p) => levelsOf(plans, p).includes(key));
         const dots = (key) => here(key).map((p) => `${p.name}|${p.kills} ${p.kills === 1 ? "kill" : "kills"} here`);
         const journal = { name: "Electrocutioner 6000", level: "l2" };
         const UNPLACED = "Test Boss Unplaced";
-        const pinned = (key) => [...here(key).filter((p) => p.boss).map((p) => `${p.name}|${p.kills} ${p.kills === 1 ? "kill" : "kills"}`), ...(key === journal.level ? [`${journal.name}|1 kill`] : [])];
+        const pinned = (key) => [...here(key).filter((p) => p.boss && levelsOf(plans, p)[0] === key).map((p) => `${p.name}|${p.kills} ${p.kills === 1 ? "kill" : "kills"}`), ...(key === journal.level ? [`${journal.name}|1 kill`] : [])];
         for (const [index, key] of levels.entries()) {
           const got = await level(index);
           expectEqual(`the level names on the picker`, got.names, ["Level 1", "Level 2", "Level 3", "Level 4", "Tinkers' Court"]);
@@ -3624,6 +3799,123 @@ const CHECKS = [
         await app.until(`/OpenMap is not installed/.test(document.querySelector("#body").innerText)`, "a dungeon without plans says OpenMap is missing");
         expectEqual("a dungeon without plans draws no floor", await app.evaluate(`document.querySelector(".dg-stage")`), null);
         await app.screenshot(path.join(ctx.dir, "dungeons-no-plans.png"));
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
+    name: "the Dungeons view draws kill places and boss pins that come from a combat log",
+    async run(ctx) {
+      const s = ctx.site.combatApp;
+      fs.mkdirSync(s.home, { recursive: true });
+      writeCombat(s.wow);
+      writeCombatLog(s.wow, "all");
+      expectEqual("exporting the combat log fixture", exportSite(ctx, s).code, 0);
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const frames = JSON.parse(read(path.join(REPO, "app", "maps-dark", "instances", "plans.json")))[String(GNOMEREGAN)].plans;
+      const spots = Object.values(COMBAT_SPOTS);
+      const here = (key) => spots.filter((p) => levelsOf(frames, p).includes(key));
+      const pinnedOn = (key) => spots.filter((p) => p.boss && levelsOf(frames, p)[0] === key);
+      const kills = (p) => `${p.kills} ${p.kills === 1 ? "kill" : "kills"}`;
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        await selectCharacter(app, COMBAT.name);
+        await open(app, "dungeons", /Gnomeregan/, null, `dungeons/${GNOMEREGAN}/map`);
+        await app.until(`document.querySelectorAll(".dg-floors button").length === ${frames.length}`, "the levels of Gnomeregan are offered");
+        for (const [index, plan] of frames.entries()) {
+          const want = here(plan.key);
+          const got = await app.evaluate(`(async () => {
+            const canvas = document.querySelector(".dg-stage canvas");
+            canvas._hits = undefined;
+            document.querySelectorAll(".dg-floors button")[${index}].click();
+            const status = () => document.querySelector(".dg-stage > p")?.textContent ?? "";
+            for (const end = Date.now() + 10000; (canvas._hits === undefined || !/ kill places on this floor\\.$/.test(status())) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 100));
+            return {
+              status: status(),
+              hits: (canvas._hits ?? []).map((h) => h.text).sort(),
+              pins: [...document.querySelectorAll(".dg-pins li")].map((li) => ({ name: li.querySelector(".dg-pinname").textContent, pin: li.querySelector(".dg-pin")?.textContent ?? null, here: !li.classList.contains("dg-dim"), kills: li.querySelector("b").textContent })),
+            };
+          })()`);
+          expectEqual(`the status of ${plan.key}`, got.status, `${want.length} of ${spots.length} kill places on this floor.`);
+          expectEqual(`the kill places and pins drawn on ${plan.key}`, got.hits, [...want.map((p) => `${p.name}|${kills(p)} here`), ...pinnedOn(plan.key).map((p) => `${p.name}|${kills(p)}`)].sort());
+          expectEqual(`the boss list beside ${plan.key}`, got.pins, spots.filter((p) => p.boss).map((p, i) => ({ name: p.name, pin: String(i + 1), here: pinnedOn(plan.key).includes(p), kills: "1 kill" })));
+          await app.screenshot(path.join(ctx.dir, `dungeons-combat-${plan.key}.png`));
+        }
+        const named = await app.evaluate(`(async () => {
+          const select = document.querySelector('select[aria-label="Creature"]');
+          const canvas = document.querySelector(".dg-stage canvas");
+          const options = [...select.options].map((o) => o.textContent).sort();
+          const chips = [...document.querySelectorAll(".dg-chip")].map((c) => c.textContent).sort();
+          document.querySelectorAll(".dg-floors button")[0].click();
+          canvas._hits = undefined;
+          select.value = "${COMBAT_SPOTS.rust.npc}";
+          select.onchange();
+          for (const end = Date.now() + 10000; (canvas._hits === undefined || document.querySelectorAll(".dg-chip").length !== 1) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 100));
+          return { options, chips, filtered: { chips: [...document.querySelectorAll(".dg-chip")].map((c) => c.textContent), hits: (canvas._hits ?? []).map((h) => h.text).sort() } };
+        })()`);
+        const listed = spots.map((p) => `${p.name} (${p.kills})`).sort();
+        expectEqual("the creatures the Creature menu offers, by the names of the client's cache", named.options, ["All creatures", ...listed].sort());
+        expectEqual("the creature chips under the map", named.chips, spots.map((p) => `${p.name} ${p.kills}`).sort());
+        expectEqual("the chips and kill places when one creature is picked", named.filtered, { chips: [`${COMBAT_SPOTS.rust.name} 1`], hits: [`${COMBAT_SPOTS.rust.name}|1 kill here`, ...pinnedOn(frames[0].key).map((p) => `${p.name}|${kills(p)}`)].sort() });
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
+    name: "the Dungeons view puts a kill place and a boss pin on the level that has floor under them, and on the frames' answer where no level has floor",
+    async run(ctx) {
+      const s = ctx.site.masks;
+      const folder = path.join(path.dirname(s.home), "exe");
+      fs.mkdirSync(s.home, { recursive: true });
+      writeMasks(s.wow);
+      expectEqual("exporting the masked instance fixture", exportSite(ctx, s).code, 0);
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      fs.mkdirSync(folder, { recursive: true });
+      const exe = path.join(folder, path.basename(ctx.exe));
+      fs.copyFileSync(ctx.exe, exe);
+      writeMaskHall(path.join(folder, "dark", "instances"));
+      expectEqual("the copy of the app carries no detail folder", fs.existsSync(path.join(folder, "detail")), false);
+      const spots = Object.values(MASK_SPOTS);
+      for (const p of spots) expectEqual(`the levels the rule gives ${p.name}`, levelsOf(MASK_PLANS, p), p.levels);
+      const here = (key) => spots.filter((p) => p.levels.includes(key));
+      const kills = (p) => `${p.kills} ${p.kills === 1 ? "kill" : "kills"}`;
+      const pinned = (key) => here(key).filter((p) => p.boss && p.levels[0] === key);
+      const app = await launch({ exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        await selectCharacter(app, MASKS.name);
+        await open(app, "dungeons", /Mask Hall/, null, `dungeons/${MASK_HALL}/map`);
+        await app.until(`document.querySelectorAll(".dg-floors button").length === ${MASK_PLANS.length}`, "the two levels of Mask Hall are offered");
+        for (const [index, plan] of MASK_PLANS.entries()) {
+          const got = await app.evaluate(`(async () => {
+            const canvas = document.querySelector(".dg-stage canvas");
+            canvas._hits = undefined;
+            document.querySelectorAll(".dg-floors button")[${index}].click();
+            const status = () => document.querySelector(".dg-stage > p")?.textContent ?? "";
+            for (const end = Date.now() + 10000; (canvas._hits === undefined || !/ kill places on this floor\\.$/.test(status())) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 100));
+            return {
+              names: [...document.querySelectorAll(".dg-floors button")].map((b) => b.textContent),
+              status: status(),
+              hits: (canvas._hits ?? []).map((h) => h.text).sort(),
+              pins: [...document.querySelectorAll(".dg-pins li")].map((li) => ({ name: li.querySelector(".dg-pinname").textContent, pin: li.querySelector(".dg-pin")?.textContent ?? null, here: !li.classList.contains("dg-dim"), kills: li.querySelector("b").textContent })),
+            };
+          })()`);
+          expectEqual(`the level names on the picker`, got.names, MASK_PLANS.map((p) => p.name));
+          expectEqual(`the status of ${plan.key}`, got.status, `${here(plan.key).length} of ${spots.length} kill places on this floor.`);
+          expectEqual(`the kill places and pins drawn on ${plan.key}`, got.hits, [...here(plan.key).map((p) => `${p.name}|${kills(p)} here`), ...pinned(plan.key).map((p) => `${p.name}|${kills(p)}`)].sort());
+          const bosses = spots.filter((p) => p.boss);
+          expectEqual(`the boss list beside ${plan.key}`, got.pins.map((p) => p.name).sort(), bosses.map((p) => p.name).sort());
+          expectEqual(`the bosses pinned on ${plan.key}`, got.pins.filter((p) => p.here).map((p) => p.name).sort(), pinned(plan.key).map((p) => p.name).sort());
+          expectEqual(`the pin numbers beside ${plan.key}`, got.pins.map((p) => p.pin), got.pins.map((_, i) => String(i + 1)));
+          await app.screenshot(path.join(ctx.dir, `dungeons-masks-${plan.key}.png`));
+        }
         expectEqual("exceptions, console errors and failed requests", app.problems, []);
       } finally {
         if ((await app.close()) === 3) ctx.breach = true;
@@ -6862,7 +7154,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), strangers: site(path.join(dir, "strangers")), cached: site(path.join(dir, "cached")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), plans: site(path.join(dir, "plans")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), strangers: site(path.join(dir, "strangers")), cached: site(path.join(dir, "cached")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), plans: site(path.join(dir, "plans")), combat: site(path.join(dir, "combat")), combatCopy: site(path.join(dir, "combatcopy")), combatUp: site(path.join(dir, "combatup")), combatApp: site(path.join(dir, "combatapp")), masks: site(path.join(dir, "masks")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

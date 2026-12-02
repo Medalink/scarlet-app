@@ -105,10 +105,11 @@ pub struct DropRow {
 }
 
 /// Where the player stood when `npc` died, in world yards times 10. `n` counts the deaths kept at
-/// this place.
+/// this place. `name` is the creature's name, empty when no line or creature cache gives one.
 #[derive(Serialize, Default, Clone, Debug)]
 pub struct KillPlace {
     pub npc: String,
+    pub name: String,
     pub x: i64,
     pub y: i64,
     pub z: Option<i64>,
@@ -541,13 +542,14 @@ impl Reader<'_> {
         let (Some(map), Some(x), Some(y)) = (num(f, 1), num(f, 2), num(f, 3)) else {
             return;
         };
+        let npc = text(f, 0).to_string();
+        let name = self.name('n', &npc);
         let Some((inst, a)) = self.current() else {
             return;
         };
         if map != inst || x.abs() > WORLD_EDGE_TENTH_YARDS || y.abs() > WORLD_EDGE_TENTH_YARDS {
             return;
         }
-        let npc = text(f, 0).to_string();
         let key = (
             npc.clone(),
             x.div_euclid(PLACE_MERGE_RADIUS_TENTH_YARDS),
@@ -559,6 +561,7 @@ impl Reader<'_> {
             a.cells.insert(key, a.places.len());
             a.places.push(KillPlace {
                 npc,
+                name,
                 x,
                 y,
                 z: num(f, 4),
@@ -916,7 +919,12 @@ impl Dungeon {
                     && (x.y - p.y).abs() < PLACE_MERGE_RADIUS_TENTH_YARDS
             });
             match near {
-                Some(i) => self.kill_places[i].n += p.n,
+                Some(i) => {
+                    self.kill_places[i].n += p.n;
+                    if self.kill_places[i].name.is_empty() {
+                        self.kill_places[i].name = p.name;
+                    }
+                }
                 None if self.kill_places.len() < MAX_KILL_PLACES_PER_DUNGEON => {
                     self.kill_places.push(p)
                 }

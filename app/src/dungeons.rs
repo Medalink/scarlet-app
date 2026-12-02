@@ -22,10 +22,18 @@ struct Frame {
     y_east: f64,
 }
 
+#[derive(Serialize, Deserialize, Clone)]
+struct Mask {
+    cell: u32,
+    width: u32,
+    height: u32,
+    bits: String,
+}
+
 /// One floor plan of an instance, from `dark/instances/plans.json` in the app's resources: its `frame`
-/// in world yards and the `cut` height in yards it is drawn at. A point at height z belongs to the plan
-/// with the lowest `cut` above z whose `frame` holds it. A missing or unreadable `plans.json` means
-/// no plans.
+/// in world yards, the `cut` height in yards it is drawn at and its floor `mask`, none for a ground plan
+/// that has floor everywhere in its frame. The Dungeons view decides which plan a point belongs to from
+/// these. A missing or unreadable `plans.json` means no plans.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Plan {
     key: String,
@@ -35,6 +43,7 @@ pub struct Plan {
     frame: Frame,
     cut: f64,
     low: Option<f64>,
+    mask: Option<Mask>,
 }
 
 #[derive(Deserialize)]

@@ -12,7 +12,7 @@ lexopt = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zstd = "=0.14.4"
-scarlet-part = { git = "https://github.com/Medalink/scarlet-web", rev = "2ed77e37151f55a7ffff5baf070a147543b836fd", package = "scarlet-part" }
+scarlet-part = { git = "https://github.com/Medalink/scarlet-web", rev = "4ceca3de68f84a0f82619f36ee69fcf35d43e4c7", package = "scarlet-part" }
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
 ed25519-dalek = { version = "=3.0.0", default-features = false }
 getrandom = "=0.4.3"
