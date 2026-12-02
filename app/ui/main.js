@@ -168,7 +168,7 @@ function sectionFor(route) {
 
 let current = "sessions";
 let devBuild = false;
-const known = (key) => Boolean(VIEWS[key]) && (key !== "system" || devBuild);
+const known = (key) => Object.hasOwn(VIEWS, key) && (key !== "system" || devBuild);
 let activeMod = null;
 
 // A route is a view key with an optional page after a slash: "settings/updates".
@@ -192,7 +192,7 @@ const REDIRECTS = {
 function resolveRoute(route) {
   if (route === "settings/data") return "data";
   const [key, ...rest] = route.split("/");
-  const to = REDIRECTS[key]?.();
+  const to = Object.hasOwn(REDIRECTS, key) ? REDIRECTS[key]() : null;
   return to ? [to, ...rest].join("/") : route;
 }
 
