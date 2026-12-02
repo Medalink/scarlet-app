@@ -227,12 +227,17 @@ export async function renderUpdates(body) {
   body.appendChild(box);
   await listenOnce();
 
+  let seq = 0;
+  let shownTrack = null;
   const draw = async () => {
+    const n = ++seq;
     const info = await invoke("update_info");
     if (!box.isConnected) {
       if (redraw === draw) redraw = null;
       return;
     }
+    if (n !== seq) return;
+    shownTrack = info.track;
     refreshProblems();
     box.textContent = "";
     line(box, "Version", label(info));
@@ -242,16 +247,23 @@ export async function renderUpdates(body) {
     const seg = el("div", "seg");
     seg.setAttribute("role", "group");
     seg.setAttribute("aria-label", "Updates from");
+    let tail = Promise.resolve();
+    const chooseTrack = (key) => {
+      shownTrack = key;
+      const run = async () => {
+        const next = await invoke("set_track", { track: key });
+        window.dispatchEvent(new CustomEvent("scarlet-track", { detail: next }));
+        draw();
+      };
+      tail = tail.then(run, run);
+    };
     for (const [key, name] of [["release", "Release"], ["beta", "Beta"]]) {
       const b = el("button", "", name);
       b.type = "button";
       b.setAttribute("aria-pressed", String(info.track === key));
-      b.onclick = async () => {
-        if (info.track === key) return;
-        seg.querySelectorAll("button").forEach((x) => (x.disabled = true));
-        const next = await invoke("set_track", { track: key });
-        window.dispatchEvent(new CustomEvent("scarlet-track", { detail: next }));
-        draw();
+      b.onclick = () => {
+        if (shownTrack === key) return;
+        chooseTrack(key);
       };
       seg.appendChild(b);
     }

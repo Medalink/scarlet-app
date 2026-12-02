@@ -102,6 +102,7 @@ struct Shared {
     error: Option<String>,
     checking: bool,
     installing: bool,
+    pending: bool,
 }
 
 static SHARED: Mutex<Shared> = Mutex::new(Shared {
@@ -113,6 +114,7 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
     error: None,
     checking: false,
     installing: false,
+    pending: false,
 });
 
 fn shared() -> std::sync::MutexGuard<'static, Shared> {
@@ -155,32 +157,51 @@ fn now_ms() -> i64 {
 }
 
 /// Reads the feed of the chosen track, keeps the update it offers, then lets the addon follow it.
+/// A check that started on the old track, or that was overtaken by a track switch, runs again so
+/// the answer that lands is always the answer of the track chosen now.
 pub async fn refresh(app: &AppHandle) {
-    {
-        let mut s = shared();
-        if s.checking || s.installing {
+    loop {
+        {
+            let mut s = shared();
+            if s.installing {
+                return;
+            }
+            if s.checking {
+                s.pending = true;
+                return;
+            }
+            s.checking = true;
+        }
+        let start_track = track(app);
+        let result = fetch(app).await;
+        let stale = track(app) != start_track;
+        let again;
+        {
+            let mut s = shared();
+            s.checking = false;
+            again = std::mem::take(&mut s.pending) || stale;
+            if !stale {
+                s.checked_ms = Some(now_ms());
+                match result {
+                    Ok(f) => {
+                        s.error = None;
+                        s.update = f.update;
+                        s.feed = f.feed;
+                        s.notes = f.notes;
+                        s.date = f.date;
+                    }
+                    Err(e) => s.error = Some(e),
+                }
+            }
+        }
+        if !stale {
+            crate::addon_sync::run(app);
+            let _ = app.emit("update-changed", info(app));
+        }
+        if !again {
             return;
         }
-        s.checking = true;
     }
-    let result = fetch(app).await;
-    {
-        let mut s = shared();
-        s.checking = false;
-        s.checked_ms = Some(now_ms());
-        match result {
-            Ok(f) => {
-                s.error = None;
-                s.update = f.update;
-                s.feed = f.feed;
-                s.notes = f.notes;
-                s.date = f.date;
-            }
-            Err(e) => s.error = Some(e),
-        }
-    }
-    crate::addon_sync::run(app);
-    let _ = app.emit("update-changed", info(app));
 }
 
 /// A check in the background, e.g. after the WoW folder changed.
