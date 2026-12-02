@@ -2846,7 +2846,7 @@ const creatureRecord = (name, [type, family, rank]) => {
   head.writeUInt16LE(cstring.length, 4);
   const tail = Buffer.alloc(40);
   tail[12] = type;
-  tail[13] = family;
+  tail.writeUInt32LE(family, 13);
   tail[17] = rank;
   return Buffer.concat([head, cstring, tail]);
 };
@@ -2882,15 +2882,26 @@ export const CACHED = {
   boar: 90002,
   humanoid: 90003,
   named: 90004,
+  pinned: 90005,
+  incubus: 90006,
+  ally: 90007,
+  threat: 90008,
+  typedLater: 90009,
   object: 90101,
   spell: 90201,
   item: 90301,
 };
 
+const INCUBUS_FAMILY = 302;
+
+const cachedOpening = [
+  [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
+  [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+];
+
 const cachedSession = (start) =>
   session(start, [
-    [0, "S", "1.15.8", "WARRIOR", "Human", 20, "Alliance", "0.9.0", 1, "Forever", 1, 11508, 5, 3600, 3843, 60],
-    [1, "Z", ELWYNN, 0, "none", 0, "Elwynn Forest", "Goldshire"],
+    ...cachedOpening,
     [5, "K", CACHED.boar, 1, ""],
     [6, "NS", CACHED.humanoid, 5, "elite", "Humanoid", 7, "", "", 4, ELWYNN, 100, 100],
     [7, "N", CACHED.named, "Own Name"],
@@ -2898,14 +2909,32 @@ const cachedSession = (start) =>
     [9, "LO", "g", CACHED.object, 1, "", "", ""],
     [10, "C", CACHED.spell, ""],
     [11, "O", CACHED.item, 1, "", "", ""],
+    [12, "VG", "s", 501, 0, CACHED.pinned, ELWYNN, 5000, 5000, ""],
+    [13, "K", CACHED.incubus, 1, ""],
+    [14, "K", CACHED.ally, 0, ""],
+    [15, "K", CACHED.threat, 2, ""],
+    [16, "K", CACHED.typedLater, 1, ""],
     [60, "ES"],
   ]);
 
-/** A character whose session uses a creature, an object, a spell and an item that only the client's caches name; its time is counted back from `now`. */
+const cachedLaterSession = (start) =>
+  session(start, [
+    ...cachedOpening,
+    [5, "K", CACHED.boar, 1, ""],
+    [6, "NS", CACHED.typedLater, 9, "normal", "Beast", 1, "", "", 4, ELWYNN, 100, 100],
+    [60, "ES"],
+  ]);
+
+/**
+ * A character whose sessions use creatures, an object, a spell and an item that only the client's caches name: a boar
+ * killed in both sessions, a creature only on a map pin, one a party member killed, one that died on the player's
+ * threat list, one the second session's own `NS` types, and one of a family id above 255. Its time is counted back
+ * from `now`.
+ */
 export const cached = (now = Date.now()) => ({
   name: "Cache-Fixture",
   account: "E2ECACHE",
-  sessions: [cachedSession(noonDaysAgo(now, 1))],
+  sessions: [cachedSession(noonDaysAgo(now, 1)), cachedLaterSession(noonDaysAgo(now, 1) + 2 * 3600)],
 });
 
 /** Writes a World of Warcraft folder that holds `cached(now)` and the client caches that name what it uses. */
@@ -2925,6 +2954,11 @@ export function writeCached(wow, now = Date.now()) {
       [CACHED.boar, creatureRecord("Cache Boar", [1, 5, 1])],
       [CACHED.humanoid, creatureRecord("Cache Humanoid", [7, 0, 0])],
       [CACHED.named, creatureRecord("Cache Named", [7, 0, 2])],
+      [CACHED.pinned, creatureRecord("Cache Pinned", [7, 0, 4])],
+      [CACHED.incubus, creatureRecord("Cache Incubus", [3, INCUBUS_FAMILY, 0])],
+      [CACHED.ally, creatureRecord("Cache Ally", [7, 0, 1])],
+      [CACHED.threat, creatureRecord("Cache Threat", [6, 0, 0])],
+      [CACHED.typedLater, creatureRecord("Cache Typed Later", [7, 0, 1])],
     ]),
   );
   fs.writeFileSync(path.join(wdb, "gameobjectcache.wdb"), wdbFile("BOGW", 4, [[CACHED.object, objectRecord("Cache Chest")]]));

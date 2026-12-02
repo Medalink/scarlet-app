@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const FILE: &str = "client-cache.json";
+const KINDS_WITH_WHOLE_FAMILY_IDS: &str = "kinds";
 const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 const WDB_HEADER: usize = 24;
 const OBJECT_MAGIC: &[u8; 4] = b"BOGW";
@@ -37,7 +38,7 @@ const TYPES: [(u8, &str); 12] = [
     (12, "Non-combat Pet"),
 ];
 
-const VERIFIED_FAMILIES: [(u8, &str); 20] = [
+const VERIFIED_FAMILIES: [(u32, &str); 22] = [
     (1, "Wolf"),
     (2, "Cat"),
     (3, "Spider"),
@@ -49,6 +50,8 @@ const VERIFIED_FAMILIES: [(u8, &str); 20] = [
     (9, "Gorilla"),
     (11, "Raptor"),
     (12, "Tallstrider"),
+    (15, "Felhunter"),
+    (16, "Voidwalker"),
     (17, "Succubus"),
     (20, "Scorpid"),
     (21, "Turtle"),
@@ -57,7 +60,7 @@ const VERIFIED_FAMILIES: [(u8, &str); 20] = [
     (25, "Hyena"),
     (26, "Bird of Prey"),
     (27, "Wind Serpent"),
-    (46, "Incubus"),
+    (302, "Incubus"),
 ];
 
 const RANKS: [&str; 5] = ["normal", "elite", "rareelite", "worldboss", "rare"];
@@ -66,7 +69,7 @@ const RANKS: [&str; 5] = ["normal", "elite", "rareelite", "worldboss", "rare"];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Kind {
     pub creature_type: u8,
-    pub family: u8,
+    pub family: u32,
     pub rank: u8,
 }
 
@@ -182,9 +185,9 @@ pub fn parse_creature_kinds(bytes: &[u8]) -> BTreeMap<u32, Kind> {
             if size < 2 || payload.get(q - 1) != Some(&0) {
                 return;
             }
-            let (Some(&creature_type), Some(&family), Some(&rank)) = (
+            let (Some(&creature_type), Some(family), Some(&rank)) = (
                 payload.get(q + 12),
-                payload.get(q + 13),
+                le32(payload, q + 13),
                 payload.get(q + 17),
             ) else {
                 return;
@@ -318,19 +321,19 @@ pub fn load(out: &Path) -> Cached {
         return Cached::default();
     };
     let creatures = value
-        .get("creatures")
+        .get(KINDS_WITH_WHOLE_FAMILY_IDS)
         .and_then(serde_json::Value::as_object)
         .map(|map| {
             map.iter()
                 .filter_map(|(id, v)| {
                     let v = v.as_array()?;
-                    let byte = |i: usize| u8::try_from(v.get(i)?.as_u64()?).ok();
+                    let number = |i: usize| v.get(i)?.as_u64();
                     Some((
                         id.parse().ok()?,
                         Kind {
-                            creature_type: byte(0)?,
-                            family: byte(1)?,
-                            rank: byte(2)?,
+                            creature_type: u8::try_from(number(0)?).ok()?,
+                            family: u32::try_from(number(1)?).ok()?,
+                            rank: u8::try_from(number(2)?).ok()?,
                         },
                     ))
                 })
@@ -351,16 +354,16 @@ fn save(out: &Path, cached: &Cached) -> bool {
             .map(|(id, n)| (id.to_string(), n.clone()))
             .collect()
     };
-    let creatures: BTreeMap<String, [u8; 3]> = cached
+    let creatures: BTreeMap<String, (u8, u32, u8)> = cached
         .creatures
         .iter()
-        .map(|(id, k)| (id.to_string(), [k.creature_type, k.family, k.rank]))
+        .map(|(id, k)| (id.to_string(), (k.creature_type, k.family, k.rank)))
         .collect();
     let json = serde_json::json!({
         "objects": names(&cached.objects),
         "spells": names(&cached.spells),
         "items": names(&cached.items),
-        "creatures": creatures,
+        KINDS_WITH_WHOLE_FAMILY_IDS: creatures,
     });
     std::fs::create_dir_all(out).is_ok()
         && crate::export::write_atomic(&out.join(FILE), &json.to_string()).is_ok()

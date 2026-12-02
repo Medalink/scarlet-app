@@ -213,7 +213,7 @@ impl Session {
         let creatures = crate::wdb::load_cache(&self.out);
         let cached = crate::clientcache::load(&self.out);
         for (header, mut events) in main {
-            super::cache_lines::inject(&mut events, &cached, &creatures);
+            super::cache_lines::inject(&mut events, &cached, &creatures, &opts);
             let at = addon.iter().position(|(h, _)| *h == header);
             let lines = at.map_or_else(Vec::new, |i| std::mem::take(&mut addon[i].1));
             built

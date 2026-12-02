@@ -24,8 +24,11 @@ Scarlet's [docs/ADDONS.md](https://github.com/Medalink/scarlet/blob/main/docs/AD
 An export also reads the names the game client has cached (`Cache/WDB/<locale>/creaturecache.wdb` and
 `gameobjectcache.wdb`, `Cache/ADB/<locale>/DBCache.bin`) and keeps them in `wdb-creatures.json` and `client-cache.json`
 beside the exports. An upload adds an `N`, `ON`, `SN` or `IN` line for each creature, object, spell or item a session uses
-without naming, and an `NS` line with the creature's type, family and rank when the session has none. Only ids the session
-already uses are sent, and a name the recording has itself is never replaced.
+without naming. It adds one `NS` line with a creature's type, family and rank, once for a character, when none of the
+character's own `NS` lines names the type, in front of the first line that shows the player was with the creature (a kill
+of the player's own, its loot, a window it opened, the damage meter's list; not a map pin, a party member's kill or
+loot). Only ids the recording already uses in a group that is on are sent, and a name or type the recording has itself is
+never replaced.
 
 The line format both read is in Scarlet's [docs/FORMAT.md](https://github.com/Medalink/scarlet/blob/main/docs/FORMAT.md),
 and the overview's rows in [docs/OVERVIEW.md](https://github.com/Medalink/scarlet/blob/main/docs/OVERVIEW.md).

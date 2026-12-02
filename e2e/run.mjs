@@ -1934,38 +1934,73 @@ const CHECKS = [
   {
     lane: "cli",
     needs: "the Windows credential store",
-    name: "an upload names the creatures, objects, spells and items the client's caches know and the recording does not, and says what kind of creature each is",
+    name: "an upload names the creatures, objects, spells and items the client's caches know and the recording does not, and says once what kind of creature each one the player met is, only from groups that are on",
     async run(ctx) {
       const s = ctx.site.cached;
       const { name } = cached(ctx.now);
       writeCached(s.wow, ctx.now);
       const exported = exportSite(ctx, s);
       expectEqual(`exit code of the export (${exported.err})`, exported.code, 0);
-      expectMatch("the kept client cache", read(path.join(s.out, "client-cache.json")), /"Cache Chest"/);
       const uploads = await listenRenames();
       const cli = uploadCli(ctx, s);
+      let first = 0;
       try {
         expectEqual("exit code of turning uploading on", (await cli.run("set", "--enable", "--server", uploads.url)).code, 0);
         const sent = await cli.run("sync", "--character", name);
         expectEqual(`exit code of the upload (${sent.err})`, sent.code, 0);
+        first = uploads.parts.length;
+        expectEqual("exit code of turning the combat group off", (await cli.run("set", "--group", "combat=off")).code, 0);
+        const again = await cli.run("sync", "--character", name);
+        expectEqual(`exit code of the upload without combat (${again.err})`, again.code, 0);
       } finally {
         await cli.run("forget-identity");
         uploads.server.close();
       }
-      const lines = uploads.parts.flatMap((part) => part.text.split("\n").slice(1).filter(Boolean).map((line) => line.split("\t").slice(1)));
-      const of = (code) => lines.filter(([c]) => c === code).map((fields) => fields.slice(1).map(String));
-      expectEqual("the creature names sent", of("N").sort(), [[String(CACHED.boar), "Cache Boar"], [String(CACHED.humanoid), "Cache Humanoid"], [String(CACHED.named), "Own Name"]].sort());
+      const fieldsOf = (parts) => parts.flatMap((part) => part.text.split("\n").slice(1).filter(Boolean).map((line) => line.split("\t").slice(1)));
+      const reader = (lines) => (code) => lines.filter(([c]) => c === code).map((fields) => fields.slice(1).map(String));
+      const of = reader(fieldsOf(uploads.parts.slice(0, first)));
+      expectEqual(
+        "the creature names sent, the boar's in both of its sessions",
+        of("N").sort(),
+        [
+          [String(CACHED.boar), "Cache Boar"],
+          [String(CACHED.boar), "Cache Boar"],
+          [String(CACHED.humanoid), "Cache Humanoid"],
+          [String(CACHED.named), "Own Name"],
+          [String(CACHED.pinned), "Cache Pinned"],
+          [String(CACHED.incubus), "Cache Incubus"],
+          [String(CACHED.ally), "Cache Ally"],
+          [String(CACHED.threat), "Cache Threat"],
+          [String(CACHED.typedLater), "Cache Typed Later"],
+          [String(CACHED.typedLater), "Cache Typed Later"],
+        ].sort(),
+      );
       expectEqual("the object names sent", of("ON"), [[String(CACHED.object), "Cache Chest"]]);
       expectEqual("the spell names sent", of("SN"), [[String(CACHED.spell), "Cache Bolt"]]);
       expectEqual("the item names sent", of("IN"), [[String(CACHED.item), "Cache Ore"]]);
-      const sightings = of("NS").map((fields) => fields.slice(0, 6));
+      const own = [String(CACHED.humanoid), "5", "elite", "Humanoid", "7", "", ""];
+      const ownLater = [String(CACHED.typedLater), "9", "normal", "Beast", "1", "", ""];
       expectEqual(
-        "the creature sightings sent",
-        sightings.sort(),
+        "the creature sightings sent: the sessions' own, and one for each creature the player killed that no session types, none for a map pin or a party member's kill",
+        of("NS").map((fields) => fields.slice(0, 7)).sort(),
         [
-          [String(CACHED.boar), "", "elite", "Beast", "1", "Boar"],
-          [String(CACHED.humanoid), "5", "elite", "Humanoid", "7", ""],
-          [String(CACHED.named), "", "rareelite", "Humanoid", "7", ""],
+          [String(CACHED.boar), "", "elite", "Beast", "1", "Boar", "5"],
+          own,
+          ownLater,
+          [String(CACHED.named), "", "rareelite", "Humanoid", "7", "", ""],
+          [String(CACHED.incubus), "", "normal", "Demon", "3", "Incubus", "302"],
+          [String(CACHED.threat), "", "normal", "Undead", "6", "", ""],
+        ].sort(),
+      );
+      const quiet = reader(fieldsOf(uploads.parts.slice(first)));
+      expectEqual("the creature sightings sent with the combat group off", quiet("NS").map((fields) => fields.slice(0, 7)), [own]);
+      expectEqual(
+        "the creature names sent with the combat group off",
+        quiet("N").sort(),
+        [
+          [String(CACHED.humanoid), "Cache Humanoid"],
+          [String(CACHED.pinned), "Cache Pinned"],
+          [String(CACHED.typedLater), "Cache Typed Later"],
         ].sort(),
       );
     },
