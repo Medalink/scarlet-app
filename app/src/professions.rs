@@ -34,6 +34,14 @@ const CRAFTING: [(i64, &str); 8] = [
     (185, "Cooking"),
     (129, "First Aid"),
 ];
+/// The name of a crafting skill line this view knows, by its id.
+pub fn craft_name(id: i64) -> Option<&'static str> {
+    CRAFTING
+        .iter()
+        .find(|(line, _)| *line == id)
+        .map(|(_, name)| *name)
+}
+
 const RUN_GAP_MS: i64 = 600_000;
 const MIN_RATE_SECS: f64 = 300.0;
 const DAY_MS: i64 = 86_400_000;

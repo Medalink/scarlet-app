@@ -240,6 +240,7 @@ fn main() {
             upload::session_on_web,
             upload::open_session_on_web,
             armory::armory_card,
+            armory::armory_record,
             classpage::class_icon,
             classpage::gear_icon,
             classpage::class_page_get,

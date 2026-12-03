@@ -9,6 +9,7 @@ import * as classSection from "./class-section.js";
 import * as talentsSection from "./talents-section.js";
 import { closestFor } from "./feats.js";
 import { linkPrompt } from "../link.js";
+import { recordSheet } from "./armory-record.js";
 
 const SECTIONS = new Set(["overview", "class", "talents"]);
 
@@ -29,9 +30,15 @@ async function extras(name) {
 
 async function drawOverview(page) {
   gear.forget();
-  await overview.render(page, state.ch, gear.place);
+  let record = null;
+  await overview.render(page, state.ch, (body, name) => {
+    gear.place(body, name);
+    if (record) body.append(record);
+  });
   const name = overview.shownName();
   if (!name || !page.isConnected) return;
+  record = recordSheet(await invoke("armory_record", { ch: name }).catch(() => null));
+  if (record && page.isConnected) page.append(record);
   if (overview.hasJourney()) {
     const open = elText("button", "btn jy-open", "Play journey");
     open.type = "button";

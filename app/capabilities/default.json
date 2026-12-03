@@ -131,6 +131,7 @@
     "allow-ledger-goal-remove",
     "allow-ledger-dungeons",
     "allow-armory-card",
+    "allow-armory-record",
     "allow-class-page-get",
     "allow-class-page-open",
     "allow-prices-refresh",

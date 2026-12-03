@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-armory-record"
+description = "Enables the armory_record command without any pre-configured scope."
+commands.allow = ["armory_record"]
+
+[[permission]]
+identifier = "deny-armory-record"
+description = "Denies the armory_record command without any pre-configured scope."
+commands.deny = ["armory_record"]

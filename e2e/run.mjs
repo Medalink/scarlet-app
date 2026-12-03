@@ -445,16 +445,41 @@ const renderOf = (bytes, ext, kind = ext === "png" ? "image/png" : "image/jpeg")
 
 const ARMORY_GUILD = { id: 900077, name: "Lantern Hall" };
 
-const armoryAnswer = (renders, name = INTEL.character) => ({
+const ARMORY_LIFETIME = {
+  facts: {
+    points: 120,
+    last_login: "2026-11-30T21:04:11Z",
+    profs: [[171, 2, 150, 300], [999, 2, 12, 75]],
+    recipes: [1, 2, 3],
+    stats: { 900100: 12, 900101: 3000 },
+    ach: [[900006, 1700000000], [900007, 1700500000]],
+    quests_done: 2,
+    rep: [[900072, 5000, 5], [900073, 200, 8]],
+    titles: [900001, 900002],
+    title: 900001,
+    kills: 44,
+    mounts: [9],
+    pets: [4, 5],
+    toys: [12],
+  },
+  names: {
+    ach: { 900006: "Level 10", 900007: "Ten Quests" },
+    stat: { 900100: "Total kills", 900101: "Coin looted" },
+    rep: { 900072: "Lantern Reach", 900073: "Hollow Guard" },
+    title: { 900001: "Private", 900002: "Sergeant" },
+  },
+};
+
+const armoryAnswer = (renders, name = INTEL.character, lifetime = null) => ({
   v: 1,
   revision: "fixture",
-  characters: [{ name, id: 6699, level: 14, class: 2, race: 1, faction: "alliance", gender: "female", guild: { id: ARMORY_GUILD.id, rank: 1 }, art: { main: renders[0].path, avatar: renders[1].path }, src: { id: "battlenet" } }],
+  characters: [{ name, id: 6699, level: 14, class: 2, race: 1, faction: "alliance", gender: "female", guild: { id: ARMORY_GUILD.id, rank: 1 }, art: { main: renders[0].path, avatar: renders[1].path }, ...lifetime?.facts, src: { id: "battlenet" } }],
   guilds: [{ id: ARMORY_GUILD.id, name: ARMORY_GUILD.name, faction: "alliance", members: [[name, 14, 2, 1, 1]] }],
-  names: {},
+  names: lifetime?.names ?? {},
 });
 
-const armoryTwin = (renders, tag) => {
-  const twin = { calls: [], renderCalls: [], etag: tag, answer: armoryAnswer(renders), files: new Map() };
+const armoryTwin = (renders, tag, lifetime = null) => {
+  const twin = { calls: [], renderCalls: [], etag: tag, answer: armoryAnswer(renders, INTEL.character, lifetime), files: new Map() };
   for (const r of renders) twin.files.set(r.name, r.file);
   return twin;
 };
@@ -7710,7 +7735,7 @@ const CHECKS = [
   },
   {
     lane: "app",
-    name: "the Character page shows the avatar, guild and rank of a character the website's armory holds, and the Class page, which shares its heading, is unchanged",
+    name: "the Character page shows the avatar, guild, rank and lifetime record of a character the website's armory holds, nothing of the record for one it holds no such facts of, and the Class page, which shares its heading, is unchanged",
     async run(ctx) {
       const s = ctx.site.armoryApp;
       const credential = `Scarlet e2e armory ${process.pid}`;
@@ -7719,7 +7744,7 @@ const CHECKS = [
       writeIntel(s.wow, ctx.now);
       expectEqual("exporting the intel fixture", exportSite(ctx, s).code, 0);
       const [main, avatar] = [renderOf(pngOf([200, 30, 60]), "png"), renderOf(pngOf([240, 180, 40]), "png")];
-      const armory = armoryTwin([main, avatar], '"armory-app"');
+      const armory = armoryTwin([main, avatar], '"armory-app"', ARMORY_LIFETIME);
       const uploads = await listenUploads({ armory });
       fs.writeFileSync(settingsFile, JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: true, server: uploads.url } }));
       const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true, env: { SCARLET_UPLOAD_CRED: credential } }).catch((error) => {
@@ -7748,11 +7773,36 @@ const CHECKS = [
         expectMatch("the heading keeps the level", await app.evaluate(sub), /Level 14/);
         expectEqual("the avatar sits left of the name", await app.evaluate(`document.querySelector("#body .ch-avatar").getBoundingClientRect().right <= document.querySelector("#body .ch-name").getBoundingClientRect().left`), true);
         await app.screenshot(path.join(ctx.dir, "armory-character.png"));
+        await app.until(`document.querySelectorAll("#body .armory-record").length === 1`, "the lifetime record on the character page", 15000);
+        const mod = (title) => `[...document.querySelectorAll("#body .armory-record .mod")].find((m) => m.querySelector("h2")?.textContent === ${JSON.stringify(title)})`;
+        const rows = (title) => app.evaluate(`[...(${mod(title)}?.querySelectorAll(".cap-list p") ?? [])].map((p) => [p.firstChild.textContent, p.lastChild.textContent])`);
+        await app.until(`[...document.querySelectorAll("#body .armory-record .sc-tile .sc-num")].every((n) => !n.dataset.to || n.textContent.replace(/,/g, "") === n.dataset.to)`, "the record tiles have counted", 15000);
+        expectEqual("the record's tiles", await app.evaluate(`[...document.querySelectorAll("#body .armory-record .sc-tile")].slice(0, 7).map((t) => [t.querySelector(".sc-label").textContent, t.querySelector(".sc-num").textContent])`), [["Achievement points", "120"], ["Achievements completed", "2"], ["Quests completed", "2"], ["Honorable kills", "44"], ["Mounts", "1"], ["Pets", "2"], ["Toys", "1"]]);
+        const login = await app.evaluate(`(async () => [document.querySelector("#body .armory-record .sc-tile:nth-child(8) .sc-num").textContent, (await import("/lib.js")).dayTime(Date.parse("2026-11-30T21:04:11Z"))])()`);
+        expectEqual("the last login tile reads the answer's time in local time", login[0], login[1]);
+        const achievements = await rows("Achievements");
+        expectEqual("the achievements, newest first, by the names the answer gives", achievements.map(([name]) => name), ["Ten Quests", "Level 10"]);
+        expectMatch("the achievements' dates", achievements.map(([, day]) => day).join(" "), /^Nov \d+ 2023 Nov \d+ 2023$/);
+        expectEqual("the statistics, most first", await rows("Statistics"), [["Coin looted", "3,000"], ["Total kills", "12"]]);
+        expectEqual("the reputations, highest tier first", await rows("Reputation"), [["Hollow Guard", "Exalted"], ["Lantern Reach", "Friendly"]]);
+        expectEqual("the titles and the active one", await rows("Titles"), [["Private", "Active"], ["Sergeant", ""]]);
+        expectEqual("the professions and the recipes known", await app.evaluate(`[...${mod("Professions")}.querySelectorAll(".sg-l, .sg-n, .sc-sub")].map((n) => n.textContent.replace(/\\s+/g, " ").trim())`), ["Alchemy", "150 / 300", "Skill 999", "12 / 75", "3 recipes known"]);
+        await app.evaluate(`document.querySelector("#body .armory-record").scrollIntoView()`);
+        await app.screenshot(path.join(ctx.dir, "armory-record.png"));
+        await app.evaluate(`document.querySelector("#body .armory-record").lastElementChild.scrollIntoView({ block: "end" })`);
+        await app.screenshot(path.join(ctx.dir, "armory-record-lists.png"));
         await app.evaluate(`window.__nav("character/class")`);
         await app.until(`document.querySelector("#body .ch-head") !== null`, "the class page heading", 15000);
         expectEqual("avatars on the Class page, which shares the heading", await app.evaluate(`document.querySelectorAll("#body .ch-avatar").length`), 0);
         expectNoMatch("the Class page heading", await app.evaluate(sub), /Lantern Hall/);
         await app.screenshot(path.join(ctx.dir, "armory-class.png"));
+        const bare = { v: 1, revision: "bare", characters: [{ name: INTEL.character, src: { id: "battlenet" } }], guilds: [], names: {} };
+        fs.writeFileSync(path.join(s.out, "site", "armory.json"), JSON.stringify(bare));
+        await app.evaluate(`window.__nav("legacy")`);
+        await app.evaluate(`window.__nav("character")`);
+        await app.until(`document.querySelector("#body .ch-head") !== null && document.querySelector("#body .sheet") !== null`, "the character page without the record", 15000);
+        expectEqual("record sections for a character with only a name", await app.evaluate(`document.querySelectorAll("#body .armory-record").length`), 0);
+        await app.screenshot(path.join(ctx.dir, "armory-record-none.png"));
         expectEqual("exceptions, console errors and failed requests", app.problems, []);
       } finally {
         if ((await app.close()) === 3) ctx.breach = true;

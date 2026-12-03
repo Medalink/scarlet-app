@@ -119,6 +119,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "ledger_goal_remove",
             "ledger_dungeons",
             "armory_card",
+            "armory_record",
             "class_page_get",
             "class_page_open",
             "class_icon",
