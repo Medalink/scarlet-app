@@ -13,6 +13,13 @@ records what your character does.
   uploading is on and the install is registered) fetch those two answers, keep the last cache when the website does not
   answer, and rewrite the two files when the cache changes. An export never makes a request. Another player's name is
   never written into either file.
+  The same sync keeps `out/site/armory.json`, the website's `GET /installs/me/armory` answer (what it learned from
+  Battle.net about your characters: profile facts, guild and roster, stats, achievements, collections), with its ETag in
+  `armory.etag` beside it (an unchanged answer only touches the file; an answer that is not version 1 with a character
+  list is ignored). The avatar and full-body renders it names are downloaded once into `out/site/renders/<sha1>.<png|jpg>`
+  (names checked, at most 4 MiB, image content types only), and files in that folder the answer no longer names are
+  deleted. Turning uploading off deletes all of it. The Character page shows the avatar, guild and rank from it for a
+  character it holds; the rest stays in the file for later views.
   `<Name-Surname>/scarlet.txt` and `<Name-Surname>/tables/events.csv` are plain-text copies of the recordings. The export writes them only while the file `out/text-exports` exists, which the switch Write events.csv and scarlet.txt in Settings > Storage creates and removes.
 - `app`: the Windows app (Tauri). It shows a character overview (with the quests, titles and zone maps of the character's whole life and its current instance locks), an activity heatmap, the event log, sessions, the paths
   you travelled on each map, the feats the website counts for a character (with a toast for each new or upgraded one), charts, loot tables, dungeon runs with their bosses, creatures, drops and kill places on floor maps, Legacy talents with what each rank measurably did, and what Scarlet keeps on disk by kind (Settings > Storage), with a clear for each kind that loses nothing the player did not choose. When the player quits WoW Forever it comes to

@@ -7,6 +7,7 @@ import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import { isDeepStrictEqual } from "node:util";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -246,7 +247,7 @@ const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 const evenIdsRoseOddIdsFellPrice = (item, now, ago) => Math.max(1, Math.round(now * (item % 2 === 0 ? 1 - 0.04 * ago : 1 + 0.04 * ago)));
 
-const listenUploads = ({ market = null, intel = null, itemIcons = null, scannedAt = null, credit = "https://fixture-ledger.example", firstDaysAgo = 20, recordedDaysAgo = 20 } = {}) =>
+const listenUploads = ({ market = null, intel = null, armory = null, itemIcons = null, scannedAt = null, credit = "https://fixture-ledger.example", firstDaysAgo = 20, recordedDaysAgo = 20 } = {}) =>
   new Promise((resolve) => {
     const parts = [];
     const stored = [];
@@ -358,6 +359,26 @@ const listenUploads = ({ market = null, intel = null, itemIcons = null, scannedA
         }
         return reply(answerWith);
       }
+      if (armory && route === "/installs/me/armory") {
+        const signed = signedOk(request, body, url);
+        const tag = request.headers["if-none-match"] ?? null;
+        armory.calls.push({ signed, tag });
+        if (!signed) return reply({ error: { code: "bad_signature", message: "The signature does not match." } }, 401);
+        if (!armory.answer) return reply({ error: { code: "not_found", message: "No such route." } }, 404);
+        answer.setHeader("etag", armory.etag);
+        if (tag === armory.etag) {
+          answer.statusCode = 304;
+          return answer.end();
+        }
+        return reply(armory.answer);
+      }
+      if (armory && url.pathname.startsWith("/game-art/renders/")) {
+        armory.renderCalls.push(url.pathname);
+        const render = armory.files.get(url.pathname.slice("/game-art/renders/".length));
+        answer.statusCode = render ? 200 : 404;
+        if (render) answer.setHeader("content-type", render.kind);
+        return answer.end(render?.bytes);
+      }
       if (route === "/upload/sync") {
         const syncBody = JSON.parse(body.toString());
         if (account.linked) account.held.add(syncBody.character);
@@ -396,6 +417,47 @@ const listenUploads = ({ market = null, intel = null, itemIcons = null, scannedA
     });
     server.listen(0, "127.0.0.1", () => resolve({ server, parts, storedStream, priceCalls, iconCalls, calls, account, intel, url: `http://127.0.0.1:${server.address().port}` }));
   });
+
+const pngOf = ([red, green, blue], size = 48) => {
+  const chunk = (kind, data) => {
+    const head = Buffer.alloc(4);
+    head.writeUInt32BE(data.length);
+    const tail = Buffer.alloc(4);
+    tail.writeUInt32BE(zlib.crc32(Buffer.concat([Buffer.from(kind), data])));
+    return Buffer.concat([head, Buffer.from(kind), data, tail]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(size, 0);
+  header.writeUInt32BE(size, 4);
+  header.writeUInt8(8, 8);
+  header.writeUInt8(2, 9);
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: size }, () => [red, green, blue]).flat())]);
+  const pixels = Buffer.concat(Array.from({ length: size }, () => row));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", zlib.deflateSync(pixels)), chunk("IEND", Buffer.alloc(0))]);
+};
+
+const jpgOf = (seed) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(`fixture ${seed}`), Buffer.from([0xff, 0xd9])]);
+
+const renderOf = (bytes, ext, kind = ext === "png" ? "image/png" : "image/jpeg") => {
+  const name = `${crypto.createHash("sha1").update(bytes).digest("hex")}.${ext}`;
+  return { name, path: `/game-art/renders/${name}`, file: { kind, bytes } };
+};
+
+const ARMORY_GUILD = { id: 900077, name: "Lantern Hall" };
+
+const armoryAnswer = (renders, name = INTEL.character) => ({
+  v: 1,
+  revision: "fixture",
+  characters: [{ name, id: 6699, level: 14, class: 2, race: 1, faction: "alliance", gender: "female", guild: { id: ARMORY_GUILD.id, rank: 1 }, art: { main: renders[0].path, avatar: renders[1].path }, src: { id: "battlenet" } }],
+  guilds: [{ id: ARMORY_GUILD.id, name: ARMORY_GUILD.name, faction: "alliance", members: [[name, 14, 2, 1, 1]] }],
+  names: {},
+});
+
+const armoryTwin = (renders, tag) => {
+  const twin = { calls: [], renderCalls: [], etag: tag, answer: armoryAnswer(renders), files: new Map() };
+  for (const r of renders) twin.files.set(r.name, r.file);
+  return twin;
+};
 
 const intelAnswers = () => ({
   calls: [],
@@ -1344,7 +1406,7 @@ const CHECKS = [
         const second = await cli.run("sync");
         expectEqual(`exit code of the second sync (${second.err})`, second.code, 0);
         const requests = (said) => ({ all: Number(/all: (\d+) requests/.exec(said.out)?.[1]), characters: [...said.out.matchAll(/; (\d+) requests, sent/g)].reduce((n, m) => n + Number(m[1]), 0) });
-        expectEqual("the second sync's total counts the market and world requests beside the characters'", requests(second).all - requests(second).characters, 2);
+        expectEqual("the second sync's total counts the market, world and armory requests beside the characters'", requests(second).all - requests(second).characters, 3);
         expectEqual("the second market request carries the ETag", intel.calls.filter((c) => c.route === "/installs/me/market").map((c) => c.tag), [null, intel.etag]);
         expectEqual("the cache after a 304", hashOf(path.join(s.out, "site")), before);
         intel.market = null;
@@ -7577,6 +7639,132 @@ const CHECKS = [
     },
   },
   {
+    lane: "cli",
+    needs: "the Windows credential store",
+    name: "upload sync keeps the website's armory answer and the renders it names: an unchanged answer is asked for with its ETag, a render is fetched once, one the answer stops naming is removed, a bad name, type or size is refused and a bad body keeps the old answer",
+    async run(ctx) {
+      const s = ctx.site.armorySync;
+      const [main, avatar, next] = [renderOf(pngOf([200, 30, 60]), "png"), renderOf(jpgOf("avatar"), "jpg"), renderOf(pngOf([30, 90, 200]), "png")];
+      const armory = armoryTwin([main, avatar], '"armory-1"');
+      armory.files.set(next.name, next.file);
+      const uploads = await listenUploads({ armory });
+      const cli = uploadCli(ctx, s);
+      const cached = (...names) => path.join(s.out, "site", ...names);
+      const renderNames = () => (fs.existsSync(cached("renders")) ? fs.readdirSync(cached("renders")).sort() : []);
+      const pair = () => ({ json: read(cached("armory.json")), etag: read(cached("armory.etag")), renders: renderNames() });
+      try {
+        writeIntel(s.wow, ctx.now);
+        expectEqual("exit code of the export", exportSite(ctx, s, cli.settings).code, 0);
+        expectEqual("exit code of turning uploading on", (await cli.run("set", "--enable", "--server", uploads.url)).code, 0);
+        const first = await cli.run("sync");
+        expectEqual(`exit code of the first sync (${first.err})`, first.code, 0);
+        expectEqual("the first armory request", armory.calls.map((c) => [c.signed, c.tag]), [[true, null]]);
+        expectEqual("the cached armory answer holds what the website sent", isDeepStrictEqual(JSON.parse(read(cached("armory.json"))), armory.answer), true);
+        expectEqual("the armory's ETag kept beside it", read(cached("armory.etag")), armory.etag);
+        expectEqual("the cached renders", renderNames(), [main.name, avatar.name].sort());
+        expectEqual("a cached render's bytes", fs.readFileSync(cached("renders", main.name)).equals(main.file.bytes), true);
+        expectEqual("the renders fetched", armory.renderCalls.slice().sort(), [main.path, avatar.path].sort());
+        const before = pair();
+        const second = await cli.run("sync");
+        expectEqual(`exit code of the second sync (${second.err})`, second.code, 0);
+        expectEqual("the second armory request carries the ETag", armory.calls.map((c) => c.tag), [null, armory.etag]);
+        expectEqual("the cache after a 304", pair(), before);
+        expectEqual("renders fetched again after a 304", armory.renderCalls.length, 2);
+        armory.etag = '"armory-2"';
+        armory.answer = armoryAnswer([main, next]);
+        expectEqual("exit code of a sync after the answer changed", (await cli.run("sync")).code, 0);
+        expectEqual("the renders after the answer stopped naming one", renderNames(), [main.name, next.name].sort());
+        expectEqual("only the new render fetched", armory.renderCalls.slice(2), [next.path]);
+        expectEqual("the ETag after the change", read(cached("armory.etag")), '"armory-2"');
+        const wrongType = renderOf(pngOf([1, 2, 3]), "png", "text/html");
+        const tooBig = renderOf(Buffer.concat([pngOf([4, 5, 6]), Buffer.alloc(4 * 1024 * 1024)]), "png");
+        for (const r of [wrongType, tooBig]) armory.files.set(r.name, r.file);
+        const upper = main.path.replace(main.name, main.name.toUpperCase());
+        const answer = armoryAnswer([main, next]);
+        answer.characters[0].art = { main: wrongType.path, avatar: tooBig.path };
+        answer.characters.push({ name: "Other-Fixture", art: { main: "/game-art/renders/../../../escape.png", avatar: upper } });
+        answer.characters.push({ name: "Third-Fixture", art: { main: "/game-art/renders/..%2f..%2fescape.png", avatar: `https://elsewhere.example/game-art/renders/${main.name}` } });
+        armory.etag = '"armory-3"';
+        armory.answer = answer;
+        const asked = armory.renderCalls.length;
+        expectEqual("exit code of a sync naming bad renders", (await cli.run("sync")).code, 0);
+        expectEqual("the answer with bad render names is still kept", read(cached("armory.etag")), '"armory-3"');
+        expectEqual("render requests for a bad name", armory.renderCalls.slice(asked).sort(), [tooBig.path, wrongType.path].sort());
+        expectEqual("the cached renders after bad ones, none of them kept", renderNames(), []);
+        expectEqual("files the site folder holds", fs.readdirSync(cached()).sort(), ["armory.etag", "armory.json", "renders"]);
+        const kept = pair();
+        armory.etag = '"armory-4"';
+        armory.answer = { v: 2, characters: [] };
+        expectEqual("exit code of a sync with a body of another version", (await cli.run("sync")).code, 0);
+        expectEqual("the armory answer after a body of another version", pair(), kept);
+        armory.answer = { v: 1, characters: {} };
+        expectEqual("exit code of a sync with a body whose characters are no list", (await cli.run("sync")).code, 0);
+        expectEqual("the armory answer after a body with no character list", pair(), kept);
+        expectEqual("exit code of switching uploading off", (await cli.run("set", "--disable")).code, 0);
+        expectEqual("the cached files after uploading is switched off", fs.readdirSync(cached()), []);
+      } finally {
+        await cli.run("forget-identity");
+        uploads.server.close();
+      }
+    },
+  },
+  {
+    lane: "app",
+    name: "the Character page shows the avatar, guild and rank of a character the website's armory holds, and the Class page, which shares its heading, is unchanged",
+    async run(ctx) {
+      const s = ctx.site.armoryApp;
+      const credential = `Scarlet e2e armory ${process.pid}`;
+      const settingsFile = path.join(s.home, "settings.json");
+      fs.mkdirSync(s.home, { recursive: true });
+      writeIntel(s.wow, ctx.now);
+      expectEqual("exporting the intel fixture", exportSite(ctx, s).code, 0);
+      const [main, avatar] = [renderOf(pngOf([200, 30, 60]), "png"), renderOf(pngOf([240, 180, 40]), "png")];
+      const armory = armoryTwin([main, avatar], '"armory-app"');
+      const uploads = await listenUploads({ armory });
+      fs.writeFileSync(settingsFile, JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: true, server: uploads.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true, env: { SCARLET_UPLOAD_CRED: credential } }).catch((error) => {
+        uploads.server.close();
+        throw error;
+      });
+      try {
+        await booted(app);
+        const sub = `document.querySelector("#body .ch-sub").textContent`;
+        await app.evaluate(`window.__nav("character")`);
+        await app.until(`document.querySelector("#body .ch-head") !== null`, "the character heading", 15000);
+        expectEqual("avatars before the website has answered", await app.evaluate(`document.querySelectorAll("#body .ch-avatar").length`), 0);
+        expectNoMatch("the heading before the website has answered", await app.evaluate(sub), /Lantern Hall/);
+        await app.evaluate(`(async () => (await import("/bridge.js")).invoke("upload_now"))()`);
+        await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.last_sync > 0))()`, "the install is registered", 30000);
+        const renders = path.join(s.out, "site", "renders");
+        const until = Date.now() + 60_000;
+        while (Date.now() < until && !(fs.existsSync(renders) && fs.readdirSync(renders).length === 2)) await sleep(500);
+        expectEqual("the cached renders", fs.readdirSync(renders).sort(), [main.name, avatar.name].sort());
+        await app.evaluate(`window.__nav("legacy")`);
+        await app.evaluate(`window.__nav("character")`);
+        await app.until(`document.querySelector("#body .ch-avatar")?.complete === true`, "the avatar on the character page", 15000);
+        expectEqual("avatars in the heading", await app.evaluate(`document.querySelectorAll("#body .ch-avatar").length`), 1);
+        expectEqual("the avatar decoded at its own size", await app.evaluate(`(() => { const i = document.querySelector("#body .ch-avatar"); return [i.naturalWidth, Math.round(i.getBoundingClientRect().width)]; })()`), [48, 96]);
+        expectMatch("the heading names the guild and the rank", await app.evaluate(sub), /Lantern Hall, rank 1/);
+        expectMatch("the heading keeps the level", await app.evaluate(sub), /Level 14/);
+        expectEqual("the avatar sits left of the name", await app.evaluate(`document.querySelector("#body .ch-avatar").getBoundingClientRect().right <= document.querySelector("#body .ch-name").getBoundingClientRect().left`), true);
+        await app.screenshot(path.join(ctx.dir, "armory-character.png"));
+        await app.evaluate(`window.__nav("character/class")`);
+        await app.until(`document.querySelector("#body .ch-head") !== null`, "the class page heading", 15000);
+        expectEqual("avatars on the Class page, which shares the heading", await app.evaluate(`document.querySelectorAll("#body .ch-avatar").length`), 0);
+        expectNoMatch("the Class page heading", await app.evaluate(sub), /Lantern Hall/);
+        await app.screenshot(path.join(ctx.dir, "armory-class.png"));
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+        await new Promise((done) => {
+          const child = spawn(ctx.cli, ["upload", "forget-identity", "--out", s.out, "--settings", settingsFile], { env: { ...process.env, SCARLET_UPLOAD_CRED: credential }, timeout: 60_000, windowsHide: true });
+          child.on("close", done);
+        });
+        uploads.server.close();
+      }
+    },
+  },
+  {
     lane: "app",
     name: "the Professions view prices a haul at the value of its day, today's at today's value, one before the first price on record at that first price, and sold money the same on both bases",
     async run(ctx) {
@@ -8137,7 +8325,7 @@ async function main() {
   const dir = given.keep ? path.resolve(given.keep) : fs.mkdtempSync(path.join(os.tmpdir(), "scarlet-lane-"));
   fs.mkdirSync(dir, { recursive: true });
   const website = await listenWebsite();
-  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), addon: site(path.join(dir, "addon")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), webtab: site(path.join(dir, "webtab")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), strangers: site(path.join(dir, "strangers")), cached: site(path.join(dir, "cached")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), plans: site(path.join(dir, "plans")), combat: site(path.join(dir, "combat")), combatCopy: site(path.join(dir, "combatcopy")), combatUp: site(path.join(dir, "combatup")), fights: site(path.join(dir, "fights")), rulesCold: site(path.join(dir, "rulescold")), rulesHeld: site(path.join(dir, "rulesheld")), rulesWatch: site(path.join(dir, "ruleswatch")), combatApp: site(path.join(dir, "combatapp")), masks: site(path.join(dir, "masks")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), storage: site(path.join(dir, "storage")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")), mapSettings: site(path.join(dir, "mapsettings")), textOn: site(path.join(dir, "texton")), textOff: site(path.join(dir, "textoff"), false), textApp: site(path.join(dir, "textapp"), false) } };
+  const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), addon: site(path.join(dir, "addon")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), armorySync: site(path.join(dir, "armorysync")), armoryApp: site(path.join(dir, "armoryapp")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), webtab: site(path.join(dir, "webtab")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), strangers: site(path.join(dir, "strangers")), cached: site(path.join(dir, "cached")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), plans: site(path.join(dir, "plans")), combat: site(path.join(dir, "combat")), combatCopy: site(path.join(dir, "combatcopy")), combatUp: site(path.join(dir, "combatup")), fights: site(path.join(dir, "fights")), rulesCold: site(path.join(dir, "rulescold")), rulesHeld: site(path.join(dir, "rulesheld")), rulesWatch: site(path.join(dir, "ruleswatch")), combatApp: site(path.join(dir, "combatapp")), masks: site(path.join(dir, "masks")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), storage: site(path.join(dir, "storage")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")), mapSettings: site(path.join(dir, "mapsettings")), textOn: site(path.join(dir, "texton")), textOff: site(path.join(dir, "textoff"), false), textApp: site(path.join(dir, "textapp"), false) } };
   writeWow(ctx.site.cli.wow);
 
   let result = { failed: 1, seconds: 0 };

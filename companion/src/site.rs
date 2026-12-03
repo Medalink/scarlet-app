@@ -12,6 +12,10 @@ const FOLDER: &str = "site";
 const MARKET_FILE: &str = "market.json";
 const WORLD_FILE: &str = "world.json";
 const MARKET_ETAG_FILE: &str = "market.etag";
+const ARMORY_FILE: &str = "armory.json";
+const ARMORY_ETAG_FILE: &str = "armory.etag";
+const RENDERS_FOLDER: &str = "renders";
+const RENDERS_URL: &str = "/game-art/renders/";
 const MAX_BRACKETS: usize = 7;
 const MARKET_DAYS: u32 = 7;
 const WORLD_DAYS: i64 = 7;
@@ -26,9 +30,16 @@ pub fn set_use_cache(on: bool) {
 
 /// Deletes the cached website figures, for when uploading is turned off.
 pub fn clear(out: &Path) {
-    for path in [market_path(out), world_path(out), market_etag_path(out)] {
+    for path in [
+        market_path(out),
+        world_path(out),
+        market_etag_path(out),
+        armory_path(out),
+        armory_etag_path(out),
+    ] {
         let _ = fs::remove_file(path);
     }
+    let _ = fs::remove_dir_all(renders_dir(out));
 }
 
 fn younger_than(path: &Path, limit: Duration) -> bool {
@@ -62,6 +73,37 @@ pub fn world_path(out: &Path) -> PathBuf {
 /// Where the market answer's `ETag` is kept, beside `market.json`.
 pub fn market_etag_path(out: &Path) -> PathBuf {
     out.join(FOLDER).join(MARKET_ETAG_FILE)
+}
+
+/// The website's armory answer for this install's characters, as it sent it.
+pub fn armory_path(out: &Path) -> PathBuf {
+    out.join(FOLDER).join(ARMORY_FILE)
+}
+
+/// Where the armory answer's `ETag` is kept, beside `armory.json`.
+pub fn armory_etag_path(out: &Path) -> PathBuf {
+    out.join(FOLDER).join(ARMORY_ETAG_FILE)
+}
+
+/// The folder of cached renders the armory answer names, one file per image.
+pub fn renders_dir(out: &Path) -> PathBuf {
+    out.join(FOLDER).join(RENDERS_FOLDER)
+}
+
+/// The file name of a render path the website names (`/game-art/renders/<40 hex>.<png|jpg>`), or None for any other
+/// path, so a name is checked before it is joined to a folder.
+pub fn render_name(path: &str) -> Option<&str> {
+    let name = path.strip_prefix(RENDERS_URL)?;
+    let (stem, ext) = name.split_once('.')?;
+    let hex = stem.len() == 40 && stem.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    (hex && matches!(ext, "png" | "jpg")).then_some(name)
+}
+
+/// The cached render of `path` (a site path as the armory answer gives it), when it is a valid render path and the
+/// file is there.
+pub fn render_file(out: &Path, path: &str) -> Option<PathBuf> {
+    let file = renders_dir(out).join(render_name(path)?);
+    file.is_file().then_some(file)
 }
 
 /// The level brackets (a level rounded down to a ten) of the characters under `out` that `on` accepts, lowest first,

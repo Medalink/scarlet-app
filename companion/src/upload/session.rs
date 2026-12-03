@@ -609,10 +609,25 @@ impl Session {
     /// `GET /installs/me/market`, with `If-None-Match` when `etag` is given: the market's prices and recipes, or
     /// `Fetched::Unchanged` when the server answered 304.
     pub fn market(&mut self, etag: Option<&str>) -> Result<Fetched> {
-        let first = self.client.call_if_changed("/installs/me/market", etag);
+        self.if_changed("/installs/me/market", etag)
+    }
+
+    /// `GET /installs/me/armory`, with `If-None-Match` when `etag` is given: what the site holds of this install's
+    /// characters from Battle.net, or `Fetched::Unchanged` when the server answered 304.
+    pub fn armory(&mut self, etag: Option<&str>) -> Result<Fetched> {
+        self.if_changed("/installs/me/armory", etag)
+    }
+
+    /// A render the armory answer names, by its site path: the bytes and their `Content-Type`.
+    pub fn render(&mut self, path: &str, max: u64) -> Result<(Vec<u8>, String)> {
+        self.client.fetch_file(path, max)
+    }
+
+    fn if_changed(&mut self, path: &str, etag: Option<&str>) -> Result<Fetched> {
+        let first = self.client.call_if_changed(path, etag);
         let reply = if matches!(&first, Err(e) if e.code() == Some("unknown_install")) {
             self.ensure_registered(true)?;
-            self.client.call_if_changed("/installs/me/market", etag)?
+            self.client.call_if_changed(path, etag)?
         } else {
             first?
         };

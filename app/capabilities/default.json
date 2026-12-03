@@ -130,6 +130,7 @@
     "allow-ledger-goal-save",
     "allow-ledger-goal-remove",
     "allow-ledger-dungeons",
+    "allow-armory-card",
     "allow-class-page-get",
     "allow-class-page-open",
     "allow-prices-refresh",

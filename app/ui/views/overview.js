@@ -37,6 +37,7 @@ let xpPinned = null;
 let current = null;
 let life = null;
 let goals = null;
+let armory = null;
 let groups = null;
 let sessionMode = "auto";
 let renders = 0;
@@ -91,10 +92,16 @@ export async function identityHtml(name) {
   return shown?.ov ? header(shown.ov, name) : "";
 }
 
-function header(ov, name) {
+function guildBit(card) {
+  if (!card?.guild) return "";
+  if (card.rank == null) return card.guild;
+  return card.rank === 0 ? `${card.guild}, Guild Master` : `${card.guild}, rank ${card.rank}`;
+}
+
+function header(ov, name, card = null) {
   const color = CLASS_COLOR[ov.class] || "#ff2d55";
   const identity = identityOf(ov);
-  const bits = [identity, ov.faction, ov.zone ? `in ${ov.zone}` : "", ov.played ? `${playTime(ov.played)} played` : ""].filter(Boolean);
+  const bits = [identity, ov.faction, guildBit(card), ov.zone ? `in ${ov.zone}` : "", ov.played ? `${playTime(ov.played)} played` : ""].filter(Boolean);
   const first = ov.sessions.length ? ov.sessions[ov.sessions.length - 1].t : 0;
   const since = first
     ? `Recorded since ${shortDay(first * 1000)}${ov.firstLevel > 1 ? `, from level ${ov.firstLevel}` : ""}`
@@ -104,11 +111,13 @@ function header(ov, name) {
     : "";
   const notes = [since, holes].filter(Boolean).map((t) => `<p class="ch-note">${esc(t)}</p>`);
   const last = ov.through ? `<p class="ch-note">${stampHtml(ov.through * 1000, "Last session ")}</p>` : "";
-  return `<section class="ch-head" style="--cls:${color}">
-    <div>
+  const who = `<div>
       <h1 class="ch-name">${esc(displayName(name))}</h1>
       <p class="ch-sub"><i class="dot"></i>${bits.map((b) => `<span>${esc(b)}</span>`).join("")}</p>
-    </div>
+    </div>`;
+  const lead = card?.avatar ? `<div class="ch-who"><img class="ch-avatar" alt="" src="${esc(card.avatar)}">${who}</div>` : who;
+  return `<section class="ch-head" style="--cls:${color}">
+    ${lead}
     <div>${notes.join("")}${last}</div>
   </section>`;
 }
@@ -738,9 +747,9 @@ function draw(body, refocus = null) {
   // An hour at the cap: max level data first, the levelling content in its own section below.
   const sawLevelling = !(ov.firstLevel && ov.cap && ov.firstLevel >= ov.cap.level);
   const layout = focus
-    ? `${header(ov, name)}${capStrip(ov)}
+    ? `${header(ov, name, armory)}${capStrip(ov)}
     <div class="sheet">${lifetimeMod(life)}${goldMod(ov, "first", true)}${capRunsMod(ov)}${capDeathsMod(ov)}${capRepMod(ov)}${capLegacyMod(ov)}${matesMod(ov, "last")}${heatMod(ov)}${zonesMod(ov)}${sawLevelling ? levelsChart(ov, true) : ""}${historyMod(ov)}${importedMod(ov)}</div>`
-    : `${header(ov, name)}${week(ov)}
+    : `${header(ov, name, armory)}${week(ov)}
     <div class="sheet">${lifetimeMod(life)}${levelsChart(ov)}${goldMod(ov)}${trio(ov)}${heatMod(ov)}${zonesMod(ov)}${historyMod(ov)}${importedMod(ov)}</div>`;
   body.insertAdjacentHTML("beforeend", layout);
   body.querySelector(".ch-head > div:last-child")?.append(shareButton(() => overviewSpec(name, ov, identityOf(ov), playTime(ov.played))));
@@ -793,13 +802,14 @@ export const hasJourney = () => current?.journey === true;
 async function load(ch) {
   const first = ch ? null : await invoke("overview", { ch });
   const name = ch ?? first?.name ?? null;
-  const [overview, lifetime, listed, reached] = await Promise.all([
+  const [overview, lifetime, listed, reached, card] = await Promise.all([
     first ?? invoke("overview", { ch }),
     name ? invoke("lifetime", { ch: name }) : null,
     name ? invoke("session_list", { ch: name }).catch(() => null) : null,
     name ? invoke("goals", { ch: name }).catch(() => null) : null,
+    name ? invoke("armory_card", { ch: name }).catch(() => null) : null,
   ]);
-  return { overview, lifetime, listed, reached };
+  return { overview, lifetime, listed, reached, card };
 }
 
 let afterDraw = null;
@@ -809,11 +819,12 @@ export async function render(body, ch = state.ch, after = null) {
   afterDraw = after;
   wireTips();
   const mine = ++renders;
-  const { overview, lifetime, listed, reached } = await load(ch);
+  const { overview, lifetime, listed, reached, card } = await load(ch);
   if (mine !== renders) return;
   current = overview;
   life = lifetime;
   goals = reached;
+  armory = card;
   groups = listed?.sessions ?? null;
   sessionMode = listed?.prefs.mode ?? "auto";
   xpPinned = null;

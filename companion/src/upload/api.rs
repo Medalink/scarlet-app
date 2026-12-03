@@ -190,6 +190,33 @@ impl Client {
         self.send_with("GET", path, None, true, etag)
     }
 
+    /// An unsigned `GET` of a file the site serves at `path` (a path on the site, not under the API): its bytes
+    /// and `Content-Type`, refused above `max` bytes or for any status but 2xx.
+    pub fn fetch_file(&self, path: &str, max: u64) -> Result<(Vec<u8>, String)> {
+        let mut resp = self
+            .agent
+            .get(&format!("{}{path}", self.site))
+            .call()
+            .map_err(|e| Error::Net(e.to_string()))?;
+        let kind = resp
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let bytes = resp
+            .body_mut()
+            .with_config()
+            .limit(max)
+            .read_to_vec()
+            .map_err(|e| Error::Net(e.to_string()))?;
+        Ok((bytes, kind))
+    }
+
     /// Request with a body of the given content type.
     pub fn call_body(
         &mut self,

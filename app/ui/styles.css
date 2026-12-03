@@ -599,6 +599,8 @@ td.dim:first-child { color: var(--muted); }
   -webkit-mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.25) 55%, transparent 92%);
   mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.25) 55%, transparent 92%);
 }
+.ch-who { display: flex; align-items: flex-end; gap: 1.4rem; min-width: 0; }
+.ch-avatar { width: 96px; height: 96px; flex: none; object-fit: cover; border: 1px solid var(--line2); border-radius: 4px; background: var(--panel); }
 .ch-name { font: 800 clamp(3.4rem, 6vw, 5.2rem)/0.9 var(--display); color: var(--fg); }
 .ch-sub { margin-top: 12px; font-size: 17px; color: var(--fg); display: flex; flex-wrap: wrap; gap: 2px 11px; align-items: center; }
 .ch-sub .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--cls, var(--accent)); display: inline-block; }

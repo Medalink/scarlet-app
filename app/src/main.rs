@@ -6,6 +6,7 @@ mod addon_check;
 mod addon_sync;
 mod addons;
 mod agg;
+mod armory;
 mod backup;
 mod browse;
 mod card_extras;
@@ -238,6 +239,7 @@ fn main() {
             upload::upload_link,
             upload::session_on_web,
             upload::open_session_on_web,
+            armory::armory_card,
             classpage::class_icon,
             classpage::gear_icon,
             classpage::class_page_get,
