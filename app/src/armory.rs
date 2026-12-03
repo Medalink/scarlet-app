@@ -1,7 +1,7 @@
 //! What the website's armory answer (`<data>/site/armory.json`, kept by the companion) holds of one character, for
-//! the character page: the cached avatar render, the guild's name and the character's rank in it, and the lifetime
-//! record Battle.net keeps (points, achievements, statistics, professions, reputations, titles and counts). Makes no
-//! network request.
+//! the character page: the cached avatar render, the guild's name and the character's rank in it, the website's
+//! unified history (lifetime totals and milestones), and the lifetime record Battle.net keeps (points, achievements,
+//! statistics, professions, reputations, titles and counts). Makes no network request.
 
 use crate::commands::blocking;
 use crate::professions::craft_name;
@@ -13,12 +13,80 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
+/// One of kills, quests or deaths over the character's whole life, as the website counts it: `scarlet`, `before_scarlet`
+/// and `uncounted` add up to `total`.
+#[derive(Serialize, PartialEq, Eq, Debug)]
+pub struct LifetimeRow {
+    key: String,
+    total: i64,
+    scarlet: i64,
+    before_scarlet: i64,
+    uncounted: i64,
+}
+
+/// A dated moment of the character's life; `at` is the website's UTC ISO-8601 time, and `from` is set when the website
+/// saw it only between two logins, `from` and `at`.
+#[derive(Serialize, PartialEq, Eq, Debug)]
+pub struct Milestone {
+    at: String,
+    from: Option<String>,
+    label: String,
+}
+
+/// The website's unified accounting of a character: its lifetime figures and its latest milestones.
+#[derive(Serialize, PartialEq, Eq, Debug)]
+pub struct History {
+    lifetime: Vec<LifetimeRow>,
+    milestones: Vec<Milestone>,
+}
+
 #[derive(Serialize, Default, PartialEq, Eq, Debug)]
 pub struct ArmoryCard {
     /// The avatar render as a `data:` address: the page may not load files from disk.
     avatar: Option<String>,
     guild: Option<String>,
     rank: Option<i64>,
+    /// Left out by a website that predates it.
+    history: Option<History>,
+}
+
+const LIFETIME_KEYS: [&str; 3] = ["kills", "quests", "deaths"];
+
+fn history_of(character: &Value) -> Option<History> {
+    let history = character["history"].as_object()?;
+    let lifetime: Vec<LifetimeRow> = history
+        .get("lifetime")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let key = row["key"].as_str().filter(|k| LIFETIME_KEYS.contains(k))?;
+            Some(LifetimeRow {
+                key: key.to_string(),
+                total: row["total"].as_i64()?,
+                scarlet: row["scarlet"].as_i64().unwrap_or(0),
+                before_scarlet: row["before_scarlet"].as_i64().unwrap_or(0),
+                uncounted: row["uncounted"].as_i64().unwrap_or(0),
+            })
+        })
+        .collect();
+    let milestones: Vec<Milestone> = history
+        .get("milestones")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            Some(Milestone {
+                at: m["at"].as_str()?.to_string(),
+                from: m["from"].as_str().map(str::to_string),
+                label: m["label"].as_str()?.to_string(),
+            })
+        })
+        .collect();
+    (!lifetime.is_empty() || !milestones.is_empty()).then_some(History {
+        lifetime,
+        milestones,
+    })
 }
 
 fn avatar(data: &Path, character: &Value) -> Option<String> {
@@ -57,6 +125,7 @@ fn card_of(data: &Path, armory: &Value, name: &str) -> Option<ArmoryCard> {
         avatar: avatar(data, character),
         rank: guild.as_ref().and(character["guild"]["rank"].as_i64()),
         guild,
+        history: history_of(character),
     };
     (card != ArmoryCard::default()).then_some(card)
 }

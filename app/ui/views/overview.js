@@ -710,21 +710,47 @@ function lockRow(l) {
     <span class="lk-boss">${pips}</span><span class="lk-reset">${stampHtml(l.reset_at * 1000, ["Reset ", "Resets "], { tip: true })}</span></div>`;
 }
 
-function lifetimeMod(life) {
-  if (!life) return "";
+function lifeSplit(row) {
+  const parts = [];
+  if (row.scarlet > 0 && row.total > 0) parts.push(`${num(row.scarlet)} recorded by Scarlet`);
+  if (row.before_scarlet > 0) parts.push(`${num(row.before_scarlet)} before Scarlet`);
+  if (row.uncounted > 0) parts.push(`${num(row.uncounted)} not recorded by Scarlet`);
+  return parts.join(" · ");
+}
+
+function lifeTile(label, total, sub) {
+  return `<div class="sc-tile"><span class="sc-label">${label}</span><span class="sc-num sc-num-xl" data-to="${total}" data-as="num">${num(total)}</span><span class="sc-sub">${sub}</span></div>`;
+}
+
+function milestoneWhen(m) {
+  const at = Date.parse(m.at);
+  if (Number.isNaN(at)) return "";
+  const from = m.from ? Date.parse(m.from) : NaN;
+  return Number.isNaN(from) ? shortDay(at) : `between ${shortDay(from)} and ${shortDay(at)}`;
+}
+
+function milestoneRow(m) {
+  return `<div class="ms-row"><span class="ms-at">${esc(milestoneWhen(m))}</span><span class="ms-label">${esc(m.label)}</span></div>`;
+}
+
+function lifetimeMod(life, history = null) {
+  const rows = Object.fromEntries((history?.lifetime ?? []).map((r) => [r.key, r]));
+  const milestones = history?.milestones ?? [];
   const counts = [
-    ["Quests completed", life.quests],
-    ["Titles known", life.titles],
-    ["Zone maps explored", life.explored],
-  ].filter(([, c]) => c?.total);
-  if (!counts.length && !life.locks.length) return "";
+    rows.kills && ["Kills", rows.kills.total, esc(lifeSplit(rows.kills))],
+    rows.quests ? ["Quests completed", rows.quests.total, esc(lifeSplit(rows.quests))] : life?.quests?.total && ["Quests completed", life.quests.total, stampHtml(life.quests.at * 1000, "Last read ")],
+    rows.deaths && ["Deaths", rows.deaths.total, esc(lifeSplit(rows.deaths))],
+    life?.titles?.total && ["Titles known", life.titles.total, stampHtml(life.titles.at * 1000, "Last read ")],
+    life?.explored?.total && ["Zone maps explored", life.explored.total, stampHtml(life.explored.at * 1000, "Last read ")],
+  ].filter(Boolean);
+  const locks = life?.locks ?? [];
+  if (!counts.length && !locks.length && !milestones.length) return "";
   const countTiles = counts.length
-    ? `<div class="sc-grid" style="grid-template-columns:repeat(${counts.length},minmax(0,1fr))">${counts
-        .map(([label, c]) => `<div class="sc-tile"><span class="sc-label">${label}</span><span class="sc-num sc-num-xl" data-to="${c.total}" data-as="num">${num(c.total)}</span><span class="sc-sub">${stampHtml(c.at * 1000, "Last read ")}</span></div>`)
-        .join("")}</div>`
+    ? `<div class="sc-grid" style="grid-template-columns:repeat(${counts.length},minmax(0,1fr))">${counts.map(([label, total, sub]) => lifeTile(label, total, sub)).join("")}</div>`
     : "";
-  const lockRows = life.locks.length ? `<h3>Instance locks</h3><div class="lk-list">${life.locks.map(lockRow).join("")}</div>` : "";
-  return mod("w12 first last", "Whole life", countTiles + lockRows);
+  const mileRows = milestones.length ? `<h3>Milestones</h3><div class="ms-list">${milestones.map(milestoneRow).join("")}</div>` : "";
+  const lockRows = locks.length ? `<h3>Instance locks</h3><div class="lk-list">${locks.map(lockRow).join("")}</div>` : "";
+  return mod("w12 first last", "Whole life", countTiles + mileRows + lockRows);
 }
 
 // Page --------------------------------------------------------------------------------
@@ -748,9 +774,9 @@ function draw(body, refocus = null) {
   const sawLevelling = !(ov.firstLevel && ov.cap && ov.firstLevel >= ov.cap.level);
   const layout = focus
     ? `${header(ov, name, armory)}${capStrip(ov)}
-    <div class="sheet">${lifetimeMod(life)}${goldMod(ov, "first", true)}${capRunsMod(ov)}${capDeathsMod(ov)}${capRepMod(ov)}${capLegacyMod(ov)}${matesMod(ov, "last")}${heatMod(ov)}${zonesMod(ov)}${sawLevelling ? levelsChart(ov, true) : ""}${historyMod(ov)}${importedMod(ov)}</div>`
+    <div class="sheet">${lifetimeMod(life, armory?.history)}${goldMod(ov, "first", true)}${capRunsMod(ov)}${capDeathsMod(ov)}${capRepMod(ov)}${capLegacyMod(ov)}${matesMod(ov, "last")}${heatMod(ov)}${zonesMod(ov)}${sawLevelling ? levelsChart(ov, true) : ""}${historyMod(ov)}${importedMod(ov)}</div>`
     : `${header(ov, name, armory)}${week(ov)}
-    <div class="sheet">${lifetimeMod(life)}${levelsChart(ov)}${goldMod(ov)}${trio(ov)}${heatMod(ov)}${zonesMod(ov)}${historyMod(ov)}${importedMod(ov)}</div>`;
+    <div class="sheet">${lifetimeMod(life, armory?.history)}${levelsChart(ov)}${goldMod(ov)}${trio(ov)}${heatMod(ov)}${zonesMod(ov)}${historyMod(ov)}${importedMod(ov)}</div>`;
   body.insertAdjacentHTML("beforeend", layout);
   body.querySelector(".ch-head > div:last-child")?.append(shareButton(() => overviewSpec(name, ov, identityOf(ov), playTime(ov.played))));
   body.querySelectorAll(".ph-level[data-level]").forEach((row) => {

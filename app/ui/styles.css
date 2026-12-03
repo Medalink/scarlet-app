@@ -1778,6 +1778,10 @@ a.ph-row:focus-visible { outline-offset: -2px; }
 .lk-pips i { flex: 1; height: 8px; background: var(--line2); }
 .lk-pips i.on { background: var(--accent); }
 .lk-reset { text-align: right; color: var(--muted); font-size: 13.5px; }
+.ms-list { display: grid; margin-top: 8px; }
+.ms-row { display: grid; grid-template-columns: 190px minmax(0, 1fr); column-gap: 18px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.ms-at { color: var(--muted); }
+.ms-label { color: var(--fg); font-weight: 600; }
 .week + .sheet .sc-grid, .mod > .sc-grid { margin-top: 16px; }
 @media (prefers-reduced-motion: no-preference) {
   .play .ph-played i::after, .play .im-side > i::after { transform-origin: 0 50%; animation: rc-grow 700ms var(--ease-out) 150ms both; }

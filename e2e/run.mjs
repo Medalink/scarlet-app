@@ -461,6 +461,17 @@ const ARMORY_LIFETIME = {
     mounts: [9],
     pets: [4, 5],
     toys: [12],
+    history: {
+      lifetime: [
+        { key: "kills", total: 3412, scarlet: 120, before_scarlet: 3000, uncounted: 292 },
+        { key: "quests", total: 187, scarlet: 187, before_scarlet: 0, uncounted: 0 },
+        { key: "deaths", total: 29, scarlet: 0, before_scarlet: 0, uncounted: 29 },
+      ],
+      milestones: [
+        { at: "2026-03-03T12:00:00Z", from: null, label: "Reached level 10" },
+        { at: "2026-02-01T12:00:00Z", from: "2026-01-10T12:00:00Z", label: "Explore Ashfall" },
+      ],
+    },
   },
   names: {
     ach: { 900006: "Level 10", 900007: "Ten Quests" },
@@ -7771,6 +7782,10 @@ const CHECKS = [
         await app.until(`document.querySelector("#body .ch-head") !== null`, "the character heading", 15000);
         expectEqual("avatars before the website has answered", await app.evaluate(`document.querySelectorAll("#body .ch-avatar").length`), 0);
         expectNoMatch("the heading before the website has answered", await app.evaluate(sub), /Lantern Hall/);
+        const whole = `[...document.querySelectorAll("#body .mod")].find((m) => m.querySelector("h2")?.textContent === "Whole life")`;
+        const wholeTiles = () => app.evaluate(`[...(${whole}?.querySelectorAll(".sc-tile") ?? [])].map((t) => [t.querySelector(".sc-label").textContent, t.querySelector(".sc-num").dataset.to, t.querySelector(".sc-sub").textContent])`);
+        expectEqual("the Whole life tile labels before the website has answered", (await wholeTiles()).map((t) => t[0]), []);
+        expectEqual("no milestones before the website has answered", await app.evaluate(`document.querySelectorAll("#body .ms-list").length`), 0);
         await app.evaluate(`(async () => (await import("/bridge.js")).invoke("upload_now"))()`);
         await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.last_sync > 0))()`, "the install is registered", 30000);
         const renders = path.join(s.out, "site", "renders");
@@ -7786,6 +7801,21 @@ const CHECKS = [
         expectMatch("the heading keeps the level", await app.evaluate(sub), /Level 14/);
         expectEqual("the avatar sits left of the name", await app.evaluate(`document.querySelector("#body .ch-avatar").getBoundingClientRect().right <= document.querySelector("#body .ch-name").getBoundingClientRect().left`), true);
         await app.screenshot(path.join(ctx.dir, "armory-character.png"));
+        await app.until(`[...document.querySelectorAll("#body .mod .sc-num")].every((n) => !n.dataset.to || n.textContent.replace(/,/g, "") === n.dataset.to)`, "the Whole life tiles have counted", 15000);
+        expectEqual(
+          "the Whole life tiles are the website's lifetime totals and their split, and no others",
+          await wholeTiles(),
+          [["Kills", "3412", "120 recorded by Scarlet · 3,000 before Scarlet · 292 not recorded by Scarlet"], ["Quests completed", "187", "187 recorded by Scarlet"], ["Deaths", "29", "29 not recorded by Scarlet"]],
+        );
+        expectEqual("the Kills tile shows the thousands separator", await app.evaluate(`${whole}.querySelector(".sc-tile .sc-num").textContent`), "3,412");
+        const dayOf = (iso) => app.evaluate(`(async () => (await import("/dates.js")).shortDay(Date.parse(${JSON.stringify(iso)})))()`);
+        expectEqual(
+          "the Milestones list, newest first, a snapshot window as between two days",
+          await app.evaluate(`[...${whole}.querySelectorAll(".ms-row")].map((r) => [r.querySelector(".ms-at").textContent, r.querySelector(".ms-label").textContent])`),
+          [[await dayOf("2026-03-03T12:00:00Z"), "Reached level 10"], [`between ${await dayOf("2026-01-10T12:00:00Z")} and ${await dayOf("2026-02-01T12:00:00Z")}`, "Explore Ashfall"]],
+        );
+        expectEqual("the Milestones heading", await app.evaluate(`[...${whole}.querySelectorAll("h3")].map((h) => h.textContent)`).then((h) => h[0]), "Milestones");
+        await app.screenshot(path.join(ctx.dir, "armory-whole-life.png"));
         await app.until(`document.querySelectorAll("#body .armory-record").length === 1`, "the lifetime record on the character page", 15000);
         const mod = (title) => `[...document.querySelectorAll("#body .armory-record .mod")].find((m) => m.querySelector("h2")?.textContent === ${JSON.stringify(title)})`;
         const rows = (title) => app.evaluate(`[...(${mod(title)}?.querySelectorAll(".cap-list p") ?? [])].map((p) => [p.firstChild.textContent, p.lastChild.textContent])`);
@@ -7815,6 +7845,8 @@ const CHECKS = [
         await app.evaluate(`window.__nav("character")`);
         await app.until(`document.querySelector("#body .ch-head") !== null && document.querySelector("#body .sheet") !== null`, "the character page without the record", 15000);
         expectEqual("record sections for a character with only a name", await app.evaluate(`document.querySelectorAll("#body .armory-record").length`), 0);
+        expectEqual("the Whole life tile labels of an answer without history", (await wholeTiles()).map((t) => t[0]), []);
+        expectEqual("no milestones for an answer without history", await app.evaluate(`document.querySelectorAll("#body .ms-list").length`), 0);
         await app.screenshot(path.join(ctx.dir, "armory-record-none.png"));
         expectEqual("exceptions, console errors and failed requests", app.problems, []);
       } finally {
