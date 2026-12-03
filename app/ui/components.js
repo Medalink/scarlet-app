@@ -514,6 +514,9 @@ const ZONE_LABEL_STRIP = 26;
  * With `around` and a shipped dark sheet that has a sheet of the land around it, the view has the card's own shape, is
  * centred on the route and stays inside that land, so the card has no blank side; it is drawn once both pictures are
  * in, so it does not jump. Other art, and a card with no art, are cropped to the route as before.
+ * With `around`, the card never zooms in past the art's own pixels: a sheet pixel covers at most one screen pixel at
+ * `size`, so a short route shows more of the land around it, kept on the map's own sheet, and the view never grows past
+ * the whole sheet, so small art still fills the card.
  */
 export function routeBand(map, { art = null, around = false, size = [270, 120] } = {}) {
   const root = svg("svg", { preserveAspectRatio: "xMidYMid meet", class: "sb-route" });
@@ -524,11 +527,26 @@ export function routeBand(map, { art = null, around = false, size = [270, 120] }
   if (around && art && map.map && fx1 > fx0 && fy1 > fy0 && map.points.length >= 4) {
     art(map.map)
       .catch(() => null)
-      .then((found) => (found?.dark && found.around ? filledBand(root, backdrop, map, found, size) : plainBand(root, backdrop, map, { art: found ? async () => found : null, size })));
+      .then((found) => (found?.dark && found.around ? filledBand(root, backdrop, map, found, size) : plainBand(root, backdrop, map, { found, size })));
     return root;
   }
   plainBand(root, backdrop, map, { art, size });
   return root;
+}
+
+const within = (at, len, lo, span) => (len >= span ? lo + (span - len) / 2 : Math.min(Math.max(at, lo), lo + span - len));
+
+function sharpestZoom(found, sheet, root, [w, h]) {
+  if (!found?.width) return 0;
+  const box = root.getBoundingClientRect();
+  const shown = box.width && box.height ? Math.max(1, box.width / w, box.height / h) : 1;
+  return Math.min((sheet.width / found.width) * shown, sheet.width / w, sheet.height / h);
+}
+
+function keepRouteIn(lo, hi, sheetLo, sheetHi, reachLo = -Infinity, reachHi = Infinity) {
+  const from = Math.max(reachLo, Math.min(sheetLo, lo));
+  const to = Math.min(reachHi, Math.max(sheetHi, hi));
+  return [from, to - from];
 }
 
 function filledBand(root, backdrop, map, found, size) {
@@ -549,15 +567,18 @@ function filledBand(root, backdrop, map, found, size) {
   const [cw, ch] = size;
   const rim = 9;
   const room = ch - ZONE_LABEL_STRIP;
-  const k = Math.max((x1 - x0 + 2 * pad) / cw, (y1 - y0 + 2 * pad) / room, (x1 - x0) / (cw - 2 * rim), (y1 - y0) / (room - 2 * rim));
+  const fit = Math.max((x1 - x0 + 2 * pad) / cw, (y1 - y0 + 2 * pad) / room, (x1 - x0) / (cw - 2 * rim), (y1 - y0) / (room - 2 * rim));
+  const k = Math.max(fit, sharpestZoom(found, sheet, root, size));
   const vw = k * cw;
   const vh = k * ch;
-  const within = (at, len, lo, span) => (len >= span ? lo + (span - len) / 2 : Math.min(Math.max(at, lo), lo + span - len));
-  const vx = within((x0 + x1) / 2 - vw / 2, vw, reach.x, reach.width);
+  const zoomedOut = k > fit;
+  const [bx, bw] = zoomedOut ? keepRouteIn(x0 - pad, x1 + pad, sheet.x, sheet.x + sheet.width, reach.x, reach.x + reach.width) : [reach.x, reach.width];
+  const [by, bh] = zoomedOut ? keepRouteIn(y0 - pad, y1 + pad, sheet.y, sheet.y + sheet.height, reach.y, reach.y + reach.height) : [reach.y, reach.height];
+  const vx = within((x0 + x1) / 2 - vw / 2, vw, bx, bw);
   const aboveStrip = vh - ZONE_LABEL_STRIP * k;
   const routeMeetsStrip = y1 - aboveStrip;
-  const lowestInsideArt = reach.y + reach.height - vh;
-  const centred = within((y0 + y1) / 2 - aboveStrip / 2, vh, reach.y, reach.height);
+  const lowestInsideArt = by + bh - vh;
+  const centred = within((y0 + y1) / 2 - aboveStrip / 2, vh, by, bh);
   const vy = Math.max(centred, Math.min(routeMeetsStrip + rim * k, Math.max(lowestInsideArt, routeMeetsStrip)));
   root.setAttribute("preserveAspectRatio", "xMidYMid slice");
   root.setAttribute("viewBox", `${vx.toFixed(1)} ${vy.toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
@@ -565,10 +586,13 @@ function filledBand(root, backdrop, map, found, size) {
   drawPath(root, map, { ox: 0, oy: 0, boxH, unit: 1, levels: (map.levels ?? []).map((frac) => ({ frac })), k });
 }
 
-function plainBand(root, backdrop, map, { art, size }) {
+function plainBand(root, backdrop, map, { art = null, found = null, size }) {
   const aspect = map.aspect || 1;
   const boxW = aspect >= 1 ? 1000 : 1000 * aspect;
   const boxH = boxW / aspect;
+  const [fx0, fy0, fx1, fy1] = map.frame ?? [];
+  const framed = Boolean(map.map) && fx1 > fx0 && fy1 > fy0;
+  const full = framed ? { x: (-fx0 * boxW) / (fx1 - fx0), y: (-fy0 * boxH) / (fy1 - fy0), width: boxW / (fx1 - fx0), height: boxH / (fy1 - fy0) } : null;
   let k = 1;
   if (map.points.length === 0) {
     root.setAttribute("preserveAspectRatio", "xMidYMid slice");
@@ -583,21 +607,29 @@ function plainBand(root, backdrop, map, { art, size }) {
       xs.push(map.points[i]);
       ys.push(boxH - map.points[i + 1]);
     }
-    const vx = Math.max(-pad, Math.min(...xs) - pad);
-    const vy = Math.max(-pad, Math.min(...ys) - pad);
-    const vw = Math.min(boxW + pad, Math.max(...xs) + pad) - vx;
-    const routeH = Math.min(boxH + pad, Math.max(...ys) + pad) - vy;
-    k = Math.max(vw / size[0], routeH / (size[1] - ZONE_LABEL_STRIP));
+    let vx = Math.max(-pad, Math.min(...xs) - pad);
+    let vy = Math.max(-pad, Math.min(...ys) - pad);
+    let vw = Math.min(boxW + pad, Math.max(...xs) + pad) - vx;
+    let routeH = Math.min(boxH + pad, Math.max(...ys) + pad) - vy;
+    const room = size[1] - ZONE_LABEL_STRIP;
+    const fit = Math.max(vw / size[0], routeH / room);
+    k = Math.max(fit, full ? sharpestZoom(found, full, root, size) : 0);
+    if (k > fit) {
+      const [bx, bw] = keepRouteIn(vx, vx + vw, full.x, full.x + full.width);
+      const [by, bh] = keepRouteIn(vy, vy + routeH, full.y, full.y + full.height);
+      vx = within(vx + vw / 2 - (k * size[0]) / 2, k * size[0], bx, bw);
+      vy = within(vy + routeH / 2 - (k * room) / 2, k * room, by, bh);
+      vw = k * size[0];
+      routeH = k * room;
+    }
     const vh = routeH + ZONE_LABEL_STRIP * k;
     root.setAttribute("viewBox", `${vx.toFixed(1)} ${vy.toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
   }
-  const [fx0, fy0, fx1, fy1] = map.frame ?? [];
-  if (art && map.map && fx1 > fx0 && fy1 > fy0) {
-    const fullW = boxW / (fx1 - fx0);
-    const fullH = boxH / (fy1 - fy0);
+  if (found && full) placeArt(backdrop, found, full, map.map, false);
+  else if (art && full) {
     art(map.map)
-      .then((found) => {
-        if (found) placeArt(backdrop, found, { x: -fx0 * fullW, y: -fy0 * fullH, width: fullW, height: fullH }, map.map, false);
+      .then((got) => {
+        if (got) placeArt(backdrop, got, full, map.map, false);
       })
       .catch(() => {});
   }

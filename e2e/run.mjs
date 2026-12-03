@@ -845,6 +845,14 @@ const bandCards = (app) =>
     };
   })`);
 
+const screenPixelsPerSheetPixel = (app) =>
+  app.evaluate(`(async () => Promise.all([...document.querySelectorAll("#body .sc-sessions > .sb .sb-route image[data-map]")].map(async (image) => {
+    const picture = new Image();
+    picture.src = image.getAttribute("href");
+    await picture.decode();
+    return image.getBoundingClientRect().width / picture.naturalWidth;
+  })))()`);
+
 const openBand = async (ctx) => {
   const app = await bandApp(ctx);
   await open(app, "sessions", /an hour/);
@@ -6136,6 +6144,11 @@ const CHECKS = [
       expectMatch("a loss is drawn signed", loss.figure, /^[−-]9g60s/);
       expectMatch("the money that came in and went out", gain.totals, /5g 37s earned · 1g 23s spent/);
       expectEqual("the hero draws a column for each bucket", loss.bars > 0 && gain.bars === 0, true);
+      const zooms = await screenPixelsPerSheetPixel(app);
+      console.log(`  sheet pixel on screen, per card: ${zooms.map((z) => z.toFixed(2)).join(", ")}`);
+      if (loss.lines < 1) throw mismatch("the route lines of the short-route hero", "one or more", String(loss.lines));
+      if (zooms.some((z) => z > 1.01)) throw mismatch("the screen pixels a survey sheet pixel covers on a band card", "at most 1, so a short route is never drawn on a blown-up sheet", zooms.map((z) => z.toFixed(2)).join(", "));
+      await app.screenshot(path.join(ctx.dir, "band-short-route.png"));
       const listed = await app.evaluate(`(async () => (await (await import("/bridge.js")).invoke("session_cards", { ch: null })).cards.map((c) => [c.from, c.to]))()`);
       for (const [i, [from, to]] of listed.slice(0, 2).entries()) {
         const summary = await app.evaluate(`(async () => { const bridge = await import("/bridge.js"); return { run: await bridge.invoke("run_summary", { from: ${from}, to: ${to}, ch: null, clip: true }), extras: await bridge.invoke("session_extras", { ch: null, spans: [[${from}, ${to}]] }) }; })()`);

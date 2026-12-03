@@ -39,28 +39,39 @@ const dataAddress = (blob) =>
     reader.readAsDataURL(blob);
   });
 
+const pixelWidth = (blob) =>
+  createImageBitmap(blob)
+    .then((bmp) => {
+      const width = bmp.width;
+      bmp.close();
+      return width;
+    })
+    .catch(() => null);
+
 const SHEETS_KEPT = 4;
 const sheets = new Map();
 
 /**
- * What a route card draws a map from: `{ href, around, dark }`, the address of the map's sheet, the address of the sheet
- * of the land around it (null when the map has none) and whether the sheet is the shipped dark one; or null when no
- * source has the map.
+ * What a route card draws a map from: `{ href, around, dark, width }`, the address of the map's sheet, the address of
+ * the sheet of the land around it (null when the map has none), whether the sheet is the shipped dark one and the
+ * sheet's width in pixels (null when unknown); or null when no source has the map.
  */
 export async function sheetArt(map) {
   const found = await surveyArt(map, { around: true });
   if (!found) return null;
   if (found.source === "dark") {
-    const [href, around] = await Promise.all([
-      dataAddress(new Blob([found.raw], { type: "image/webp" })),
+    const blob = new Blob([found.raw], { type: "image/webp" });
+    const [href, around, width] = await Promise.all([
+      dataAddress(blob),
       found.around ? dataAddress(new Blob([found.around], { type: "image/webp" })) : null,
+      pixelWidth(blob),
     ]);
-    return href ? { href, around, dark: true } : null;
+    return href ? { href, around, dark: true, width } : null;
   }
   const { sheet } = await restyle(found.raw, found.source, map);
   const blob = await new Promise((done) => sheet.toBlob(done, "image/webp", 0.9));
   const href = blob ? await dataAddress(blob) : null;
-  return href ? { href, around: null, dark: false } : null;
+  return href ? { href, around: null, dark: false, width: sheet.width } : null;
 }
 
 /** `sheetArt` of `map`, kept for the last few maps asked for; null when no source has the map. */

@@ -277,10 +277,10 @@ export const BAND_MATES = [
   ["Cap-Lane", "WARRIOR", 20, 0, 0],
 ];
 
-const bandSession = (day, { offset = 0, run = GRIND_RUN, level = 20, kills = 0, route = false, coin = [], mates = [], elwynnFrom = 1 }) => {
+const bandSession = (day, { offset = 0, run = GRIND_RUN, level = 20, kills = 0, route = null, coin = [], mates = [], elwynnFrom = 1 }) => {
   const rows = Array.from({ length: kills }, (_, k) => [100 * (k + 1), [["K", 6, 1], ["X", BAND_XP_PER_KILL, 360, 1400, "k", 6]]]).flatMap(([at, row]) => row.map((r) => [at, ...r]));
   const lines = [
-    ...(route ? walk(2, ELWYNN, longWalk) : []),
+    ...(route ? walk(2, ELWYNN, route) : []),
     ...(mates.length ? [[5, "GP", 1, 9]] : []),
     ...mates.flatMap(([name, cls, at, friend, guild]) => [
       [at - 1, "GL", "m", name, "d", 0, 0, "", guild, friend, level, cls, 1],
@@ -306,12 +306,12 @@ const bandSession = (day, { offset = 0, run = GRIND_RUN, level = 20, kills = 0, 
 export const BAND = {
   name: "Band-Lane",
   account: "E2EBAND",
-  sessions: [bandSession(0, { kills: 10, route: true, mates: BAND_MATES }), bandSession(1, { kills: 10 })],
+  sessions: [bandSession(0, { kills: 10, route: longWalk, mates: BAND_MATES }), bandSession(1, { kills: 10 })],
 };
 
 /**
  * A character at the level cap with three sessions that earn money: 20 minutes on the day it shares with `BAND`, a
- * gain with no route that spends its first 1000 seconds on a map with no dark sheet, and a loss.
+ * gain with no route that spends its first 1000 seconds on a map with no dark sheet, and a loss on a short route.
  */
 export const CAP = {
   name: "Cap-Lane",
@@ -319,7 +319,7 @@ export const CAP = {
   sessions: [
     bandSession(1, { offset: ALT_OFFSET, run: ALT_RUN, level: 60, coin: [[300, 24000]] }),
     bandSession(2, { level: 60, coin: [[300, 40000], [700, 13700], [900, -12350]], elwynnFrom: 1000 }),
-    bandSession(3, { level: 60, route: true, coin: [[300, 5000], [900, -45000]] }),
+    bandSession(3, { level: 60, route: shortWalk(4210, 6580), coin: [[300, 5000], [900, -45000]] }),
   ],
 };
 
