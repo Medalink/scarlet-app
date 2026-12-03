@@ -215,12 +215,15 @@ async function renderStored(body) {
 
   exp.onclick = async () => {
     say("Exporting…", "status");
+    const [text, cls] = await invoke("compress_export").then(
+      (done) => [done, "status ok"],
+      (e) => [String(e), "status err"],
+    );
     try {
-      say(await invoke("compress_export"), "status ok");
-    } catch (e) {
-      say(String(e), "status err");
+      await refresh();
+    } finally {
+      say(text, cls);
     }
-    refresh();
   };
   csv.onclick = async () => {
     if (!csv.classList.contains("on")) return setText(true, false);
