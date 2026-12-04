@@ -34,6 +34,9 @@ mod layers;
 mod ledger;
 mod ledger_goals;
 mod legacy;
+mod leveling;
+mod leveling_eta;
+mod leveling_options;
 mod lifetime;
 mod loot;
 mod mapart;
@@ -275,6 +278,11 @@ fn main() {
             ledger_goals::ledger_goal_save,
             ledger_goals::ledger_goal_remove,
             ledger_goals::ledger_dungeons,
+            leveling::leveling,
+            leveling::leveling_peers,
+            leveling_eta::leveling_eta,
+            leveling_options::leveling_options_get,
+            leveling_options::leveling_options_set,
         ])
         .on_window_event(|window, event| {
             placement::on_event(window, event);
@@ -331,6 +339,7 @@ fn main() {
             upload::start_if_on_after_launch(app.handle());
             backup::maybe_auto(app.handle());
             goals_sync::spawn(app.handle());
+            leveling_options::spawn(app.handle());
             // Keeps the startup entry pointing at this exe and the watcher running after
             // a rebuild or a kill.
             if s.open_with_wow {

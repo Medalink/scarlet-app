@@ -57,6 +57,7 @@ pub mod market_lua;
 pub mod marks;
 pub mod mastercraft;
 pub mod naowhforever;
+pub mod options_lua;
 pub mod overview;
 pub mod professions;
 pub mod recap;

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-leveling"
+description = "Enables the leveling command without any pre-configured scope."
+commands.allow = ["leveling"]
+
+[[permission]]
+identifier = "deny-leveling"
+description = "Denies the leveling command without any pre-configured scope."
+commands.deny = ["leveling"]

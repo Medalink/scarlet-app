@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-leveling-peers"
+description = "Enables the leveling_peers command without any pre-configured scope."
+commands.allow = ["leveling_peers"]
+
+[[permission]]
+identifier = "deny-leveling-peers"
+description = "Denies the leveling_peers command without any pre-configured scope."
+commands.deny = ["leveling_peers"]

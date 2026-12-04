@@ -5,8 +5,9 @@ records what your character does.
 
 - `companion`: the `scarlet` command. It reads Scarlet's SavedVariables, keeps every recording as compressed
   payloads under `out/<Name-Surname>/`, rebuilds CSV tables, and writes `Digest.lua`, `Items.lua`, `Recaps.lua`, `Feats.lua`,
-  `Market.lua`, `World.lua` and `Goals.lua` (the Ledger's custom goals with their progress, from `out/goals.json`, which the
-  app writes) into its own `ScarletData` addon folder, beside `Scarlet`, so the in-game overview can show
+  `Market.lua`, `World.lua`, `Goals.lua` (the Ledger's custom goals with their progress, from `out/goals.json`, which the
+  app writes) and `Options.lua` (the leveling options chosen in the app, from `out/options.json`, with the time of the
+  change) into its own `ScarletData` addon folder, beside `Scarlet`, so the in-game overview can show
   your whole history. `Market.lua` holds vendor prices and recipes from your own recordings, and `World.lua` where you died,
   what killed you and what each creature dropped; both fill in the website's market and danger figures from
   `out/site/market.json` and `world.json`. `scarlet upload sync` and the app (at start and every 30 minutes, only while

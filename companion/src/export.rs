@@ -23,6 +23,7 @@ use crate::market_lua;
 use crate::marks::{self, Cursor, Seen};
 use crate::mastercraft;
 use crate::naowhforever;
+use crate::options_lua;
 use crate::overview::{self, Overview};
 use crate::recap;
 use crate::renames::{self, Book};
@@ -685,6 +686,16 @@ pub fn refresh_digest(wows: &[PathBuf], out: &Path) {
 /// Writes only Goals.lua into each ScarletData folder that exists, after the app wrote new goal progress.
 /// The next full export brings the TOC up to date.
 pub fn refresh_goals(wows: &[PathBuf], out: &Path) {
+    refresh_data_file(wows, out, write_goals_file);
+}
+
+/// Writes only Options.lua into each ScarletData folder that exists, after the app wrote new options.
+/// The next full export brings the TOC up to date.
+pub fn refresh_options(wows: &[PathBuf], out: &Path) {
+    refresh_data_file(wows, out, |data, out, _| write_options_file(data, out));
+}
+
+fn refresh_data_file(wows: &[PathBuf], out: &Path, write: impl Fn(&Path, &Path, i64)) {
     let _one = EXPORT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let made = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -695,7 +706,7 @@ pub fn refresh_goals(wows: &[PathBuf], out: &Path) {
             .join("AddOns")
             .join(DATA_ADDON);
         if fs::symlink_metadata(&data).is_ok() && prepare_data_dir(&data) {
-            write_goals_file(&data, out, made);
+            write(&data, out, made);
         }
     }
 }
@@ -1668,7 +1679,7 @@ fn save_accounts(wows: &[PathBuf], out: &Path) -> BTreeMap<String, Vec<String>> 
 }
 
 const DATA_ADDON: &str = "ScarletData";
-const DATA_FILES: [&str; 7] = [
+const DATA_FILES: [&str; 8] = [
     "Digest.lua",
     "Items.lua",
     "Recaps.lua",
@@ -1676,6 +1687,7 @@ const DATA_FILES: [&str; 7] = [
     "Market.lua",
     "World.lua",
     "Goals.lua",
+    "Options.lua",
 ];
 const OLD_DATA_FILES: [&str; 4] = ["Digest.lua", "Items.lua", "Recaps.lua", "Feats.lua"];
 const FALLBACK_INTERFACE: &str = "16001";
@@ -1817,6 +1829,7 @@ fn write_digest(wow: &Path, out: &Path, accounts: &BTreeMap<String, Vec<String>>
     write_items(&data, &chars, out, made);
     write_market_and_world(&data, &chars, out, made);
     write_goals_file(&data, out, made);
+    write_options_file(&data, out);
     write_recap_file(&data, &recaps, made);
     write_feats_file(&data, wow, &chars, saved, made);
     refresh_web_sync(out);
@@ -1981,6 +1994,14 @@ fn write_goals_file(data: &Path, out: &Path, made: i64) {
     let dest = data.join("Goals.lua");
     if let Err(e) = write_atomic(&dest, &text) {
         out!("goals: could not write {}: {e}", dest.display());
+    }
+}
+
+fn write_options_file(data: &Path, out: &Path) {
+    let text = options_lua::options_lua(options_lua::read_options(out).as_ref());
+    let dest = data.join("Options.lua");
+    if let Err(e) = write_atomic(&dest, &text) {
+        out!("options: could not write {}: {e}", dest.display());
     }
 }
 

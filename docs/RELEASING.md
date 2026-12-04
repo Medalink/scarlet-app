@@ -227,7 +227,7 @@ the feed (checking its signature against the same key, and that the signature is
 
 - A folder that is missing or empty is installed. The app writes `.scarlet-app.json` in it, listing the files it wrote.
 - A folder with that file is updated: the zip's files are written and only files the app wrote earlier and the zip no
-  longer has are removed. `ScarletData`, which the companion writes (`ScarletData.toc`, `Digest.lua`, `Items.lua`, `Recaps.lua`, `Feats.lua`, `Market.lua`, `World.lua`, `Goals.lua`), is never in either list, never offered by the feed and never touched here.
+  longer has are removed. `ScarletData`, which the companion writes (`ScarletData.toc`, `Digest.lua`, `Items.lua`, `Recaps.lua`, `Feats.lua`, `Market.lua`, `World.lua`, `Goals.lua`, `Options.lua`), is never in either list, never offered by the feed and never touched here.
 - Everything else is left alone and Settings says so: a folder without that file (installed by hand), a TOC with
   `X-Curse-Project-ID` (CurseForge) or `X-Wago-ID` (Wago), a folder holding `.git`, and a junction or symlink,
   the folder itself or anything in it.

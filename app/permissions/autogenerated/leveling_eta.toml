@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-leveling-eta"
+description = "Enables the leveling_eta command without any pre-configured scope."
+commands.allow = ["leveling_eta"]
+
+[[permission]]
+identifier = "deny-leveling-eta"
+description = "Denies the leveling_eta command without any pre-configured scope."
+commands.deny = ["leveling_eta"]

@@ -660,6 +660,15 @@ impl Session {
             .json)
     }
 
+    /// `GET /installs/me/levelling/{character}`, as the server answered: the leveling figures of one
+    /// character of this install, or `{"character": null}` when the site has none for it.
+    pub fn levelling(&mut self, character: &str) -> Result<Value> {
+        let name = percent_encode(character);
+        Ok(self
+            .api("GET", &format!("/installs/me/levelling/{name}"), None)?
+            .json)
+    }
+
     /// `GET /installs/me/item-values?ids=...`, as the server answered: today's value of each item
     /// it has one for, with the scan time and who the prices are credited to. At most 500 ids.
     pub fn item_values(&mut self, ids: &[i64]) -> Result<Value> {

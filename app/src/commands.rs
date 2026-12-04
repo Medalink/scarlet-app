@@ -69,6 +69,7 @@ pub fn reload(app: &AppHandle) {
     let _ = app.emit("store-changed", ());
     crate::backup::maybe_auto(app);
     crate::goals_sync::spawn(app);
+    crate::leveling_options::spawn(app);
 }
 
 #[derive(Serialize)]
@@ -541,30 +542,40 @@ pub async fn overview(app: AppHandle, ch: Option<String>) -> Option<CharOverview
     blocking(move || overview_sync(app, ch)).await
 }
 
+/// The character a page means: the one named, which must exist; with none named, the one played most recently.
+pub fn chosen_char(st: &Store, ch: Option<String>) -> Option<u32> {
+    match ch {
+        Some(n) => st.char_index(&n),
+        None => st
+            .sessions
+            .iter()
+            .max_by_key(|s| s.end)
+            .map(|s| s.ch)
+            .or_else(|| (!st.chars.is_empty()).then_some(0)),
+    }
+}
+
+/// The overview model of character `c` from the store's rows, as the export writes it to Digest.lua.
+pub fn overview_of(st: &Store, c: u32) -> Option<(String, scarlet::overview::Overview)> {
+    let name = st.chars.get(c as usize)?.clone();
+    let own = st.own_names();
+    let mut ov = scarlet::overview::build_among(
+        &name,
+        st.events
+            .iter()
+            .filter(|r| r.ch == c)
+            .map(|r| (r.ms, r.code.as_str(), r.fields.as_slice())),
+        &own,
+    );
+    // Another recorded character is the player's own (a dual box), not a groupmate.
+    ov.mates.retain(|m| !own.contains(&m.name));
+    Some((name, ov))
+}
+
 fn overview_sync(app: AppHandle, ch: Option<String>) -> Option<CharOverview> {
     with_store(&app, |st| {
-        // A named character must exist; "All characters" shows the one played most recently.
-        let c = match ch {
-            Some(n) => st.char_index(&n)?,
-            None => st
-                .sessions
-                .iter()
-                .max_by_key(|s| s.end)
-                .map(|s| s.ch)
-                .or_else(|| (!st.chars.is_empty()).then_some(0))?,
-        };
-        let name = st.chars.get(c as usize)?.clone();
-        let own = st.own_names();
-        let mut ov = scarlet::overview::build_among(
-            &name,
-            st.events
-                .iter()
-                .filter(|r| r.ch == c)
-                .map(|r| (r.ms, r.code.as_str(), r.fields.as_slice())),
-            &own,
-        );
-        // Another recorded character is the player's own (a dual box), not a groupmate.
-        ov.mates.retain(|m| !own.contains(&m.name));
+        let c = chosen_char(st, ch)?;
+        let (name, mut ov) = overview_of(st, c)?;
         ov.imported = st
             .dirs
             .get(c as usize)

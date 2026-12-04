@@ -1531,6 +1531,8 @@ pub fn build_among<'a>(
 
 const PACE_SECONDS: i64 = 36_000;
 const MIN_FIT_LEVELS: usize = 5;
+const NARROW_LEVELS: usize = 5;
+const MIN_NARROW_LEVELS: usize = 3;
 const MIN_LEVEL_PLAYED: i64 = 900;
 const MAX_GROWTH: f64 = 1.05;
 const DAY_WINDOW: i64 = 14;
@@ -1545,6 +1547,14 @@ const NEED: [i64; 59] = [
     101000, 106300, 111800, 117500, 123200, 129100, 135100, 141200, 147500, 153900, 160400, 167100,
     173900, 180800, 187900, 195000, 202300, 209800,
 ];
+
+/// The XP a character has earned on reaching `level` from level 1; None outside levels 2 to 60.
+pub fn xp_to_reach(level: i64) -> Option<i64> {
+    let below = usize::try_from(level - 1)
+        .ok()
+        .filter(|n| (1..=NEED.len()).contains(n))?;
+    Some(NEED[..below].iter().sum())
+}
 
 /// One session as the estimates read it: start, played seconds, all XP.
 #[derive(Serialize, Clone, Copy, Debug)]
@@ -1649,18 +1659,151 @@ pub fn level_eta(
     cap: i64,
 ) -> Eta {
     let mut eta = Eta::default();
+    let plan = match plan_eta(
+        levels,
+        rows,
+        first,
+        level,
+        bar,
+        now,
+        cap,
+        &EtaTuning::default(),
+        &EtaExtras::default(),
+    ) {
+        Ok(plan) => plan,
+        Err(EtaMiss::Range) => return eta,
+        Err(EtaMiss::NoFit) => {
+            eta.basis =
+                format!("Needs {MIN_FIT_LEVELS} complete levels of 15m or more with XP recorded");
+            return eta;
+        }
+    };
+    let major = (level / 10 + 1) * 10;
+    let last = plan.targets.last().map_or(0, |t| t.level);
+    for t in plan
+        .targets
+        .iter()
+        .filter(|t| t.level == level + 1 || t.level == major || t.level == last)
+    {
+        let (time, minutes) = span(t.secs);
+        eta.targets.push(EtaTarget {
+            level: t.level,
+            time,
+            minutes,
+            date: t
+                .date
+                .map_or_else(String::new, |d| format!("about {}", date_text(d, now))),
+        });
+    }
+    let hourly = commas((plan.xp_h + 0.5).floor() as i64);
+    let basis = format!(
+        "Based on {} complete levels played: {hourly} XP an hour",
+        plan.levels_used
+    );
+    eta.basis = if plan.slope == 0.0 {
+        basis
+    } else {
+        format!(
+            "{basis} at level {level}, rising {:.1}% a level",
+            plan.slope.exp_m1() * 100.0
+        )
+    };
+    eta
+}
+
+/// Which complete levels the pace is fitted to.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum EtaWindow {
+    /// The five newest complete levels.
+    Last5,
+    /// The complete levels reached in the last 14 days.
+    Days14,
+    /// Every complete level: the Overview estimate.
+    #[default]
+    All,
+    /// The best quarter of the complete levels by XP an hour, at least three.
+    Best,
+}
+
+/// The knobs of a level estimate. The default is the Overview estimate.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EtaTuning {
+    pub window: EtaWindow,
+    /// Hours played a day for the dates; None keeps the character's own, from the last 14 days.
+    pub hours_per_day: Option<f64>,
+    /// Counts the rested XP on hand as XP the character will earn with no extra play.
+    pub spend_rested: bool,
+    /// Takes the AFK seconds out of each level's played time before the pace is fitted.
+    pub drop_afk: bool,
+}
+
+/// What the estimate reads beyond the overview: AFK seconds by level and the rested XP on hand.
+#[derive(Clone, Debug, Default)]
+pub struct EtaExtras {
+    pub afk: BTreeMap<u32, i64>,
+    pub rested: i64,
+}
+
+/// Why there is no estimate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EtaMiss {
+    /// The character is not between level 1 and the level the estimate ends at, or no bar was read.
+    Range,
+    /// Too few complete levels to fit a pace.
+    NoFit,
+}
+
+/// One target level of an estimate: seconds of play to reach it and, when the pace allows, a date.
+#[derive(Clone, Debug)]
+pub struct PlanTarget {
+    pub level: i64,
+    pub secs: f64,
+    /// Epoch seconds the pace and the hours a day reach it by.
+    pub date: Option<i64>,
+}
+
+/// A level estimate before it is put into words.
+#[derive(Clone, Debug)]
+pub struct EtaPlan {
+    pub targets: Vec<PlanTarget>,
+    /// XP per played hour at the character's level.
+    pub xp_h: f64,
+    /// The pace's change per level, as the exponent: `exp_m1` of it is the fraction.
+    pub slope: f64,
+    /// Seconds played a day the dates use, and the character's own.
+    pub day_secs: f64,
+    pub own_day_secs: f64,
+    pub levels_used: usize,
+}
+
+/// The estimate of `level_eta` under `tuning`; with the default tuning and no extras it is that estimate.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the same inputs as level_eta, plus the tuning and what it reads"
+)]
+pub fn plan_eta(
+    levels: &BTreeMap<u32, LevelTotal>,
+    rows: &[RecentRow],
+    first: i64,
+    level: i64,
+    bar: (i64, i64),
+    now: i64,
+    cap: i64,
+    tuning: &EtaTuning,
+    extras: &EtaExtras,
+) -> Result<EtaPlan, EtaMiss> {
     // NEED ends at level 60: a longer climb is not estimated past it.
     let (xp, xp_max) = bar;
     let cap = cap.min(NEED.len() as i64 + 1);
     if !(1..cap).contains(&level) || xp_max <= 0 {
-        return eta;
+        return Err(EtaMiss::Range);
     }
     let day_start = now - DAY_WINDOW * 86_400;
     let day_played: i64 = rows.iter().filter(|r| r.t >= day_start).map(|r| r.p).sum();
-    let Some(pace) = Pace::fit(levels, level) else {
-        eta.basis =
-            format!("Needs {MIN_FIT_LEVELS} complete levels of 15m or more with XP recorded");
-        return eta;
+    let Some(pace) = Pace::fit(levels, level, now, tuning, extras) else {
+        return Err(EtaMiss::NoFit);
     };
     let oldest = if first > 0 {
         first
@@ -1668,51 +1811,41 @@ pub fn level_eta(
         rows.iter().map(|r| r.t).min().unwrap_or(now)
     };
     let covered = ((now - oldest) as f64 / 86_400.0).clamp(1.0, DAY_WINDOW as f64);
-    let rate = day_played as f64 / covered;
+    let own = day_played as f64 / covered;
+    let rate = tuning.hours_per_day.map_or(own, |h| h * 3600.0);
 
-    let mut targets = vec![level + 1];
-    let major = (level / 10 + 1) * 10;
-    if major != level + 1 && major < cap {
-        targets.push(major);
-    }
-    if level + 1 != cap {
-        targets.push(cap);
-    }
-    for target in targets {
-        let mut secs = (xp_max - xp).max(0) as f64 / pace.rate(level);
-        for n in level + 1..target {
-            secs += NEED[(n - 1) as usize] as f64 / pace.rate(n);
+    let rested = if tuning.spend_rested {
+        extras.rested.max(0) as f64 / pace.rate(level)
+    } else {
+        0.0
+    };
+    let mut targets = Vec::new();
+    let mut secs = (xp_max - xp).max(0) as f64 / pace.rate(level);
+    for target in level + 1..=cap {
+        if target > level + 1 {
+            secs += NEED[(target - 2) as usize] as f64 / pace.rate(target - 1);
         }
-        let (time, minutes) = span(secs);
-        let date = if rate > 0.0 && secs / rate <= MAX_DAYS {
-            format!(
-                "about {}",
-                date_text((now as f64 + secs / rate * 86_400.0).floor() as i64, now)
-            )
+        let secs = if tuning.spend_rested {
+            (secs - rested).max(0.0)
         } else {
-            String::new()
+            secs
         };
-        eta.targets.push(EtaTarget {
+        let date = (rate > 0.0 && secs / rate <= MAX_DAYS)
+            .then(|| (now as f64 + secs / rate * 86_400.0).floor() as i64);
+        targets.push(PlanTarget {
             level: target,
-            time,
-            minutes,
+            secs,
             date,
         });
     }
-    let hourly = commas((pace.rate(level) * 3600.0 + 0.5).floor() as i64);
-    let basis = format!(
-        "Based on {} played: {hourly} XP an hour",
-        pace.levels_text()
-    );
-    eta.basis = if pace.flat() {
-        basis
-    } else {
-        format!(
-            "{basis} at level {level}, rising {:.1}% a level",
-            pace.slope.exp_m1() * 100.0
-        )
-    };
-    eta
+    Ok(EtaPlan {
+        targets,
+        xp_h: pace.rate(level) * 3600.0,
+        slope: pace.slope,
+        day_secs: rate,
+        own_day_secs: own,
+        levels_used: pace.points,
+    })
 }
 
 /// XP per played second as a function of level: `exp(a + b * n)`.
@@ -1727,27 +1860,50 @@ impl Pace {
         (self.a + self.slope * n as f64).exp()
     }
 
-    fn levels_text(&self) -> String {
-        format!("{} complete levels", self.points)
-    }
-
-    fn flat(&self) -> bool {
-        self.slope == 0.0
-    }
-
-    fn fit(levels: &BTreeMap<u32, LevelTotal>, level: i64) -> Option<Pace> {
+    fn fit(
+        levels: &BTreeMap<u32, LevelTotal>,
+        level: i64,
+        now: i64,
+        tuning: &EtaTuning,
+        extras: &EtaExtras,
+    ) -> Option<Pace> {
         let mut pts: Vec<(f64, f64, f64)> = Vec::new();
         for (&n, t) in levels {
             if i64::from(n) > level || !t.complete {
                 continue;
             }
+            if tuning.window == EtaWindow::Days14 && t.at < now - DAY_WINDOW * 86_400 {
+                continue;
+            }
             let s = &t.share;
             let x = s.xk + s.xd + s.xq + s.xe + s.xo;
-            if s.p >= MIN_LEVEL_PLAYED && x > 0 {
-                pts.push((f64::from(n), s.p as f64, (x as f64 / s.p as f64).ln()));
+            let p = if tuning.drop_afk {
+                s.p - extras.afk.get(&n).copied().unwrap_or(0).clamp(0, s.p)
+            } else {
+                s.p
+            };
+            if p >= MIN_LEVEL_PLAYED && x > 0 {
+                pts.push((f64::from(n), p as f64, (x as f64 / p as f64).ln()));
             }
         }
-        if pts.len() < MIN_FIT_LEVELS {
+        match tuning.window {
+            EtaWindow::Last5 if pts.len() > NARROW_LEVELS => {
+                pts.drain(..pts.len() - NARROW_LEVELS);
+            }
+            EtaWindow::Best if pts.len() > MIN_NARROW_LEVELS => {
+                let keep = pts.len().div_ceil(4).max(MIN_NARROW_LEVELS);
+                pts.sort_by(|a, b| b.2.total_cmp(&a.2));
+                pts.truncate(keep);
+                pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+            }
+            _ => {}
+        }
+        let least = if tuning.window == EtaWindow::All {
+            MIN_FIT_LEVELS
+        } else {
+            MIN_NARROW_LEVELS
+        };
+        if pts.len() < least {
             return None;
         }
         let w: f64 = pts.iter().map(|q| q.1).sum();
@@ -1772,6 +1928,26 @@ impl Overview {
     /// The start of the character's first recorded session; 0 when none.
     pub fn first_session(&self) -> i64 {
         self.sessions.last().map_or(0, |s| s.t)
+    }
+
+    /// The level estimate under `tuning`; with the default tuning and no extras, the one `eta` words.
+    pub fn eta_tuned(
+        &self,
+        now: i64,
+        tuning: &EtaTuning,
+        extras: &EtaExtras,
+    ) -> Result<EtaPlan, EtaMiss> {
+        plan_eta(
+            &self.levels,
+            &recent_rows(&self.sessions, now),
+            self.first_session(),
+            self.level,
+            (self.xp, self.xp_max),
+            now,
+            self.cap_level().unwrap_or(FALLBACK_CAP),
+            tuning,
+            extras,
+        )
     }
 
     /// The level estimates from this overview's sessions at `now`.

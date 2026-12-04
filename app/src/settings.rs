@@ -87,6 +87,24 @@ pub struct Settings {
     /// the file untouched (see `ledger_goals`), so one goal never stops the settings from loading.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_goals: Vec<serde_json::Value>,
+    /// The addon's leveling options the player set in the Leveling tab, and when (epoch seconds); unset until then.
+    /// `leveling_options` carries them to the addon's Options.lua. Options this build cannot read count as unset, so
+    /// they never stop the settings from loading.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "readable_or_none"
+    )]
+    pub leveling_options: Option<scarlet::options_lua::OptionsFile>,
+}
+
+fn readable_or_none<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let raw = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(raw).ok())
 }
 
 fn default_keep_addon() -> bool {
@@ -331,6 +349,7 @@ fn fallback() -> Settings {
             backup: None,
             spotlight_hotkey: None,
             custom_goals: Vec::new(),
+            leveling_options: None,
         };
     }
     let wow = detect_wow();
@@ -354,6 +373,7 @@ fn fallback() -> Settings {
         backup: None,
         spotlight_hotkey: None,
         custom_goals: Vec::new(),
+        leveling_options: None,
     }
 }
 

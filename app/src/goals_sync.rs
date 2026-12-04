@@ -28,6 +28,7 @@ fn row_of(st: &Store, p: &GoalProgress) -> Option<GoalRow> {
             false,
         ),
         GoalKind::NetWorth { .. } => ("copper".to_string(), false),
+        GoalKind::LevelBy { .. } => ("xp".to_string(), false),
         GoalKind::DungeonClear { .. } => ("seconds".to_string(), true),
     };
     Some(GoalRow {

@@ -3,10 +3,11 @@
 use crate::commands::{blocking, state, with_store};
 use crate::items;
 use crate::ledger::{self, Query};
+use crate::leveling;
 use crate::settings;
 use crate::store::Store;
 use scarlet::dungeons::{self, DungeonBook};
-use scarlet::overview::Ev;
+use scarlet::overview::{Ev, xp_to_reach};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -16,10 +17,26 @@ use tauri::AppHandle;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum GoalKind {
-    Count { query: Query, target: i64 },
-    Sum { query: Query, target: i64 },
-    NetWorth { target_copper: i64 },
-    DungeonClear { instance: i64, under_secs: i64 },
+    Count {
+        query: Query,
+        target: i64,
+    },
+    Sum {
+        query: Query,
+        target: i64,
+    },
+    NetWorth {
+        target_copper: i64,
+    },
+    DungeonClear {
+        instance: i64,
+        under_secs: i64,
+    },
+    /// Reach `level` of the goal's character by `by` (epoch seconds), counted in the XP earned since level 1.
+    LevelBy {
+        level: i64,
+        by: i64,
+    },
 }
 
 /// A goal the player set; `ch` is the character it counts for, None for every character.
@@ -151,6 +168,7 @@ fn withheld(goal: &CustomGoal, state: GoalState) -> GoalProgress {
         GoalKind::Count { target, .. } | GoalKind::Sum { target, .. } => *target,
         GoalKind::NetWorth { target_copper } => *target_copper,
         GoalKind::DungeonClear { under_secs, .. } => *under_secs,
+        GoalKind::LevelBy { level, .. } => xp_to_reach(*level).unwrap_or(0),
     };
     GoalProgress {
         id: goal.id.clone(),
@@ -216,6 +234,15 @@ fn progress_of(
             let (best, done, at) =
                 clear_progress(books(st, counts).of(scope), *instance, *under_secs);
             (best, *under_secs, done, at)
+        }
+        GoalKind::LevelBy { level, .. } => {
+            let Some(character) = scope else {
+                return withheld(goal, GoalState::NoCharacter);
+            };
+            let Some((current, target, reached)) = leveling::toward(st, character, *level) else {
+                return withheld(goal, GoalState::Newer);
+            };
+            (current, target, current >= target, reached)
         }
     };
     GoalProgress {
@@ -349,6 +376,17 @@ pub fn ledger_goal_save(app: AppHandle, goal: CustomGoal) -> Result<String, Stri
     goal.title = goal.title.trim().to_string();
     if goal.title.is_empty() {
         return Err("A goal needs a title".into());
+    }
+    if let GoalKind::LevelBy { level, by } = &goal.kind {
+        if goal.ch.as_deref().is_none_or(str::is_empty) {
+            return Err("A level goal needs a character".into());
+        }
+        if xp_to_reach(*level).is_none() {
+            return Err("A level goal needs a level from 2 to 60".into());
+        }
+        if *by <= 0 {
+            return Err("A level goal needs a date".into());
+        }
     }
     if goal.id.is_empty() {
         goal.id = made_id();

@@ -1,0 +1,280 @@
+// The Leveling tab's command checks, run against Level-Lane in an app of their own.
+
+import fs from "node:fs";
+import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { launch } from "./cdp.mjs";
+import { LEVELER, NEED, amountOf, levelerSessions, writeLeveler } from "./leveling-scenario.mjs";
+
+export function levelingChecks({ booted, expectEqual, mismatch, exportSite, site, listenUploads, forgetIdentity }) {
+  async function withLeveler(ctx, run, { folder = "leveler", server = null, credential = null } = {}) {
+    const s = (ctx[`${folder}Site`] ??= site(path.join(ctx.dir, folder)));
+    if (!fs.existsSync(s.home)) {
+      fs.mkdirSync(s.home, { recursive: true });
+      writeLeveler(s.wow);
+      expectEqual("exporting the leveling fixture", exportSite(ctx, s).code, 0);
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: server !== null, server: server ?? ctx.website.url } }));
+    }
+    const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true, env: credential ? { SCARLET_UPLOAD_CRED: credential } : {} });
+    try {
+      await booted(app);
+      const invoke = (command, args) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}))()`);
+      await run(app, invoke, s);
+      expectEqual("exceptions, console errors and failed requests", app.problems, []);
+    } finally {
+      if ((await app.close().catch(() => null)) === 3) ctx.breach = true;
+    }
+  }
+
+  const dayText = (epoch) => {
+    const d = new Date(epoch * 1000);
+    const text = `${d.toLocaleDateString("en-US", { weekday: "short" })} ${d.toLocaleDateString("en-US", { month: "short" })} ${d.getDate()}`;
+    return d.getFullYear() === new Date().getFullYear() ? text : `${text} ${d.getFullYear()}`;
+  };
+
+  const tuning = (rest = {}) => ({ window: "all", hoursPerDay: null, spendRested: false, dropAfk: false, ...rest });
+
+  return [
+    {
+      lane: "app",
+      name: "leveling_eta under the default tuning gives the Overview estimate, and each tuning moves it the way it says",
+      async run(ctx) {
+        await withLeveler(ctx, async (app, invoke) => {
+          const overview = await invoke("overview", { ch: LEVELER.name });
+          const base = await invoke("leveling_eta", { ch: LEVELER.name, tuning: tuning() });
+          expectEqual("every level from the next to the cap", base.targets.map((t) => t.level), Array.from({ length: 42 }, (_, i) => 19 + i));
+          const shown = overview.eta.targets.map((t) => base.targets.find((b) => b.level === t.level));
+          expectEqual("the Overview's targets: the next level, the next tens and the cap", overview.eta.targets.map((t) => t.level), [19, 20, 60]);
+          expectEqual("seconds, to the minute the Overview shows", shown.map((t) => Math.max(1, Math.floor(t.secs / 60 + 0.5))), overview.eta.targets.map((t) => t.minutes));
+          expectEqual("the dates, as epoch seconds the Overview words as days", shown.map((t) => (t.date ? `about ${dayText(t.date)}` : "")), overview.eta.targets.map((t) => t.date));
+          expectEqual("seconds rise level by level", base.targets.every((t, i) => i === 0 || t.secs > base.targets[i - 1].secs), true);
+          expectEqual("complete levels used", base.levelsUsed, 7);
+          expectEqual("XP an hour, as the Overview words it", overview.eta.basis.includes(`${Math.round(base.xpH).toLocaleString("en-US")} XP an hour`), true);
+          if (!(base.growth > 0 && base.growth <= 0.0501)) throw mismatch("growth is a fraction up to 5%", "0 < growth <= 0.05", base.growth);
+          if (!(base.ownHoursPerDay > 0)) throw mismatch("the character's own hours a day", "> 0", base.ownHoursPerDay);
+          if (Math.abs(base.hoursPerDay - base.ownHoursPerDay) > 1e-9) throw mismatch("hours a day without an override are the character's own", base.ownHoursPerDay, base.hoursPerDay);
+
+          const eta = (rest) => invoke("leveling_eta", { ch: LEVELER.name, tuning: tuning(rest) });
+          const last5 = await eta({ window: "last5" });
+          expectEqual("last5 fits five levels", last5.levelsUsed, 5);
+          expectEqual("best fits the best quarter of the seven levels, at least three", (await eta({ window: "best" })).levelsUsed, 3);
+          expectEqual("days14 fits the seven levels reached in the last 14 days", (await eta({ window: "days14" })).levelsUsed, 7);
+
+          const hours = await eta({ hoursPerDay: 4 });
+          expectEqual("hours a day is what the dates use", hours.hoursPerDay, 4);
+          expectEqual("hours a day leaves the seconds alone", hours.targets.map((t) => t.secs), base.targets.map((t) => t.secs));
+          if (Math.abs(hours.ownHoursPerDay - base.ownHoursPerDay) > 1e-3) throw mismatch("hours a day leaves the character's own alone", base.ownHoursPerDay, hours.ownHoursPerDay);
+          const last = hours.targets[hours.targets.length - 1];
+          const baseLast = base.targets[base.targets.length - 1];
+          if (!(last.date > 0 && last.date !== baseLast.date)) throw mismatch("a different date for level 60 at 4 hours a day", `not ${baseLast.date}`, last.date);
+          const want4 = Math.floor(Date.now() / 1000 + (last.secs / (4 * 3600)) * 86400);
+          if (Math.abs(last.date - want4) > 120) throw mismatch("level 60's date is the seconds of play spread over 4 hours a day", want4, last.date);
+
+          const rested = await eta({ spendRested: true });
+          const saved = base.targets.map((t, i) => Math.round(t.secs - rested.targets[i].secs));
+          const want = Math.round((800 * 3600) / base.xpH);
+          expectEqual("spending 800 rested XP saves the time those XP take at the pace, on every target", saved.map((s) => Math.abs(s - want) <= 1), saved.map(() => true));
+
+          const afk = await eta({ dropAfk: true });
+          if (!(afk.xpH > base.xpH)) throw mismatch("a faster pace once the AFK minutes are not counted as played time", `> ${base.xpH}`, afk.xpH);
+
+          expectEqual("an unknown character", await invoke("leveling_eta", { ch: "Nobody-Here", tuning: tuning() }), null);
+        });
+      },
+    },
+    {
+      lane: "app",
+      name: "leveling gives each level's kills by level difference, fight, mount, flight, AFK, corpse, rested, group, quest and zone facts, and its played seconds are the Overview's",
+      async run(ctx) {
+        await withLeveler(ctx, async (app, invoke) => {
+          const sessions = levelerSessions();
+          const lv = await invoke("leveling", { ch: LEVELER.name });
+          expectEqual("the character, its level, cap and preset", [lv.name, lv.level, lv.cap, lv.atCap, lv.preset, lv.hardcore, lv.hearth], [LEVELER.name, 18, 60, false, "normal", true, "Stormwind City"]);
+          expectEqual("the levels seen", lv.levels.map((l) => l.level), [10, 11, 12, 13, 14, 15, 16, 17, 18]);
+          const at = (n) => lv.levels.find((l) => l.level === n);
+          const overview = await invoke("overview", { ch: LEVELER.name });
+
+          const COUNTS = [3, 6, 12, 6, 3];
+          const FIGHT = [17, 29, 72, 36, 18];
+          const mobs = (n, counts, fight) => counts.map((kills, b) => ({ kills, xp: kills * amountOf(n), fight: fight[b] }));
+          for (let n = 10; n <= 17; n++) {
+            expectEqual(`level ${n}: kills, XP and combat seconds by level difference`, at(n).mobs, mobs(n, COUNTS, FIGHT));
+            expectEqual(`level ${n}: combat seconds`, at(n).fight, 172);
+          }
+          expectEqual("level 18: ten kills, three 5+ below, six 2 to 4 below and one within 1", at(18).mobs, mobs(18, [3, 6, 1, 0, 0], [17, 29, 6, 0, 0]));
+          expectEqual("level 18: combat seconds", at(18).fight, 52);
+
+          const played = { 10: 1201, 11: 1200, 12: 1210, 13: 1200, 14: 1200, 15: 1210, 16: 1200, 17: 1200, 18: 409 };
+          for (const [n, secs] of Object.entries(played)) {
+            const f = at(Number(n));
+            expectEqual(`level ${n}: solo and group seconds add up to the recorded seconds`, f.solo + f.group, secs);
+            expectEqual(`level ${n}: the Overview's played seconds`, overview.ov.levels[n].p, f.solo + f.group);
+            expectEqual(`level ${n}: gained XP is solo XP plus group XP`, f.soloXp + f.groupXp, (n === "18" ? 10 : 30) * amountOf(Number(n)));
+          }
+          expectEqual("level 14: 400 seconds and ten kills' XP in a group of three", [at(14).solo, at(14).group, at(14).groupXp], [800, 400, 10 * amountOf(14)]);
+          expectEqual("no group time on the other levels", lv.levels.filter((l) => l.level !== 14).map((l) => l.group), Array(8).fill(0));
+
+          const only = (key, wanted) => lv.levels.map((l) => (wanted[l.level] ?? 0) - l[key]).filter((d) => d !== 0);
+          expectEqual("AFK seconds: 240 on levels 13, 14 and 16", only("afk", { 13: 240, 14: 240, 16: 240 }), []);
+          expectEqual("mount seconds: 90 on level 16", only("mount", { 16: 90 }), []);
+          expectEqual("flight seconds: 90 on level 17", only("flight", { 17: 90 }), []);
+          expectEqual("corpse seconds: 30 on level 13", only("corpse", { 13: 30 }), []);
+          expectEqual("rested XP: 60 on level 11, 33 on level 17", only("restedXp", { 11: 60, 17: 33 }), []);
+          expectEqual("hearthstone uses: two on level 11 (the spell cast is not one), one on level 16", only("hearths", { 11: 2, 16: 1 }), []);
+          expectEqual("item level and health at the ding into each level", lv.levels.map((l) => [l.ilvl, l.health]), lv.levels.map((l) => [l.level + 6, 400 + 15 * l.level]));
+          expectEqual("quests on level 11: two above, one below, one for a group, one abandoned", [at(11).questsAbove, at(11).questsBelow, at(11).questsGroup, at(11).questsAbandoned], [2, 1, 1, 1]);
+          expectEqual("a quest seen again on level 12 is not counted again", [at(12).questsAbove, at(12).questsBelow, at(12).questsGroup, at(12).questsAbandoned], [0, 0, 0, 0]);
+          expectEqual("quests on level 16: one above, one abandoned", [at(16).questsAbove, at(16).questsBelow, at(16).questsGroup, at(16).questsAbandoned], [1, 0, 0, 1]);
+
+          const zoneP = { 10: 1200, 11: 1200, 12: 1209, 13: 1200, 14: 1200, 15: 1209, 16: 1200, 17: 1200, 18: 409 };
+          const zoneName = (n) => (n >= 15 ? "Redridge Mountains" : n >= 13 ? "Westfall" : "Elwynn Forest");
+          expectEqual(
+            "zones: seconds, XP and deaths on each level",
+            lv.zones,
+            Object.entries(zoneP).map(([n, p]) => ({ zone: zoneName(Number(n)), level: Number(n), p, x: (n === "18" ? 10 : 30) * amountOf(Number(n)), dd: n === "13" ? 1 : 0 })),
+          );
+
+          const marks = [];
+          let offset = 0;
+          for (const s of sessions) {
+            for (const [t, code, amount] of s.lines) if (code === "X") marks.push([offset + t, amount]);
+            offset += s.lines.find((l) => l[1] === "ES")[0];
+          }
+          const within = (minutes) => marks.filter(([t]) => offset - t <= minutes * 60).reduce((sum, [, a]) => sum + a, 0);
+          expectEqual("XP in the last 15 and 60 minutes played", lv.recent, { xp15: within(15), xp60: within(60) });
+          if (!(lv.recent.xp15 > 0 && lv.recent.xp60 > lv.recent.xp15)) throw mismatch("the hour holds more than the quarter hour", "xp60 > xp15 > 0", lv.recent);
+
+          const ready = lv.questsReady;
+          expectEqual("quests ready to turn in", [ready.count, ready.xp], [3, 4200]);
+          if (Math.abs(ready.t - (Date.now() / 1000 - 86400 + 3)) > 3600) throw mismatch("when the quest count was written", "a day before the run, plus 3 seconds", ready.t);
+          expectEqual("the addon's options as the last login wrote them", lv.options, { bar: true, pace: "hour", ticks: 10, summary: true, danger: false, tooltips: true, applied: 100 });
+          expectEqual("no options chosen in the app, so none pending", lv.optionsPending, false);
+          expectEqual("an unknown character", await invoke("leveling", { ch: "Nobody-Here" }), null);
+        });
+      },
+    },
+    {
+      lane: "app",
+      name: "a level goal reads the XP earned since level 1 and reaches Goals.lua with unit xp, a bad one is refused, options set in the app mark the addon's last report pending, and peers are off with uploading off",
+      async run(ctx) {
+        await withLeveler(ctx, async (app, invoke, s) => {
+          const lua = path.join(s.wow, "_forever_", "Interface", "AddOns", "ScarletData", "Goals.lua");
+          const refused = (command, args) =>
+            app.evaluate(`(async () => { try { await (await import("/bridge.js")).invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}); return "accepted"; } catch (e) { return String(e); } })()`);
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const by = Math.floor(Date.now() / 1000) + 30 * 86400;
+          const goal = (title, level, ch = LEVELER.name, until = by) => ({ goal: { id: "", title, ch, kind: { type: "level_by", level, by: until } } });
+          const text = (file) => fs.readFileSync(file, "utf8");
+
+          const reached = await invoke("ledger_goal_save", goal("Reach 17", 17));
+          const eighteen = await invoke("ledger_goal_save", goal("Reach 18", 18));
+          const nineteen = await invoke("ledger_goal_save", goal("Reach 19", 19));
+          const progress = await invoke("ledger_goals", { ch: null });
+          const of = (id) => progress.find((g) => g.id === id);
+          const p17 = of(reached);
+          const p18 = of(eighteen);
+          const p19 = of(nineteen);
+          expectEqual("the goals are ready", [p17.state, p18.state, p19.state], ["ready", "ready", "ready"]);
+          expectEqual("level 19 needs the XP of level 18 more than level 18", p19.target - p18.target, NEED[18]);
+          expectEqual("level 18 is reached: current is its target", [p18.current, p18.done], [p18.target, true]);
+          expectEqual("level 17 is reached and was one level earlier", [p17.current, p17.done, p18.target - p17.target], [p17.target, true, NEED[17]]);
+          expectEqual("level 19 is not reached: the XP of the ten kills so far on level 18 over the target of 18", [p19.current, p19.done], [p18.target + 10 * amountOf(18), false]);
+          expectEqual("a goal not yet reached has no date it was", p19.done_at, null);
+          const wantAt = (Date.now() / 1000 - 86400 + 1801) * 1000;
+          if (!(p17.done_at > 0 && Math.abs(p17.done_at - wantAt) < 3600 * 1000)) throw mismatch("when level 17 was reached, epoch milliseconds", `about ${wantAt}`, p17.done_at);
+
+          for (let i = 0; i < 100 && !(fs.existsSync(lua) && text(lua).includes("Reach 19")); i++) await sleep(100);
+          const sent = text(lua);
+          for (const [title, p] of [["Reach 17", p17], ["Reach 18", p18], ["Reach 19", p19]]) {
+            const line = `title = "${title}", ch = "${LEVELER.name}", unit = "xp", current = ${p.current}, target = ${p.target}, done = ${p.done}`;
+            expectEqual(`Goals.lua holds ${title} with unit xp`, sent.includes(line), true);
+          }
+          const written = JSON.parse(text(path.join(s.out, "goals.json")));
+          expectEqual("goals.json: the unit of each level goal", written.goals.map((g) => g.unit), ["xp", "xp", "xp"]);
+
+          const wrong = [
+            ["no character", goal("No one", 20, null), /needs a character/],
+            ["level 1", goal("Low", 1), /from 2 to 60/],
+            ["level 61", goal("High", 61), /from 2 to 60/],
+            ["no date", goal("Never", 20, LEVELER.name, 0), /needs a date/],
+          ];
+          for (const [what, args, wanted] of wrong) expectEqual(`a level goal with ${what} is refused`, wanted.test(await refused("ledger_goal_save", args)), true);
+          await invoke("ledger_goal_save", goal("Nobody", 20, "Nobody-Here"));
+          const lost = (await invoke("ledger_goals", { ch: null })).find((g) => g.title === "Nobody");
+          expectEqual("a goal for a character the history lacks has none of its progress", [lost.state, lost.current, lost.done], ["no_character", 0, false]);
+
+          const goals = await invoke("ledger_goals", { ch: null });
+          for (const g of goals) await invoke("ledger_goal_remove", { id: g.id });
+          expectEqual("the goals are removed", await invoke("ledger_goals", { ch: null }), []);
+
+          expectEqual("no options chosen yet", await invoke("leveling_options_get", {}), null);
+          await invoke("leveling_options_set", { opts: { bar: true, pace: "hour", ticks: 10, summary: true, danger: false, tooltips: true } });
+          const after = await invoke("leveling", { ch: LEVELER.name });
+          expectEqual("options chosen in the app are newer than the last the addon applied", after.optionsPending, true);
+          expectEqual("the addon's last report is as it was", after.options.applied, 100);
+          const options = path.join(s.wow, "_forever_", "Interface", "AddOns", "ScarletData", "Options.lua");
+          const optionsText = async (test, what) => {
+            for (let i = 0; i < 100 && !(fs.existsSync(options) && test(fs.readFileSync(options, "utf8"))); i++) await new Promise((r) => setTimeout(r, 100));
+            const text = fs.existsSync(options) ? fs.readFileSync(options, "utf8") : "missing";
+            if (!test(text)) throw new Error(`${what}: ${text}`);
+            return text;
+          };
+          await optionsText((t) => /^ScarletOptions = \{ v = 1, made = [1-9]\d* \}\s*$/.test(t), "options equal to the addon's last report carry no setting");
+          await invoke("leveling_options_set", { opts: { bar: true, pace: "hour", ticks: 10, summary: true, danger: true, tooltips: true } });
+          await optionsText((t) => /^ScarletOptions = \{ v = 1, made = [1-9]\d*, danger = true \}\s*$/.test(t), "only the setting that differs from the addon's last report is carried");
+
+          expectEqual("peers with uploading off", await invoke("leveling_peers", { character: LEVELER.name }), { state: "off" });
+        });
+      },
+    },
+    {
+      lane: "app",
+      needs: "the Windows credential store",
+      name: "leveling_peers is off before the install registers, then passes the website's answer through, says none for a character it holds nothing of, and errors when the website refuses",
+      async run(ctx) {
+        const credential = `Scarlet e2e leveling ${process.pid}`;
+        const answer = {
+          character: LEVELER.name,
+          ruleset: { name: "Normal", hardcore: false },
+          class: LEVELER.class,
+          level: 18,
+          bracket: [10, 19],
+          reach: [{ level: 11, characters: 40, q1: 1000, median: 1400, q3: 2000 }],
+          spent: [{ level: 17, characters: 40, q1: 900, median: 1200, q3: 1800 }],
+          rates: [{ key: "xp_h", you: 21400, p10: 9000, p25: 13000, p50: 17000, p75: 21000, p90: 25000, n: 140 }],
+          peers: [{ key: "level_h", value: 6.1, percent: 58, n: 140 }],
+          zones: [{ zoneId: 1429, zone: "Elwynn Forest", bracket: [10, 19], characters: 31, q1: 15000, median: 19000, q3: 23000 }],
+          boards: [],
+        };
+        const levelling = { calls: [], answers: new Map([[LEVELER.name, answer]]) };
+        const uploads = await listenUploads({ levelling });
+        let site = null;
+        try {
+          await withLeveler(
+            ctx,
+            async (app, invoke, s) => {
+              site = s;
+              const peers = (character) => invoke("leveling_peers", { character });
+              expectEqual("before the install registers", await peers(LEVELER.name), { state: "off" });
+              expectEqual("no request before the install registers", levelling.calls, []);
+              await invoke("upload_now", {});
+              await app.until(`(async () => (await (await import("/bridge.js")).invoke("upload_get")).characters.some((c) => c.last_sync > 0))()`, "the install is registered", 30000);
+              const given = await peers(LEVELER.name);
+              expectEqual("the website's answer, as it gave it", [given.state, isDeepStrictEqual(given.peers, answer)], ["peers", true]);
+              expectEqual("a character the website holds nothing of", await peers("Other-Person"), { state: "none" });
+              expectEqual("both requests were signed", levelling.calls, [{ character: LEVELER.name, signed: true }, { character: "Other-Person", signed: true }]);
+              levelling.refuse = 422;
+              const down = await peers(LEVELER.name);
+              expectEqual("a refused request is an error", down.state, "error");
+              expectEqual("the error says what the website said", /Down for now/.test(down.message), true);
+            },
+            { folder: "levelerPeers", server: uploads.url, credential },
+          );
+        } finally {
+          if (site) await forgetIdentity(ctx, site, credential);
+          uploads.server.close();
+        }
+      },
+    },
+  ];
+}

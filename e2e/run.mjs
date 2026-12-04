@@ -15,6 +15,7 @@ import { AROUND } from "../app/ui/around.js";
 import { js, launch } from "./cdp.mjs";
 import { impactChecks } from "./impact-checks.mjs";
 import { gearChecks } from "./gear-checks.mjs";
+import { levelingChecks } from "./leveling-checks.mjs";
 import { FEATURES, featuresOf, inventedDetail } from "./map-detail-fixture.mjs";
 import zlib from "node:zlib";
 import { AHEAD, ALT, BLANK, CACHED, CHARACTERS, CLOCK, ELWYNN, ESCAPE, FAULTS, FISHING, GRIND, GUILD, JOINED, LATER, RENAME, RESET, WESTFALL, cached, collapsed, dropped, faulted, fullBuild, german, relabeled, sales, gatherer, writeGatherer, INTEL, writeIntel, writeStraddler, straddler, hoarder, writeHoarder, HOARD_ITEMS, pricer, writePricer, upgraded, lineCount, savedVariables, savedVariablesPath, trades, writeBlank, writeClock, writeEscape, writeCached, writeFaulted, writeFullBuild, writeGrind, writeBand, writeJoined, writeRenamed, writeReset, writeSales, writeSplit, SPLIT, writeTrades, writeWow, FOLDER_MAP, IRONFORGE, SHEETS, sheetSpan, writeSheets, INSTANCED, writeInstanced, DELVE, DEADMINES, writeDungeons, GNOMEREGAN, PLANS, PLAN_SPOTS, writePlans, levelsOf, MASKS, MASK_HALL, MASK_PLANS, MASK_SPOTS, writeMasks, writeMaskHall, COMBAT, COMBAT_CACHE, COMBAT_KILLS, COMBAT_LOGS, COMBAT_PLAYER, COMBAT_SPOTS, writeCombat, writeCombatLog, FIGHTS, FIGHTS_LOGS, FIGHTS_SPOT, FIGHTS_TIMES, RULES_FIGHTS, RULES_LOG, rulesLog, writeRulesLog, writeFights, writeFightLogs, LEDGER, LEDGER_KILLS, writeLedger, idler, coinLedger, writeCoin, COIN, COIN_DAYS, SHOTS, shotsSpan, writeShots, DIGEST, writeDigest, SHARE, CLEARED, writeShare, JOURNEY, NO_PATH, writeJourney, LONG, writeLong } from "./scenario.mjs";
@@ -240,6 +241,12 @@ const listenWebsite = () =>
     server.listen(0, "127.0.0.1", () => resolve({ server, seen, icons, maps, url: `http://127.0.0.1:${server.address().port}` }));
   });
 
+const forgetIdentity = (ctx, s, credential) =>
+  new Promise((done) => {
+    const child = spawn(ctx.cli, ["upload", "forget-identity", "--out", s.out, "--settings", path.join(s.home, "settings.json")], { env: { ...process.env, SCARLET_UPLOAD_CRED: credential }, timeout: 60_000, windowsHide: true });
+    child.on("close", done);
+  });
+
 const SPKI_ED25519 = Buffer.from("302a300506032b6570032100", "hex");
 
 const DAY_MS = 86_400_000;
@@ -247,7 +254,7 @@ const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 const evenIdsRoseOddIdsFellPrice = (item, now, ago) => Math.max(1, Math.round(now * (item % 2 === 0 ? 1 - 0.04 * ago : 1 + 0.04 * ago)));
 
-const listenUploads = ({ market = null, intel = null, armory = null, itemIcons = null, scannedAt = null, credit = "https://fixture-ledger.example", firstDaysAgo = 20, recordedDaysAgo = 20 } = {}) =>
+const listenUploads = ({ market = null, intel = null, armory = null, levelling = null, itemIcons = null, scannedAt = null, credit = "https://fixture-ledger.example", firstDaysAgo = 20, recordedDaysAgo = 20 } = {}) =>
   new Promise((resolve) => {
     const parts = [];
     const stored = [];
@@ -358,6 +365,14 @@ const listenUploads = ({ market = null, intel = null, armory = null, itemIcons =
           }
         }
         return reply(answerWith);
+      }
+      if (levelling && route.startsWith("/installs/me/levelling/")) {
+        const signed = signedOk(request, body, url);
+        const character = decodeURIComponent(route.slice("/installs/me/levelling/".length));
+        levelling.calls.push({ character, signed });
+        if (!signed) return reply({ error: { code: "bad_signature", message: "The signature does not match." } }, 401);
+        if (levelling.refuse) return reply({ error: { code: "unavailable", message: "Down for now." } }, levelling.refuse);
+        return reply(levelling.answers.get(character) ?? { character: null });
       }
       if (armory && route === "/installs/me/armory") {
         const signed = signedOk(request, body, url);
@@ -1229,10 +1244,10 @@ const CHECKS = [
     name: "the addon files are written",
     run(ctx) {
       const dir = path.join(ctx.site.cli.wow, "_forever_", "Interface", "AddOns", "ScarletData");
-      for (const file of ["Digest.lua", "Items.lua", "Recaps.lua", "Feats.lua", "Market.lua", "World.lua", "Goals.lua", "ScarletData.toc"]) {
+      for (const file of ["Digest.lua", "Items.lua", "Recaps.lua", "Feats.lua", "Market.lua", "World.lua", "Goals.lua", "Options.lua", "ScarletData.toc"]) {
         if (!fs.existsSync(path.join(dir, file))) throw mismatch("a file the export writes for the addon", file, "missing");
       }
-      for (const file of ["Market.lua", "World.lua", "Goals.lua"]) {
+      for (const file of ["Digest.lua", "Items.lua", "Recaps.lua", "Feats.lua", "Market.lua", "World.lua", "Goals.lua", "Options.lua"]) {
         expectMatch(`the toc lists ${file}`, read(path.join(dir, "ScarletData.toc")), new RegExp(`^${file.replace(".", "\\.")}$`, "m"));
       }
       const digest = read(path.join(dir, "Digest.lua"));
@@ -1256,6 +1271,15 @@ const CHECKS = [
       if (fs.existsSync(path.join(out, "goals.json"))) throw mismatch("no goals.json in the CLI fixture", "goals.json", "present");
       const goals = read(path.join(ctx.site.cli.wow, "_forever_", "Interface", "AddOns", "ScarletData", "Goals.lua"));
       expectMatch("Goals.lua is the empty list", goals, /^ScarletGoals = \{\s*v = 1, made = \d+,\s*goals = \{\s*\},\s*\}\s*$/);
+    },
+  },
+  {
+    lane: "cli",
+    name: "Options.lua carries made = 0 and no setting until the app has set the leveling options",
+    run(ctx) {
+      if (fs.existsSync(path.join(ctx.site.cli.out, "options.json"))) throw mismatch("no options.json in the CLI fixture", "options.json", "present");
+      const options = read(path.join(ctx.site.cli.wow, "_forever_", "Interface", "AddOns", "ScarletData", "Options.lua"));
+      expectMatch("Options.lua is the empty options", options, /^ScarletOptions = \{ v = 1, made = 0 \}\s*$/);
     },
   },
   {
@@ -3262,6 +3286,43 @@ const CHECKS = [
         await invoke("ledger_goal_remove", { id });
         await waitFor(goalsLua, (t) => !t.includes("title ="), "Goals.lua with no goal");
         expectEqual("goals.json after the removal", JSON.parse(read(goalsJson)).goals, []);
+        expectEqual("exceptions, console errors and failed requests", app.problems, []);
+      } finally {
+        if ((await app.close()) === 3) ctx.breach = true;
+      }
+    },
+  },
+  {
+    lane: "app",
+    name: "leveling options set in the app reach options.json and Options.lua with a rising made stamp, and a bad pace is refused",
+    async run(ctx) {
+      const s = ledgerSite(ctx);
+      fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
+      const app = await launch({ exe: ctx.exe, home: s.home, reducedMotion: true });
+      try {
+        await booted(app);
+        const invoke = (command, args) => app.evaluate(`(async () => (await import("/bridge.js")).invoke(${js(command)}, ${js(args)}))()`);
+        const optionsLua = path.join(s.wow, "_forever_", "Interface", "AddOns", "ScarletData", "Options.lua");
+        const optionsJson = path.join(s.out, "options.json");
+        const waitFor = async (file, test, what) => {
+          for (let i = 0; i < 100 && !(fs.existsSync(file) && test(read(file))); i++) await sleep(100);
+          if (!fs.existsSync(file) || !test(read(file))) throw mismatch(what, "written", fs.existsSync(file) ? read(file) : "missing");
+        };
+        expectEqual("nothing set yet", await invoke("leveling_options_get", {}), null);
+        const first = { bar: true, pace: "hour", ticks: 4, summary: false, danger: true, tooltips: true };
+        await invoke("leveling_options_set", { opts: first });
+        await waitFor(optionsLua, (t) => /made = [1-9]\d*,/.test(t), "Options.lua with the options");
+        const made = Number(/made = (\d+)/.exec(read(optionsLua))[1]);
+        expectMatch("the options in Options.lua", read(optionsLua), /^ScarletOptions = \{ v = 1, made = \d+,\s*xpbar = \{ enabled = true, pace = "hour", ticks = 4 \},\s*summary = false, danger = true, tooltips = true \}\s*$/);
+        expectEqual("options.json: the set", JSON.parse(read(optionsJson)).set, first);
+        expectEqual("leveling_options_get", await invoke("leveling_options_get", {}), first);
+        await invoke("leveling_options_set", { opts: { ...first, summary: true } });
+        await waitFor(optionsLua, (t) => /summary = true/.test(t), "Options.lua with the second change");
+        const again = Number(/made = (\d+)/.exec(read(optionsLua))[1]);
+        if (!(again > made)) throw mismatch("a later made stamp for a later change", `> ${made}`, again);
+        const refused = await app.evaluate(`(async () => { try { await (await import("/bridge.js")).invoke("leveling_options_set", { opts: ${js({ ...first, pace: "never" })} }); return "accepted"; } catch (e) { return String(e); } })()`);
+        expectMatch("a bad pace is refused", refused, /quarter, hour or session/);
+        expectMatch("the toc lists Options.lua", read(path.join(path.dirname(optionsLua), "ScarletData.toc")), /^Options\.lua$/m);
         expectEqual("exceptions, console errors and failed requests", app.problems, []);
       } finally {
         if ((await app.close()) === 3) ctx.breach = true;
@@ -5907,6 +5968,7 @@ const CHECKS = [
     },
   },
   ...impactChecks({ booted, selectCharacter, open, expectEqual, exportSite, site }),
+  ...levelingChecks({ booted, expectEqual, mismatch, exportSite, site, listenUploads, forgetIdentity }),
   ...gearChecks({ booted, selectCharacter, open, expectEqual, exportSite, site, listenUploads, sleep }),
   {
     lane: "app",
