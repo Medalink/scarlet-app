@@ -1758,15 +1758,10 @@ impl Pace {
             .iter()
             .map(|q| q.1 * (q.0 - mean_n) * (q.2 - mean_y))
             .sum();
-        let raw = sxy / sxx;
-        let slope = raw.clamp(0.0, MAX_GROWTH.ln());
-        let a = if slope == raw {
-            mean_y - slope * mean_n
-        } else {
-            pts.iter().map(|q| q.1 * (q.2 - slope * q.0)).sum::<f64>() / w
-        };
+        let slope = (sxy / sxx).clamp(0.0, MAX_GROWTH.ln());
+        let scaled: f64 = pts.iter().map(|q| q.1 * (q.2 - slope * q.0).exp()).sum();
         Some(Pace {
-            a,
+            a: (scaled / w).ln(),
             slope,
             points: pts.len(),
         })
