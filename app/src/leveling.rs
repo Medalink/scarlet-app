@@ -2,14 +2,14 @@
 //! character's peers. With uploading off, or before this install has registered with the website, nothing here makes
 //! a network request.
 
-use crate::commands::{blocking, chosen_char, with_store};
+use crate::commands::{blocking, chosen_char, overview_of, with_store};
 use crate::feats::registered_session;
 use crate::leveling_eta::afk_by_level;
 use crate::leveling_options;
 use crate::store::{Row, Store};
 use scarlet::events::Deaths;
 use scarlet::options_lua::OptionsSet;
-use scarlet::overview::xp_to_reach;
+use scarlet::overview::{FALLBACK_CAP, xp_to_reach};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -46,11 +46,13 @@ pub struct Recent {
     xp60: i64,
 }
 
-/// Kills of mobs in one level-difference group: how many, the XP they gave and the seconds of combat they took (a
-/// fight's seconds split evenly among the kills you made in it). `LevelFacts::mobs` lists the groups 5 or more levels
-/// below the player, 2 to 4 below, within 1, 2 to 3 above, and 4 or more above (a mob whose level the client hides
-/// counts there). The mob's level is the one the last `NS` line before the kill gave, or the character's last `NS`
-/// line of it when none came before; a mob no `NS` line gave a level for is left out.
+/// Kills of mobs of one colour against the player's level: how many, the XP they gave and the seconds of combat they
+/// took (a fight's seconds split evenly among the kills you made in it). `LevelFacts::mobs` lists gray, green, yellow,
+/// orange and red as the client's `GetRelativeDifficultyColor` (Blizzard's `DifficultyUtil.lua`) colours a mob: 5 or
+/// more levels above is red (and a level the client hides), 3 or 4 orange, 4 below to 2 above yellow, green while it is
+/// no further below than the level's `trivial_range`, gray beyond. On a level with no recorded `trivial_range`, green
+/// holds the gray kills too. The mob's level is the one the last `NS` line before the kill gave, or the character's last
+/// `NS` line of it when none came before; a mob no `NS` line gave a level for is left out.
 #[derive(Serialize, Default, Clone)]
 pub struct MobBand {
     kills: i64,
@@ -78,6 +80,9 @@ pub struct LevelFacts {
     health: Option<i64>,
     hearths: i64,
     mobs: [MobBand; BANDS],
+    /// How many levels below the player a mob stays green (the `ST` line's last field on this level); None before the
+    /// addon recorded it.
+    trivial_range: Option<i64>,
     quests_above: i64,
     quests_below: i64,
     quests_group: i64,
@@ -99,7 +104,7 @@ pub struct ZoneLevel {
 pub struct Leveling {
     name: String,
     level: i64,
-    cap: Option<i64>,
+    cap: i64,
     at_cap: bool,
     preset: Option<String>,
     hardcore: bool,
@@ -168,17 +173,23 @@ fn round_s(ms: i64) -> i64 {
     (ms + 500).div_euclid(1000)
 }
 
-fn band_of(mob: i64, level: i64) -> usize {
-    if mob < 0 {
-        return BANDS - 1;
+const HIDDEN_LEVEL: i64 = i64::MAX;
+
+fn colour(diff: i64, trivial_range: Option<i64>) -> usize {
+    match diff {
+        5.. => 4,
+        3..=4 => 3,
+        -4..=2 => 2,
+        _ if trivial_range.is_none_or(|t| -diff <= t) => 1,
+        _ => 0,
     }
-    match mob - level {
-        ..=-5 => 0,
-        -4..=-2 => 1,
-        -1..=1 => 2,
-        2..=3 => 3,
-        _ => 4,
-    }
+}
+
+#[derive(Default)]
+struct Tally {
+    kills: i64,
+    xp: i64,
+    fight: f64,
 }
 
 #[derive(Default)]
@@ -187,7 +198,6 @@ struct Spent {
     mount: f64,
     flight: f64,
     corpse: f64,
-    bands: [f64; BANDS],
 }
 
 #[derive(Default)]
@@ -199,6 +209,8 @@ struct Session {
 struct Scan<'a> {
     npc_levels: &'a HashMap<i64, i64>,
     npc_seen: HashMap<i64, i64>,
+    by_diff: BTreeMap<(i64, i64), Tally>,
+    trivial_ranges: BTreeMap<i64, i64>,
     levels: BTreeMap<i64, LevelFacts>,
     spent: BTreeMap<i64, Spent>,
     zones: BTreeMap<(i64, String), ZoneLevel>,
@@ -214,7 +226,7 @@ struct Scan<'a> {
     mounted: Option<i64>,
     dead: Option<i64>,
     deaths: Deaths,
-    fight_kills: Vec<usize>,
+    fight_kills: Vec<i64>,
     ding: Option<i64>,
     seen_quests: HashSet<i64>,
     cap: Option<i64>,
@@ -230,6 +242,8 @@ impl<'a> Scan<'a> {
         Scan {
             npc_levels,
             npc_seen: HashMap::new(),
+            by_diff: BTreeMap::new(),
+            trivial_ranges: BTreeMap::new(),
             levels: BTreeMap::new(),
             spent: BTreeMap::new(),
             zones: BTreeMap::new(),
@@ -289,12 +303,22 @@ impl<'a> Scan<'a> {
         )
     }
 
-    fn band_of_npc(&self, npc: i64) -> Option<usize> {
+    fn diff_of_npc(&self, npc: i64) -> Option<i64> {
         let mob = *self
             .npc_seen
             .get(&npc)
             .or_else(|| self.npc_levels.get(&npc))?;
-        (self.level > 0).then(|| band_of(mob, self.level))
+        (self.level > 0).then(|| {
+            if mob < 0 {
+                HIDDEN_LEVEL
+            } else {
+                mob - self.level
+            }
+        })
+    }
+
+    fn tally(&mut self, diff: i64) -> &mut Tally {
+        self.by_diff.entry((self.level, diff)).or_default()
     }
 
     fn charge(&mut self, ms: i64) {
@@ -486,8 +510,8 @@ impl<'a> Scan<'a> {
     fn gained(&mut self, f: &[String]) {
         let amount = num(f, 0).unwrap_or(0);
         let grouped = self.grouped;
-        let band = (f.get(3).map(String::as_str) == Some("k"))
-            .then(|| num(f, 4).and_then(|npc| self.band_of_npc(npc)))
+        let diff = (f.get(3).map(String::as_str) == Some("k"))
+            .then(|| num(f, 4).and_then(|npc| self.diff_of_npc(npc)))
             .flatten();
         if let Some(l) = self.here() {
             if grouped {
@@ -495,9 +519,9 @@ impl<'a> Scan<'a> {
             } else {
                 l.solo_xp += amount;
             }
-            if let Some(b) = band {
-                l.mobs[b].xp += amount;
-            }
+        }
+        if let Some(d) = diff {
+            self.tally(d).xp += amount;
         }
         if let Some(z) = self.zone_here() {
             z.x += amount;
@@ -506,14 +530,12 @@ impl<'a> Scan<'a> {
     }
 
     fn killed(&mut self, f: &[String]) {
-        let Some(band) = num(f, 0).and_then(|npc| self.band_of_npc(npc)) else {
+        let Some(diff) = num(f, 0).and_then(|npc| self.diff_of_npc(npc)) else {
             return;
         };
-        if let Some(l) = self.here() {
-            l.mobs[band].kills += 1;
-        }
+        self.tally(diff).kills += 1;
         if matches!(num(f, 1), Some(1 | 2)) {
-            self.fight_kills.push(band);
+            self.fight_kills.push(diff);
         }
     }
 
@@ -525,8 +547,10 @@ impl<'a> Scan<'a> {
                 let kills = std::mem::take(&mut self.fight_kills);
                 if let Some(spent) = self.spent_here() {
                     spent.fight += s;
-                    for band in &kills {
-                        spent.bands[*band] += s / kills.len() as f64;
+                }
+                if self.level > 0 {
+                    for diff in &kills {
+                        self.tally(*diff).fight += s / kills.len() as f64;
                     }
                 }
             }
@@ -559,6 +583,9 @@ impl<'a> Scan<'a> {
         let at_ding = self.ding == Some(level);
         let ilvl = whole(f, 10).filter(|v| *v > 0);
         let health = whole(f, 8).filter(|v| *v > 0);
+        if let Some(range) = num(f, 11).filter(|r| *r >= 0) {
+            self.trivial_ranges.insert(level, range);
+        }
         let facts = self.facts(level);
         if at_ding || (facts.ilvl.is_none() && facts.health.is_none()) {
             facts.ilvl = ilvl;
@@ -618,7 +645,11 @@ fn leveling_of(st: &Store, ch: u32, made: i64) -> Leveling {
         scan.row(r);
     }
     scan.finish(scan.last);
-    let at_cap = scan.cap.is_some_and(|c| scan.level >= c);
+    let cap = scan
+        .cap
+        .or_else(|| overview_of(st, ch).and_then(|(_, ov)| ov.cap_level()))
+        .unwrap_or(FALLBACK_CAP);
+    let at_cap = scan.level >= cap;
     let levels: Vec<LevelFacts> = std::mem::take(&mut scan.levels)
         .into_iter()
         .map(|(level, mut f)| {
@@ -631,9 +662,17 @@ fn leveling_of(st: &Store, ch: u32, made: i64) -> Leveling {
                 f.mount = s.mount.round() as i64;
                 f.flight = s.flight.round() as i64;
                 f.corpse = s.corpse.round() as i64;
-                for (band, secs) in f.mobs.iter_mut().zip(s.bands) {
-                    band.fight = secs.round() as i64;
-                }
+            }
+            f.trivial_range = scan.trivial_ranges.get(&level).copied();
+            let mut fight = [0.0; BANDS];
+            for ((_, diff), t) in scan.by_diff.range((level, i64::MIN)..=(level, i64::MAX)) {
+                let c = colour(*diff, f.trivial_range);
+                f.mobs[c].kills += t.kills;
+                f.mobs[c].xp += t.xp;
+                fight[c] += t.fight;
+            }
+            for (band, secs) in f.mobs.iter_mut().zip(fight) {
+                band.fight = secs.round() as i64;
             }
             f
         })
@@ -642,7 +681,7 @@ fn leveling_of(st: &Store, ch: u32, made: i64) -> Leveling {
     Leveling {
         name: st.chars.get(ch as usize).cloned().unwrap_or_default(),
         level: scan.level,
-        cap: scan.cap,
+        cap,
         at_cap,
         preset: scan.preset.take(),
         hardcore: scan.hardcore,

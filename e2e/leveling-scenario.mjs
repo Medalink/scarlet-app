@@ -20,14 +20,17 @@ const REDRIDGE = 1433;
  * - session 2 (3 days back): the rest of 12, all of 13 and 14 and half of 15;
  * - session 3 (1 day back): the rest of 15, all of 16 and 17, 10 kills of level 18, and 800 rested XP at logout.
  * Levels 13, 14 and 16 hold two AFK stretches of 120 s each (240 s of 1200). Levels 11 to 17 are complete.
- * Each level's kills by their index k: 0 to 2 are 6 levels below, 3 to 8 are 3 below, 9 to 20 level, 21 to 26 3 above, 27 to 29 5 above.
+ * Each level's kills by their index k: 0 to 2 gray, 3 to 8 green, 9 to 20 yellow, 21 to 26 orange, 27 to 29 red.
+ * Every ST line records a trivial range of TRIVIAL_RANGE except the one at the ding to 18, which records none.
  */
 export const LEVELER = { name: "Level-Lane", account: "E2ELEVEL", class: "WARRIOR", race: "Human" };
 
-/** Kill `k` of a level falls in this level-difference group (0 for 5 or more below to 4 for 4 or more above). */
+/** Kill `k` of a level is of this colour (0 gray to 4 red) to the player. */
 export const bandOfKill = (k) => (k < 3 ? 0 : k < 9 ? 1 : k < 21 ? 2 : k < 27 ? 3 : 4);
 
-const MOB_LEVEL_OVER = [-6, -3, 0, 3, 5];
+/** How many levels below the player a mob stays green, as the fixture's ST lines record it. */
+export const TRIVIAL_RANGE = 5;
+const MOB_LEVEL_OVER = [-TRIVIAL_RANGE - 3, -TRIVIAL_RANGE, 0, 3, 5];
 export const npcOf = (level, band) => 1000 + level * 10 + band;
 const mobLevel = (level, band) => level + MOB_LEVEL_OVER[band];
 
@@ -83,7 +86,7 @@ export const levelerSessions = (now = Math.floor(Date.now() / 1000)) => {
     const xp = kills * amountOf(level);
     const zone = zoneOf(level);
     session.lines.push([0, "S", "1.15.8", LEVELER.class, LEVELER.race, level, "Alliance", "0.9.0", 1, "Forever", 1, 11508, xp, NEED[level], 12345, 60]);
-    session.lines.push([0, "ST", level, 12345, 20, 20, 20, 20, 20, 100, 400 + 15 * level, 100, level + 6]);
+    session.lines.push([0, "ST", level, 12345, 20, 20, 20, 20, 20, 100, 400 + 15 * level, 100, level + 6, TRIVIAL_RANGE]);
     session.lines.push([1, "Z", zone.map, 0, "none", 0, zone.name, zone.sub]);
     session.lines.push([2, "GR", "normal", 1]);
     session.lines.push(n === 2 ? [3, "HB", "Stormwind City", "s"] : [3, "HB", "Goldshire", ""]);
@@ -114,7 +117,7 @@ export const levelerSessions = (now = Math.floor(Date.now() / 1000)) => {
   const ding = (level) => {
     const next = level + 1;
     session.lines.push([t + 1, "L", next]);
-    session.lines.push([t + 1, "ST", next, 12345, 20, 20, 20, 20, 20, 100, 400 + 15 * next, 100, next + 6]);
+    session.lines.push([t + 1, "ST", next, 12345, 20, 20, 20, 20, 20, 100, 400 + 15 * next, 100, next + 6, next === 18 ? "" : TRIVIAL_RANGE]);
     const zone = zoneOf(next);
     if (zone !== zoneOf(level)) session.lines.push([t + 1, "Z", zone.map, 0, "none", 0, zone.name, zone.sub]);
   };

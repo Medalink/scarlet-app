@@ -155,7 +155,7 @@ const NAV_SECTION = {
 
 const TAB_ROUTES = [
   "sessions", "digest", "activity", "plan",
-  "character", "character/class", "character/talents", "legacy", "impact", "feats", "stats",
+  "character", "character/leveling", "character/class", "character/talents", "legacy", "impact", "feats", "stats",
   "map", "dungeons", "characters", "race", "treasury", "items", "loot", "professions",
   "ledger", "log", "settings", "storage", "settings/map", "settings/addon", "settings/website", "settings/updates",
 ];
@@ -370,6 +370,7 @@ const listenUploads = ({ market = null, intel = null, armory = null, levelling =
         const signed = signedOk(request, body, url);
         const character = decodeURIComponent(route.slice("/installs/me/levelling/".length));
         levelling.calls.push({ character, signed });
+        if (levelling.delay) await new Promise((later) => setTimeout(later, levelling.delay));
         if (!signed) return reply({ error: { code: "bad_signature", message: "The signature does not match." } }, 401);
         if (levelling.refuse) return reply({ error: { code: "unavailable", message: "Down for now." } }, levelling.refuse);
         return reply(levelling.answers.get(character) ?? { character: null });
@@ -5968,7 +5969,7 @@ const CHECKS = [
     },
   },
   ...impactChecks({ booted, selectCharacter, open, expectEqual, exportSite, site }),
-  ...levelingChecks({ booted, expectEqual, mismatch, exportSite, site, listenUploads, forgetIdentity }),
+  ...levelingChecks({ booted, open, selectCharacter, expectEqual, mismatch, exportSite, site, listenUploads, forgetIdentity }),
   ...gearChecks({ booted, selectCharacter, open, expectEqual, exportSite, site, listenUploads, sleep }),
   {
     lane: "app",

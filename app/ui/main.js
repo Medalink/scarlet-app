@@ -75,6 +75,7 @@ const NAV_GROUPS = [
         label: "Character",
         tabs: [
           { route: "character", label: "Overview" },
+          { route: "character/leveling", label: "Leveling" },
           { route: "character/class", label: "Class" },
           { route: "character/talents", label: "Talents" },
           { route: "legacy", label: "Legacy" },

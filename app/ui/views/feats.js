@@ -440,6 +440,13 @@ export async function closestFor(name, n = 3) {
   return got.models?.find((m) => m.name === name)?.closest.slice(0, n) ?? [];
 }
 
+/** The cards of a character's feats named by `keys`, earned or not, in the order of `keys`. */
+export async function featsFor(name, keys) {
+  const got = await fetchModels(name);
+  const feats = got.models?.find((m) => m.name === name)?.feats ?? [];
+  return keys.map((key) => feats.find((f) => f.key === key)).filter(Boolean);
+}
+
 async function load(box) {
   const got = await fetchModels(state.ch);
   if (!box.isConnected) return;

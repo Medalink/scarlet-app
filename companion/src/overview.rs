@@ -1538,7 +1538,7 @@ const MAX_GROWTH: f64 = 1.05;
 const DAY_WINDOW: i64 = 14;
 const MAX_DAYS: f64 = 3650.0;
 /// The cap used when no session reported one. `NEED` ends at level 60 whatever the cap.
-const FALLBACK_CAP: i64 = 60;
+pub const FALLBACK_CAP: i64 = 60;
 /// `NEED[n - 1]` is the XP level `n` needs to reach level `n + 1`.
 const NEED: [i64; 59] = [
     400, 900, 1400, 2100, 2800, 3600, 4500, 5400, 6500, 7600, 8800, 10100, 11400, 12900, 14400,

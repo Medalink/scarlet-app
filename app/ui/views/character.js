@@ -7,11 +7,12 @@ import * as gear from "./gear.js";
 import { openFromOverview, takeReturn } from "./journey.js";
 import * as classSection from "./class-section.js";
 import * as talentsSection from "./talents-section.js";
+import * as levelingSection from "./leveling-section.js";
 import { closestFor } from "./feats.js";
 import { linkPrompt } from "../link.js";
 import { recordSheet } from "./armory-record.js";
 
-const SECTIONS = new Set(["overview", "class", "talents"]);
+const SECTIONS = new Set(["overview", "leveling", "class", "talents"]);
 
 async function extras(name) {
   const [near, { cards }] = await Promise.all([closestFor(name), invoke("session_cards", { ch: name, limit: 1 })]);
@@ -70,6 +71,12 @@ export async function render(body, sub) {
   if (key === "class") {
     await classSection.render(section, name);
     const row = await linkPrompt("class");
+    if (row && page.isConnected) page.append(row);
+    return;
+  }
+  if (key === "leveling") {
+    await levelingSection.render(section, name);
+    const row = await linkPrompt("leveling");
     if (row && page.isConnected) page.append(row);
     return;
   }
