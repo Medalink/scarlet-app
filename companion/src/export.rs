@@ -423,6 +423,7 @@ pub fn hold_exports() -> std::sync::MutexGuard<'static, ()> {
 /// has nothing to reload.
 pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Error>> {
     let _one = EXPORT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let first_export = !out.join("overview.rev").is_file();
     let files = find_sv_all(wows)?;
     let creatures_wrote = wdb::refresh(wows, out);
     crate::clientcache::refresh(wows, out);
@@ -554,6 +555,12 @@ pub fn export_new_all(wows: &[PathBuf], out: &Path) -> Result<bool, Box<dyn Erro
         .collect();
     for done in crate::console::ordered(crate::console::workers(), jobs) {
         done?;
+    }
+    if first_export
+        && !runs.is_empty()
+        && let Err(e) = fs::write(out.join("overview.rev"), OVERVIEW_REV)
+    {
+        err!("scarlet: {}: {e}", out.join("overview.rev").display());
     }
 
     for (name, run) in &addon_runs {
