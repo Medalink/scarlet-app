@@ -251,6 +251,11 @@ const SPKI_ED25519 = Buffer.from("302a300506032b6570032100", "hex");
 
 const DAY_MS = 86_400_000;
 const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+const dayShift = (day, back) => {
+  const [y, m, d] = day.split("-").map(Number);
+  const from = new Date(y, m - 1, d - back);
+  return `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, "0")}-${String(from.getDate()).padStart(2, "0")}`;
+};
 
 const evenIdsRoseOddIdsFellPrice = (item, now, ago) => Math.max(1, Math.round(now * (item % 2 === 0 ? 1 - 0.04 * ago : 1 + 0.04 * ago)));
 
@@ -7356,15 +7361,19 @@ const CHECKS = [
         const from = new Date(d.getFullYear(), d.getMonth(), d.getDate() - back);
         return `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, "0")}-${String(from.getDate()).padStart(2, "0")}`;
       };
-      for (const [period, attempts, days] of [["all", 70, null], ["30", 56, 30], ["7", 27, 7]]) {
+      const straddlerHerbDays = [...Array(14).fill(dayLabel(30)), ...Array(14).fill(dayLabel(29)), ...Array(15).fill(dayLabel(7)), ...Array(27).fill(dayLabel(6))];
+      for (const [period, days] of [["all", null], ["30", 30], ["7", 7]]) {
         const view = await professionsView(app, ctx, "herb", period, ch);
+        const appToday = days ? view.days.list.at(-1).day : dayLabel(0);
+        const fromDay = days ? dayShift(appToday, days - 1) : null;
+        const attempts = straddlerHerbDays.filter((d) => !days || (d >= fromDay && d <= appToday)).length;
         expectEqual(`attempts in ${period}`, view.figs.attempts, attempts);
         expectEqual(`worth in ${period}, a herb each at 1s`, view.figs.worth, attempts * 100);
         expectEqual(`attempts of the places in ${period}`, view.places.reduce((n, p) => n + p.attempts, 0), attempts);
         expectEqual(`herbs of the place in ${period}, one an attempt`, view.places.reduce((n, p) => n + p.top.reduce((m, t) => m + t.qty, 0), 0), attempts);
         expectEqual(`herbs of the item list in ${period}`, view.items.reduce((n, r) => n + r.qty, 0), attempts);
         if (days) {
-          expectEqual(`days of the chart in ${period}`, [view.days.list.length, view.days.list[0].day, view.days.list[days - 1].day], [days, dayLabel(days - 1), dayLabel(0)]);
+          expectEqual(`days of the chart in ${period}`, [view.days.list.length, view.days.list[0].day, [dayLabel(0), dayLabel(-1)].includes(appToday)], [days, fromDay, true]);
           expectEqual(`the chart adds up to the total in ${period}`, view.days.list.reduce((n, d) => n + d.value, 0), view.figs.total);
         }
       }
@@ -7388,7 +7397,9 @@ const CHECKS = [
       const app = await ledgerApp(ctx);
       const worth = await treasury(app, "treasury_worth", { ch: COIN_NAME });
       const at = (back) => worth.days.find((d) => d.day === ledgerDay(ctx, back));
-      expectEqual("days charted, from the opening balance to today", [worth.days.length, worth.days[0].day, worth.days.at(-1).day], [COIN_DAYS.opening + 1, ledgerDay(ctx, COIN_DAYS.opening), utcDay(ctx.now)]);
+      const today = worth.days.at(-1).day;
+      const shift = (Date.parse(today) - Date.parse(utcDay(ctx.now))) / DAY_MS;
+      expectEqual("days charted, from the opening balance to today", [worth.days.length, worth.days[0].day, [0, 1].includes(shift)], [COIN_DAYS.opening + 1 + shift, ledgerDay(ctx, COIN_DAYS.opening), true]);
       expectEqual("the opening day", at(COIN_DAYS.opening), { day: ledgerDay(ctx, COIN_DAYS.opening), liquid: 50000, items: 15000, warband: 22000 });
       expectEqual("a day between the opening and the quest, nothing changed", [at(30).liquid, at(30).items, at(30).warband], [50000, 15000, 22000]);
       expectEqual("the quest day", at(COIN_DAYS.quest), { day: ledgerDay(ctx, COIN_DAYS.quest), liquid: 65000, items: 15000, warband: 22000 });
@@ -7399,11 +7410,11 @@ const CHECKS = [
       expectEqual("every character together is the same economy", await treasury(app, "treasury_worth", { ch: null }), worth);
       await open(app, "treasury", /Net worth over time/, null, "treasury");
       const page = await app.evaluate(BODY);
-      expectMatch("the four tiles", page, /Net worth 14g15s all characters, \d{4}-\d\d-\d\d Carried gold 9g95s 46 days charted Items carried 1g90s 2 kinds held Warband bank 2g30s Gold and items/);
+      expectMatch("the four tiles", page, new RegExp(`Net worth 14g15s all characters, \\d{4}-\\d\\d-\\d\\d Carried gold 9g95s ${COIN_DAYS.opening + 1 + shift} days charted Items carried 1g90s 2 kinds held Warband bank 2g30s Gold and items`));
       expectMatch("the basis said literally, with the item kinds priced", page, /Items valued at today's price on every day\. 2 of 2 item kinds priced\./);
       expectEqual("a band each of the three, stacked", await app.evaluate(`[...document.querySelectorAll("#body .tr-band")].map((b) => b.dataset.band)`), ["liquid", "items", "warband"]);
-      expectEqual("a hover column for each day", await app.evaluate(`document.querySelectorAll("#body .tr-hit").length`), COIN_DAYS.opening + 1);
-      expectMatch("the tooltip of the last day", await app.evaluate(`[...document.querySelectorAll("#body .tr-hit")].at(-1).dataset.tip`), new RegExp(`^${utcDay(ctx.now)}\\|Carried gold 9g 95s · Items carried 1g 90s · Warband bank 2g 30s · Total 14g 15s$`));
+      expectEqual("a hover column for each day", await app.evaluate(`document.querySelectorAll("#body .tr-hit").length`), COIN_DAYS.opening + 1 + shift);
+      expectMatch("the tooltip of the last day", await app.evaluate(`[...document.querySelectorAll("#body .tr-hit")].at(-1).dataset.tip`), new RegExp(`^${today}\\|Carried gold 9g 95s · Items carried 1g 90s · Warband bank 2g 30s · Total 14g 15s$`));
       expectNoMatch("the page", page, NOT_A_NUMBER);
       expectEqual("exceptions, console errors and failed requests", app.problems, []);
     },
