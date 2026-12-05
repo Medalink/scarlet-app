@@ -20,6 +20,26 @@ const ZONE_SORTS = [
 
 export const factsByLevel = (lv) => new Map((lv.levels || []).map((f) => [f.level, f]));
 
+/**
+ * An estimate of the played seconds a Camp Tent top-up at every cooldown would have saved on a level: one top-up an
+ * hour of active play, less the top-ups taken, each worth `tentTopUp` rested XP, which only doubles kill XP that no
+ * rested bonus doubled already. The level's XP with that bonus added takes its played time, so the bonus is priced at
+ * the faster pace.
+ */
+export function tentLostSecs(l, f, cooldown) {
+  const xp = levelXp(l);
+  if (!f?.tentTopUp || !(l?.p > 0) || !(l.xk > 0) || xp <= 0 || !(cooldown > 0)) return 0;
+  const active = Math.max(0, l.p - (f.afk || 0));
+  const missedTopUps = Math.max(0, active / cooldown - (f.tentBoosts || 0));
+  const undoubled = Math.max(0, l.xk - 2 * (f.restedXp || 0));
+  const missed = Math.min(undoubled, missedTopUps * f.tentTopUp);
+  return missed > 0 ? (l.p * missed) / (xp + missed) : 0;
+}
+
+export function lostText(secs) {
+  return secs >= 60 ? `about ${hoursText(secs)}` : "None";
+}
+
 function levelTime(ov, n, mode, facts) {
   const l = ov.levels[n];
   if (mode === "active") return Math.max(0, (l.p || 0) - (facts?.afk || 0));
@@ -45,6 +65,7 @@ function detailHtml(ctx, n) {
       ["/played at the ding", l.pd > 0 ? hoursText(l.pd) : "not read"],
       ["AFK", f ? hoursText(f.afk) : ""],
       ["Rested bonus", f && f.restedXp ? `${num(f.restedXp)} XP` : ""],
+      ["Lost without hourly tent top-ups", f?.tentTopUp && isLeveling(ctx, n) ? lostText(tentLostSecs(l, f, lv.tentCooldown)) : ""],
       ["Item level", f?.ilvl ? num(f.ilvl) : ""],
       ["Health", f?.health ? num(f.health) : ""],
     ],

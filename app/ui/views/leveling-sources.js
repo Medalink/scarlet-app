@@ -2,7 +2,7 @@
 
 import { el, esc, num, stack } from "../lib.js";
 import { MOB_COLORS, hoursText, kv, levelingLevels, percent, rowBars, section, seg, sub, plain, fillHtml, plainLine } from "./leveling-kit.js";
-import { SOURCES, factsByLevel } from "./leveling-history.js";
+import { SOURCES, factsByLevel, lostText, tentLostSecs } from "./leveling-history.js";
 
 const SCOPES = [
   ["now", "This level"],
@@ -150,6 +150,9 @@ export function restedModule(ctx) {
   const all = sum(Object.values(ov.levels || {}), (l) => levelXpTotal(l));
   const decade = lv.level < 10 ? 1 : Math.floor(lv.level / 10) * 10;
   const hearths = sum(facts.filter((f) => f.level >= decade), (f) => f.hearths);
+  const byLevel = factsByLevel(lv);
+  const leveled = levelingLevels(ctx).filter((n) => byLevel.get(n)?.tentTopUp);
+  const lost = sum(leveled, (n) => tentLostSecs(ov.levels[n], byLevel.get(n), lv.tentCooldown));
   const foodSecs = sum(facts, (f) => f.foodSecs);
   const played = sum(facts, (f) => ov.levels?.[f.level]?.p || 0);
   const tents = sum(facts, (f) => f.tentBoosts);
@@ -177,6 +180,7 @@ export function restedModule(ctx) {
       ["Well Rested now", facts.length ? (lv.wellRested ? "Yes" : "No") : ""],
       ["XP food on while levelling", foodSecs && played ? `${percent(foodSecs, played)}% of play · ${hoursText(foodSecs)}` : ""],
       ["Camp tent top-ups", tents ? num(tents) : ""],
+      ["Lost without hourly tent top-ups", leveled.length ? lostText(lost) : ""],
       ["Camp visits", visits ? num(visits) : ""],
       ["Time at camp", campSecs ? hoursText(campSecs) : ""],
     ]),

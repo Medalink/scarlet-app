@@ -9,7 +9,7 @@ use crate::leveling_options;
 use crate::store::{Row, Store};
 use scarlet::events::Deaths;
 use scarlet::options_lua::{CAMP_WHEN, OptionsSet};
-use scarlet::overview::{FALLBACK_CAP, xp_to_reach};
+use scarlet::overview::{FALLBACK_CAP, TENT_COOLDOWN_SECS, TENT_POOL_SHARE, xp_to_reach};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -79,6 +79,8 @@ pub struct LevelFacts {
     food_secs: i64,
     /// Camp Tent top-ups: Boosted Rest (spell 1229451) gains on the level.
     tent_boosts: i64,
+    /// The rested XP one Camp Tent top-up raises the pool to on this level; 0 past level 60.
+    tent_top_up: i64,
     camp_visits: i64,
     camp_secs: i64,
     solo: i64,
@@ -122,9 +124,16 @@ pub struct Leveling {
     options: Option<AddonOptions>,
     options_pending: bool,
     well_rested: bool,
+    /// Seconds between two Camp Tent top-ups.
+    tent_cooldown: i64,
     recent: Recent,
     levels: Vec<LevelFacts>,
     zones: Vec<ZoneLevel>,
+}
+
+fn level_need(level: i64) -> Option<i64> {
+    let to = xp_to_reach(level + 1)?;
+    Some(to - xp_to_reach(level).unwrap_or(0))
 }
 
 fn num(fields: &[String], at: usize) -> Option<i64> {
@@ -695,6 +704,8 @@ fn leveling_of(st: &Store, ch: u32, made: i64) -> Leveling {
                 f.camp_visits = b.camp_visits;
                 f.camp_secs = b.camp_secs;
             }
+            f.tent_top_up =
+                level_need(level).map_or(0, |need| (TENT_POOL_SHARE * need as f64).round() as i64);
             f.trivial_range = scan.trivial_ranges.get(&level).copied();
             let mut fight = [0.0; BANDS];
             for ((_, diff), t) in scan.by_diff.range((level, i64::MIN)..=(level, i64::MAX)) {
@@ -721,6 +732,7 @@ fn leveling_of(st: &Store, ch: u32, made: i64) -> Leveling {
         quests_ready: scan.ready.take().filter(|_| !at_cap),
         options_pending: made > applied,
         well_rested: buffs.well_rested,
+        tent_cooldown: TENT_COOLDOWN_SECS as i64,
         options: scan.options.take(),
         recent: Recent {
             xp15: recent_xp(&scan.xp_marks, scan.played_ms, 15),

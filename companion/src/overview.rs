@@ -1737,19 +1737,23 @@ pub struct EtaTuning {
     pub spend_rested: bool,
     /// Takes the AFK seconds out of each level's played time before the pace is fitted.
     pub drop_afk: bool,
-    /// Counts one Camp Tent top-up per play session, raising the rested pool to `TENT_POOL_SHARE` of the level.
+    /// Counts a Camp Tent top-up each time its cooldown allows (`TENT_COOLDOWN_SECS` of play), raising the rested pool
+    /// to `TENT_POOL_SHARE` of the level.
     pub camp_tent: bool,
     /// Counts the XP food's kill boost for the share of play the history lacked it.
     pub xp_food: bool,
+    /// Takes the history's rested bonus out of the pace even with neither rested switch on, so that estimates with a
+    /// switch on and off compare at one pace.
+    pub net_rested: bool,
 }
 
 /// The share of a level's XP a Camp Tent top-up raises the rested pool to: spell 1307230, effect 2 base, build
 /// 1.60.1.71139.
 pub const TENT_POOL_SHARE: f64 = 0.05;
 
-/// The shortest stretch of play between two Camp Tent top-ups: spell 1229487 allows its benefit once per hour, build
-/// 1.60.1.71139.
-pub const TENT_ONCE_PER_SECS: f64 = 3600.0;
+/// The Camp Tent's cooldown in seconds: spell 1307230's category recovery time of 3,600,000 ms (category 97, shared by
+/// the camp features), matching the hour Boosted Rest (spell 1229451) lasts, build 1.60.1.71139.
+pub const TENT_COOLDOWN_SECS: f64 = 3600.0;
 const MAX_REST_SHARE: f64 = 0.9;
 const MAX_TOP_UPS: usize = 100_000;
 
@@ -1782,8 +1786,6 @@ pub struct EtaFigures {
     pub food_uptime: f64,
     /// The XP food's boost in percent; None while no line has recorded it.
     pub food_points: Option<f64>,
-    /// Play sessions a day over the history's window, or one when the window holds none.
-    pub sessions_per_day: f64,
 }
 
 /// Why there is no estimate.
@@ -1817,8 +1819,6 @@ pub struct EtaPlan {
     pub own_day_secs: f64,
     pub levels_used: usize,
     pub figures: EtaFigures,
-    /// Camp Tent top-ups a day the dates assume; 0 while the tent is off.
-    pub top_ups_per_day: f64,
 }
 
 /// The estimate of `level_eta` under `tuning`; with the default tuning and no extras it is that estimate.
@@ -1856,15 +1856,9 @@ pub fn plan_eta(
     let covered = ((now - oldest) as f64 / 86_400.0).clamp(1.0, DAY_WINDOW as f64);
     let own = day_played as f64 / covered;
     let rate = tuning.hours_per_day.map_or(own, |h| h * 3600.0);
-    let sessions = rows.iter().filter(|r| r.t >= day_start).count() as f64;
-    let per_day = if sessions > 0.0 {
-        sessions / covered
-    } else {
-        1.0
-    };
-    let figures = pace.figures(levels, extras, per_day);
+    let figures = pace.figures(levels, extras);
 
-    let keep = if tuning.spend_rested || tuning.camp_tent {
+    let keep = if tuning.spend_rested || tuning.camp_tent || tuning.net_rested {
         1.0 - figures.rested_share
     } else {
         1.0
@@ -1875,8 +1869,7 @@ pub fn plan_eta(
         }
         _ => 1.0,
     };
-    let session = (tuning.camp_tent && rate > 0.0 && figures.kill_share > 0.0)
-        .then(|| (rate / figures.sessions_per_day).max(TENT_ONCE_PER_SECS));
+    let session = (tuning.camp_tent && figures.kill_share > 0.0).then_some(TENT_COOLDOWN_SECS);
     let held = if tuning.spend_rested {
         extras.rested.max(0) as f64
     } else {
@@ -1921,7 +1914,6 @@ pub fn plan_eta(
         own_day_secs: own,
         levels_used: pace.points,
         figures,
-        top_ups_per_day: session.map_or(0.0, |s| rate / s),
     })
 }
 
@@ -2051,12 +2043,7 @@ impl Pace {
         })
     }
 
-    fn figures(
-        &self,
-        levels: &BTreeMap<u32, LevelTotal>,
-        extras: &EtaExtras,
-        sessions_per_day: f64,
-    ) -> EtaFigures {
+    fn figures(&self, levels: &BTreeMap<u32, LevelTotal>, extras: &EtaExtras) -> EtaFigures {
         let (mut all, mut kills, mut played) = (0i64, 0i64, 0i64);
         let (mut rested, mut food) = (0i64, 0i64);
         for n in &self.levels {
@@ -2083,7 +2070,6 @@ impl Pace {
             rested_share: share(rested, all).clamp(0.0, MAX_REST_SHARE),
             food_uptime: share(food, played).clamp(0.0, 1.0),
             food_points: extras.food_points,
-            sessions_per_day,
         }
     }
 }

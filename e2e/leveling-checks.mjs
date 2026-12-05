@@ -132,12 +132,8 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
 
           const faster = (what, a, b) => expectEqual(what, a.targets.map((t, i) => t.secs < b.targets[i].secs), a.targets.map(() => true));
           const tent = await eta({ campTent: true });
-          faster("a camp tent top-up each session is faster on every target", tent, base);
-          expectEqual(
-            "the tent echoes: 5% of a level, the sessions a day, top-ups a day at most one a played hour, the kill share",
-            [tent.tentPercent, Math.abs(tent.sessionsPerDay - 0.5) <= 0.01, Math.abs(tent.topUpsPerDay - Math.min(tent.sessionsPerDay, tent.hoursPerDay)) <= 1e-9, Math.abs(tent.killShare - fittedKills / fittedXp) <= 1e-9],
-            [5, true, true, true],
-          );
+          faster("a camp tent top-up every hour is faster on every target", tent, base);
+          expectEqual("the tent echoes: 5% of a level, the kill share", [tent.tentPercent, Math.abs(tent.killShare - fittedKills / fittedXp) <= 1e-9], [5, true]);
           faster("a tent on top of spent rested XP is faster than spent rested XP alone", await eta({ spendRested: true, campTent: true }), rested);
 
           const food = await eta({ xpFood: true });
@@ -201,6 +197,11 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
           expectEqual("hearthstone uses: two on level 11 (the spell cast is not one), one on level 16", only("hearths", { 11: 2, 16: 1 }), []);
           expectEqual("XP food seconds: from the first kill of level 16 to the first of level 17, split at the ding", only("foodSecs", { 16: 1160, 17: 40 }), []);
           expectEqual("camp tent top-ups: one on level 13, one on level 17, and not the Boosted Rest already on at log-in on level 18", only("tentBoosts", { 13: 1, 17: 1 }), []);
+          expectEqual(
+            "a tent top-up raises rested to 5% of each level's XP, and the tent's cooldown is an hour",
+            [lv.levels.filter((l) => NEED[l.level]).every((l) => l.tentTopUp === Math.round(NEED[l.level] * 0.05)), lv.tentCooldown],
+            [true, 3600],
+          );
           expectEqual("camp visits: one on level 14, and not the one continued from an earlier log-in on level 16", only("campVisits", { 14: 1 }), []);
           expectEqual("seconds at camp: those of the visit on level 14", only("campSecs", { 14: CAMP_SECONDS }), []);
           expectEqual("Well Rested is on after the last session's lines", lv.wellRested, true);
@@ -373,9 +374,27 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
           );
           expectEqual(
             "the tuner's switches: rested on, tent off, food off, with the food's recorded boost in its label",
-            await app.evaluate(`[...document.querySelectorAll("#body .lv-tune .switch")].map((s) => [s.querySelector(".lab").textContent.trim(), s.getAttribute("aria-checked"), s.hidden])`),
-            [["Spend rested XP first", "true", false], ["Top up at a camp tent each session", "false", false], [`Keep XP food up (+${FOOD_POINTS}% kills)`, "false", false]],
+            await app.evaluate(`[...document.querySelectorAll("#body .lv-tune .switch")].map((s) => [s.querySelector(".lab > span:first-child").textContent.trim(), s.getAttribute("aria-checked"), s.hidden])`),
+            [["Spend rested XP first", "true", false], ["Top up at a camp tent every hour", "false", false], [`Keep XP food up (+${FOOD_POINTS}% kills)`, "false", false]],
           );
+          const goalSelect = `document.querySelector("#body .lv-goal select")`;
+          const pickGoal = (value) => app.evaluate(`(() => { const s = ${goalSelect}; s.value = ${value}; s.dispatchEvent(new Event("change")); })()`);
+          const goalBefore = await app.evaluate(`${goalSelect}.value`);
+          await pickGoal(`s.options[s.options.length - 1].value`);
+          const goalLevel = Number(await app.evaluate(`${goalSelect}.value`));
+          const secsTo = (answer) => answer.targets.find((t) => t.level === goalLevel).secs;
+          const savingWanted = async (key) => {
+            const at = async (on) => secsTo(await invoke("leveling_eta", { ch: LEVELER.name, tuning: tuning({ spendRested: true, [key]: on, netRested: true }) }));
+            const saved = (await at(false)) - (await at(true));
+            const to = ` to level ${goalLevel}`;
+            if (Math.abs(saved) < 60) return `No change${to}`;
+            return saved > 0 ? `Saves ${hoursText(saved)}${to}` : `Adds ${hoursText(-saved)}${to}`;
+          };
+          const savingsWanted = [await savingWanted("spendRested"), await savingWanted("campTent"), await savingWanted("xpFood")];
+          await app.until(`[...document.querySelectorAll("#body .lv-tune .switch .lv-save")].map((s) => s.textContent.trim()).join("|") === ${JSON.stringify(savingsWanted.join("|"))}`, "each buff switch says what it saves on the way to the goal's level");
+          expectEqual("each switch saves time at one pace on the way to the cap: the rested on hand, the tent and the food", savingsWanted.map((t) => t.startsWith("Saves ")), [true, true, true]);
+          await pickGoal(JSON.stringify(goalBefore));
+          await app.until(`[...document.querySelectorAll("#body .lv-tune .switch .lv-save")].every((s) => s.textContent.endsWith(${JSON.stringify(` to level ${goalBefore}`)}))`, "the savings follow the goal's level back");
           const restedText = await app.evaluate(`(() => { const m = [...document.querySelectorAll("#body .lv .mod")].find((x) => x.querySelector("h2")?.textContent.trim() === "Rested"); return [...m.querySelectorAll("dl.lv-kv > dt")].map((dt) => [dt.textContent.trim(), dt.nextElementSibling.textContent.trim()]); })()`);
           const restedFact = (label) => restedText.find(([l]) => l === label)?.[1];
           const foodFor = lv.levels.reduce((s, l) => s + l.foodSecs, 0);
@@ -384,6 +403,21 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
             "the Rested section: Well Rested, the food's share of play, the tent top-ups, the camp visits and the time at camp",
             [restedFact("Well Rested now"), restedFact("XP food on while levelling"), restedFact("Camp tent top-ups"), restedFact("Camp visits"), restedFact("Time at camp")],
             ["Yes", `${Math.round((100 * foodFor) / playedFor)}% of play · ${hoursText(foodFor)}`, "2", "1", hoursText(CAMP_SECONDS)],
+          );
+          const lostOn = (n) => {
+            const l = ov.levels[n];
+            const f = lv.levels.find((x) => x.level === n);
+            const active = Math.max(0, l.p - f.afk);
+            const missedTopUps = Math.max(0, active / lv.tentCooldown - f.tentBoosts);
+            const missed = Math.min(Math.max(0, l.xk - 2 * f.restedXp), missedTopUps * f.tentTopUp);
+            return missed > 0 ? (l.p * missed) / (levelXp(l) + missed) : 0;
+          };
+          const lostLevels = lv.levels.filter((f) => f.tentTopUp && ov.levels[f.level]?.p > 0 && ov.levels[f.level].xk > 0).map((f) => f.level);
+          const lostTotal = lostLevels.reduce((sum, n) => sum + lostOn(n), 0);
+          expectEqual(
+            "the Rested section prices the hourly tent top-ups the levels missed: one an hour of active play less those taken, up to the kill XP no rested bonus doubled, at the faster pace",
+            [lostTotal > 0, restedFact("Lost without hourly tent top-ups")],
+            [true, `about ${hoursText(lostTotal)}`],
           );
           expectEqual("nothing to tell about gaps: the first levels were before Scarlet", page.text.includes(`Levels 1 to ${ov.firstLevel - 1}`), true);
           await shoot(app, "default");
@@ -410,14 +444,14 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
           };
           const basisHas = (text) => app.until(`${basisNode}.textContent.includes(${JSON.stringify(text)})`, `the basis says: ${text}`);
           await app.evaluate(`${tunerSwitch(1)}.click()`);
-          await basisHas("a camp tent top-up each session");
-          await follows("a camp tent top-up each session", { campTent: true });
+          await basisHas("a camp tent top-up every hour of play");
+          await follows("a camp tent top-up every hour", { campTent: true });
           expectEqual("a tent top-up shortens the time to the cap", (await lastTarget({ campTent: true })) < (await lastTarget({})), true);
           const tentBasis = await basis();
           const shownEta = await invoke("leveling_eta", { ch: LEVELER.name, tuning: tuning({ window: "last5", spendRested: true, campTent: true }) });
           expectEqual(
-            "the basis says how the tent was counted: its share of a level, the top-ups a day, the kill share",
-            tentBasis.includes(`a camp tent top-up each session (${shownEta.tentPercent}% of a level, ${shownEta.topUpsPerDay.toFixed(1)} a day, kills ${Math.round(shownEta.killShare * 100)}% of your XP)`),
+            "the basis says how the tent was counted: every hour of play, its share of a level, the kill share",
+            tentBasis.includes(`a camp tent top-up every hour of play (${shownEta.tentPercent}% of a level, kills ${Math.round(shownEta.killShare * 100)}% of your XP)`),
             true,
           );
           await shoot(app, "tent");

@@ -26,7 +26,7 @@ pub struct EtaRow {
 /// the dates use and `own_hours_per_day` the character's own over its last 14 days. The rest echoes what the
 /// buff switches assumed: shares are fractions of the levels the pace was fitted to, `food_points` is the XP food's
 /// boost in percent (None while no line has recorded it) and `tent_percent` the share of a level the tent tops the
-/// rested pool up to, `top_ups_per_day` how many of those the dates assume (0 while the tent is off).
+/// rested pool up to.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LevelingEta {
@@ -40,9 +40,7 @@ pub struct LevelingEta {
     rested_share: f64,
     food_uptime: f64,
     food_points: Option<f64>,
-    sessions_per_day: f64,
     tent_percent: f64,
-    top_ups_per_day: f64,
 }
 
 /// What one level's lines held of the buffs: rested bonus XP, seconds the XP food was on, Boosted Rest gains,
@@ -228,9 +226,7 @@ pub async fn leveling_eta(
                 rested_share: plan.figures.rested_share,
                 food_uptime: plan.figures.food_uptime,
                 food_points: plan.figures.food_points,
-                sessions_per_day: plan.figures.sessions_per_day,
                 tent_percent: TENT_POOL_SHARE * 100.0,
-                top_ups_per_day: plan.top_ups_per_day,
             })
         })
     })
