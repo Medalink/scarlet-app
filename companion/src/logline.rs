@@ -40,12 +40,26 @@ impl Clock {
             self.offset_ms = (hours * 3_600_000.0).round() as i64;
             self.offset = offset.to_string();
         }
-        let h: i64 = hour.parse().ok()?;
-        let m: i64 = minute.parse().ok()?;
-        let s: i64 = second.parse().ok()?;
-        let ms: i64 = milli.parse().ok()?;
+        let h = digits(hour).or_else(|| hour.parse().ok())?;
+        let m = digits(minute).or_else(|| minute.parse().ok())?;
+        let s = digits(second).or_else(|| second.parse().ok())?;
+        let ms = digits(milli).or_else(|| milli.parse().ok())?;
         Some(self.day_ms + ((h * 60 + m) * 60 + s) * 1000 + ms - self.offset_ms)
     }
+}
+
+fn digits(s: &str) -> Option<i64> {
+    let mut v = 0i64;
+    let mut seen = false;
+    for b in s.as_bytes() {
+        let d = b.checked_sub(b'0')?;
+        if d > 9 {
+            return None;
+        }
+        v = v.checked_mul(10)?.checked_add(i64::from(d))?;
+        seen = true;
+    }
+    seen.then_some(v)
 }
 
 /// Splits a log line after its time stamp at the commas outside quotes and brackets, dropping the quotes around
