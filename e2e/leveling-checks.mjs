@@ -5,7 +5,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { launch } from "./cdp.mjs";
 import { GEAR, writeGear } from "./gear-scenario.mjs";
-import { LEVELER, NEED, TRIVIAL_RANGE, amountOf, levelerSessions, writeLeveler } from "./leveling-scenario.mjs";
+import { CAMP_SECONDS, FOOD_POINTS, LEVELER, NEED, TRIVIAL_RANGE, amountOf, levelerSessions, writeLeveler } from "./leveling-scenario.mjs";
 
 export function levelingChecks({ booted, open, selectCharacter, expectEqual, mismatch, exportSite, site, listenUploads, forgetIdentity }) {
   async function withLeveler(ctx, run, { folder = "leveler", server = null, credential = null } = {}) {
@@ -33,7 +33,8 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
     return d.getFullYear() === new Date().getFullYear() ? text : `${text} ${d.getFullYear()}`;
   };
 
-  const tuning = (rest = {}) => ({ window: "all", hoursPerDay: null, spendRested: false, dropAfk: false, ...rest });
+  const tuning = (rest = {}) => ({ window: "all", hoursPerDay: null, spendRested: false, campTent: false, xpFood: false, dropAfk: false, ...rest });
+  const levelXp = (l) => (l.xk || 0) + (l.xd || 0) + (l.xq || 0) + (l.xe || 0) + (l.xo || 0);
 
   const grouped = (n) => Math.round(n).toLocaleString("en-US");
   const hoursText = (secs) => {
@@ -82,6 +83,8 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
       async run(ctx) {
         await withLeveler(ctx, async (app, invoke) => {
           const overview = await invoke("overview", { ch: LEVELER.name });
+          const levelFacts = (n) => lv.levels.find((l) => l.level === n);
+          const lv = await invoke("leveling", { ch: LEVELER.name });
           const base = await invoke("leveling_eta", { ch: LEVELER.name, tuning: tuning() });
           expectEqual("every level from the next to the cap", base.targets.map((t) => t.level), Array.from({ length: 42 }, (_, i) => 19 + i));
           const shown = overview.eta.targets.map((t) => base.targets.find((b) => b.level === t.level));
@@ -111,10 +114,42 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
           const want4 = Math.floor(Date.now() / 1000 + (last.secs / (4 * 3600)) * 86400);
           if (Math.abs(last.date - want4) > 120) throw mismatch("level 60's date is the seconds of play spread over 4 hours a day", want4, last.date);
 
+          const fitted = [11, 12, 13, 14, 15, 16, 17].map((n) => overview.ov.levels[n]);
+          const fittedXp = fitted.reduce((s, l) => s + levelXp(l), 0);
+          const fittedKills = fitted.reduce((s, l) => s + (l.xk || 0), 0);
+          const fittedPlayed = fitted.reduce((s, l) => s + l.p, 0);
           const rested = await eta({ spendRested: true });
-          const saved = base.targets.map((t, i) => Math.round(t.secs - rested.targets[i].secs));
-          const want = Math.round((800 * 3600) / base.xpH);
-          expectEqual("spending 800 rested XP saves the time those XP take at the pace, on every target", saved.map((s) => Math.abs(s - want) <= 1), saved.map(() => true));
+          const restedShare = 93 / fittedXp;
+          if (Math.abs(rested.restedShare - restedShare) > 1e-9) throw mismatch("the rested share echoed: the bonus recorded on the fitted levels over their XP", restedShare, rested.restedShare);
+          const wantRested = base.targets.map((t) => Math.round((t.secs - (800 * 3600) / base.xpH) / (1 - restedShare)));
+          expectEqual(
+            "spending 800 rested XP saves the time those XP take at the pace, and the pace is netted of the rested bonus it already holds, on every target",
+            rested.targets.map((t, i) => Math.abs(t.secs - wantRested[i]) <= 2),
+            rested.targets.map(() => true),
+          );
+          expectEqual("the rested share echoed is the history's whatever the switches", base.restedShare, rested.restedShare);
+          expectEqual("the rested switch shortens the next level", rested.targets[0].secs < base.targets[0].secs, true);
+
+          const faster = (what, a, b) => expectEqual(what, a.targets.map((t, i) => t.secs < b.targets[i].secs), a.targets.map(() => true));
+          const tent = await eta({ campTent: true });
+          faster("a camp tent top-up each session is faster on every target", tent, base);
+          expectEqual(
+            "the tent echoes: 5% of a level, the sessions a day, top-ups a day at most one a played hour, the kill share",
+            [tent.tentPercent, Math.abs(tent.sessionsPerDay - 0.5) <= 0.01, Math.abs(tent.topUpsPerDay - Math.min(tent.sessionsPerDay, tent.hoursPerDay)) <= 1e-9, Math.abs(tent.killShare - fittedKills / fittedXp) <= 1e-9],
+            [5, true, true, true],
+          );
+          faster("a tent on top of spent rested XP is faster than spent rested XP alone", await eta({ spendRested: true, campTent: true }), rested);
+
+          const food = await eta({ xpFood: true });
+          faster("keeping the XP food up is faster on every target", food, base);
+          const foodSecs = [16, 17].reduce((s, n) => s + levelFacts(n).foodSecs, 0);
+          expectEqual(
+            "the food echoes: its recorded boost, its uptime over the fitted levels",
+            [food.foodPoints, Math.abs(food.foodUptime - foodSecs / fittedPlayed) <= 1e-9],
+            [FOOD_POINTS, true],
+          );
+          const wantFoodRate = base.xpH * (1 + (FOOD_POINTS / 100) * food.killShare * (1 - food.foodUptime));
+          if (Math.abs(food.xpH - wantFoodRate) > 0.01) throw mismatch("XP an hour with the food kept up: the pace times the kill share of the boost over the time it was off", wantFoodRate, food.xpH);
 
           const afk = await eta({ dropAfk: true });
           if (!(afk.xpH > base.xpH)) throw mismatch("a faster pace once the AFK minutes are not counted as played time", `> ${base.xpH}`, afk.xpH);
@@ -164,6 +199,11 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
           expectEqual("corpse seconds: 30 on level 13", only("corpse", { 13: 30 }), []);
           expectEqual("rested XP: 60 on level 11, 33 on level 17", only("restedXp", { 11: 60, 17: 33 }), []);
           expectEqual("hearthstone uses: two on level 11 (the spell cast is not one), one on level 16", only("hearths", { 11: 2, 16: 1 }), []);
+          expectEqual("XP food seconds: from the first kill of level 16 to the first of level 17, split at the ding", only("foodSecs", { 16: 1160, 17: 40 }), []);
+          expectEqual("camp tent top-ups: one on level 13, one on level 17, and not the Boosted Rest already on at log-in on level 18", only("tentBoosts", { 13: 1, 17: 1 }), []);
+          expectEqual("camp visits: one on level 14, and not the one continued from an earlier log-in on level 16", only("campVisits", { 14: 1 }), []);
+          expectEqual("seconds at camp: those of the visit on level 14", only("campSecs", { 14: CAMP_SECONDS }), []);
+          expectEqual("Well Rested is on after the last session's lines", lv.wellRested, true);
           expectEqual("item level and health at the ding into each level", lv.levels.map((l) => [l.ilvl, l.health]), lv.levels.map((l) => [l.level + 6, 400 + 15 * l.level]));
           expectEqual("quests on level 11: two above, one below, one for a group, one abandoned", [at(11).questsAbove, at(11).questsBelow, at(11).questsGroup, at(11).questsAbandoned], [2, 1, 1, 1]);
           expectEqual("a quest seen again on level 12 is not counted again", [at(12).questsAbove, at(12).questsBelow, at(12).questsGroup, at(12).questsAbandoned], [0, 0, 0, 0]);
@@ -190,7 +230,7 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
           const ready = lv.questsReady;
           expectEqual("quests ready to turn in", [ready.count, ready.xp], [3, 4200]);
           if (Math.abs(ready.t - (Date.now() / 1000 - 86400 + 3)) > 3600) throw mismatch("when the quest count was written", "a day before the run, plus 3 seconds", ready.t);
-          expectEqual("the addon's options as the last login wrote them", lv.options, { bar: true, pace: "hour", ticks: 10, summary: true, danger: false, tooltips: true, applied: 100 });
+          expectEqual("the addon's options as the last login wrote them", lv.options, { bar: true, pace: "hour", ticks: 10, summary: true, danger: false, tooltips: true, remind_food: false, remind_camp: true, camp_when: "near", applied: 100 });
           expectEqual("no options chosen in the app, so none pending", lv.optionsPending, false);
           expectEqual("an unknown character", await invoke("leveling", { ch: "Nobody-Here" }), null);
         });
@@ -251,7 +291,8 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
           expectEqual("the goals are removed", await invoke("ledger_goals", { ch: null }), []);
 
           expectEqual("no options chosen yet", await invoke("leveling_options_get", {}), null);
-          await invoke("leveling_options_set", { opts: { bar: true, pace: "hour", ticks: 10, summary: true, danger: false, tooltips: true } });
+          const asReported = { bar: true, pace: "hour", ticks: 10, summary: true, danger: false, tooltips: true, remind_food: false, remind_camp: true, camp_when: "near" };
+          await invoke("leveling_options_set", { opts: asReported });
           const after = await invoke("leveling", { ch: LEVELER.name });
           expectEqual("options chosen in the app are newer than the last the addon applied", after.optionsPending, true);
           expectEqual("the addon's last report is as it was", after.options.applied, 100);
@@ -263,8 +304,19 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
             return text;
           };
           await optionsText((t) => /^ScarletOptions = \{ v = 1, made = [1-9]\d* \}\s*$/.test(t), "options equal to the addon's last report carry no setting");
-          await invoke("leveling_options_set", { opts: { bar: true, pace: "hour", ticks: 10, summary: true, danger: true, tooltips: true } });
+          await invoke("leveling_options_set", { opts: { ...asReported, danger: true } });
           await optionsText((t) => /^ScarletOptions = \{ v = 1, made = [1-9]\d*, danger = true \}\s*$/.test(t), "only the setting that differs from the addon's last report is carried");
+          await invoke("leveling_options_set", { opts: { ...asReported, danger: true, remind_food: true } });
+          await optionsText((t) => /^ScarletOptions = \{ v = 1, made = [1-9]\d*, danger = true, remindFood = true \}\s*$/.test(t), "the food reminder is carried when it differs from the addon's last report");
+          await invoke("leveling_options_set", { opts: { ...asReported, danger: true, remind_food: true, remind_camp: false } });
+          await optionsText((t) => /^ScarletOptions = \{ v = 1, made = [1-9]\d*, danger = true, remindFood = true, remindCamp = false \}\s*$/.test(t), "the camp reminder is carried as false when the player turned it off");
+          await invoke("leveling_options_set", { opts: { ...asReported, danger: true, remind_food: true, camp_when: "tent" } });
+          await optionsText((t) => /^ScarletOptions = \{ v = 1, made = [1-9]\d*, danger = true, remindFood = true, campWhen = "tent" \}\s*$/.test(t), "when to remind is carried last, and the camp reminder is back to what the addon reported");
+          expectEqual(
+            "a camp reminder choice outside anywhere, near a campfire and a tent is refused",
+            /camp reminder/.test(await refused("leveling_options_set", { opts: { ...asReported, camp_when: "always" } })),
+            true,
+          );
 
           expectEqual("peers with uploading off", await invoke("leveling_peers", { character: LEVELER.name }), { state: "off" });
         });
@@ -279,7 +331,7 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
           await open(app, "character", /When you reach each level/, null, "character/leveling");
           const lv = await invoke("leveling", { ch: LEVELER.name });
           const { ov } = await invoke("overview", { ch: LEVELER.name });
-          const eta = await invoke("leveling_eta", { ch: LEVELER.name, tuning: tuning() });
+          const eta = await invoke("leveling_eta", { ch: LEVELER.name, tuning: tuning({ spendRested: true }) });
           const page = await levelingBody(app);
 
           expectEqual(
@@ -313,14 +365,81 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
           expectEqual("the quests ready to turn in", page.text.includes(`${lv.questsReady.count}`) && page.text.includes(grouped(lv.questsReady.xp)), true);
           const inApp = await invoke("leveling_options_get");
           const shown = lv.optionsPending && inApp ? inApp : lv.options;
-          expectEqual("the switches show the options set in the app while the game has not applied them, else the ones the last login wrote", await app.evaluate(`[...document.querySelectorAll("#body .lv-opt .switch")].map((s) => s.getAttribute("aria-checked"))`), [shown.bar, shown.summary, shown.danger, shown.tooltips].map(String));
+          expectEqual("the switches show the options set in the app while the game has not applied them, else the ones the last login wrote", await app.evaluate(`[...document.querySelectorAll("#body .lv-opt .switch")].map((s) => s.getAttribute("aria-checked"))`), [shown.bar, shown.summary, shown.danger, shown.tooltips, shown.remind_food, shown.remind_camp].map(String));
+          expectEqual(
+            "the in-game section's labels, with the camp reminder's choice shown while that reminder is on",
+            await app.evaluate(`(() => { const rows = [...document.querySelectorAll("#body .lv-opt")]; return rows.slice(-3).map((r) => [(r.querySelector(".lab") ?? r.querySelector(":scope > span")).textContent.trim(), r.hidden]); })()`),
+            [["Remind me when XP food wears off", false], ["Remind me when the camp tent's rested top-up is ready", false], ["Remind me", !shown.remind_camp]],
+          );
+          expectEqual(
+            "the tuner's switches: rested on, tent off, food off, with the food's recorded boost in its label",
+            await app.evaluate(`[...document.querySelectorAll("#body .lv-tune .switch")].map((s) => [s.querySelector(".lab").textContent.trim(), s.getAttribute("aria-checked"), s.hidden])`),
+            [["Spend rested XP first", "true", false], ["Top up at a camp tent each session", "false", false], [`Keep XP food up (+${FOOD_POINTS}% kills)`, "false", false]],
+          );
+          const restedText = await app.evaluate(`(() => { const m = [...document.querySelectorAll("#body .lv .mod")].find((x) => x.querySelector("h2")?.textContent.trim() === "Rested"); return [...m.querySelectorAll("dl.lv-kv > dt")].map((dt) => [dt.textContent.trim(), dt.nextElementSibling.textContent.trim()]); })()`);
+          const restedFact = (label) => restedText.find(([l]) => l === label)?.[1];
+          const foodFor = lv.levels.reduce((s, l) => s + l.foodSecs, 0);
+          const playedFor = lv.levels.reduce((s, l) => s + (ov.levels[l.level]?.p || 0), 0);
+          expectEqual(
+            "the Rested section: Well Rested, the food's share of play, the tent top-ups, the camp visits and the time at camp",
+            [restedFact("Well Rested now"), restedFact("XP food on while levelling"), restedFact("Camp tent top-ups"), restedFact("Camp visits"), restedFact("Time at camp")],
+            ["Yes", `${Math.round((100 * foodFor) / playedFor)}% of play · ${hoursText(foodFor)}`, "2", "1", hoursText(CAMP_SECONDS)],
+          );
           expectEqual("nothing to tell about gaps: the first levels were before Scarlet", page.text.includes(`Levels 1 to ${ov.firstLevel - 1}`), true);
           await shoot(app, "default");
 
           await app.evaluate(`[...document.querySelectorAll("#body .lv-tune .seg button")].find((b) => /Last 5/i.test(b.textContent)).click()`);
-          const last5 = await invoke("leveling_eta", { ch: LEVELER.name, tuning: tuning({ window: "last5" }) });
+          const last5 = await invoke("leveling_eta", { ch: LEVELER.name, tuning: tuning({ window: "last5", spendRested: true }) });
           await app.until(`[...document.querySelectorAll("#body .lv-forecast tbody tr")].some((r) => r.cells[2]?.textContent.trim() === ${JSON.stringify(hoursText(last5.targets[0].secs))} && r.cells[0].textContent.trim() === "19")`, "the forecast follows the last-5 pace window");
-          expectEqual("a rested switch the owner can flip", await app.evaluate(`!!document.querySelector("#body .lv-tune .switch")`), true);
+
+          const forecastRows = `[...document.querySelectorAll("#body .lv-forecast tr")].filter((r) => r.querySelector("td")).slice(0, 3).map((r) => r.cells[2].textContent.trim())`;
+          const basisNode = `[...document.querySelectorAll("#body .lv .mod")].find((m) => m.querySelector("h2")?.textContent.trim() === "When you reach each level").querySelector(".lv-note")`;
+          const basis = () => app.evaluate(`${basisNode}.textContent`);
+          const tunerSwitch = (i) => `document.querySelectorAll("#body .lv-tune .switch")[${i}]`;
+          const follows = async (what, rest) => {
+            const want = (await invoke("leveling_eta", { ch: LEVELER.name, tuning: tuning({ window: "last5", spendRested: true, ...rest }) })).targets.slice(0, 3).map((t) => hoursText(t.secs));
+            await app.until(`JSON.stringify(${forecastRows}) === ${JSON.stringify(JSON.stringify(want))}`, `the forecast follows ${what}`);
+            return want;
+          };
+          await follows("the last-5 pace window with rested spent", {});
+          expectEqual("the basis names the rested switch only", [(await basis()).includes("rested XP spent first"), (await basis()).includes("camp tent"), (await basis()).includes("XP food")], [true, false, false]);
+
+          const lastTarget = async (rest) => {
+            const targets = (await invoke("leveling_eta", { ch: LEVELER.name, tuning: tuning({ window: "last5", spendRested: true, ...rest }) })).targets;
+            return targets[targets.length - 1].secs;
+          };
+          const basisHas = (text) => app.until(`${basisNode}.textContent.includes(${JSON.stringify(text)})`, `the basis says: ${text}`);
+          await app.evaluate(`${tunerSwitch(1)}.click()`);
+          await basisHas("a camp tent top-up each session");
+          await follows("a camp tent top-up each session", { campTent: true });
+          expectEqual("a tent top-up shortens the time to the cap", (await lastTarget({ campTent: true })) < (await lastTarget({})), true);
+          const tentBasis = await basis();
+          const shownEta = await invoke("leveling_eta", { ch: LEVELER.name, tuning: tuning({ window: "last5", spendRested: true, campTent: true }) });
+          expectEqual(
+            "the basis says how the tent was counted: its share of a level, the top-ups a day, the kill share",
+            tentBasis.includes(`a camp tent top-up each session (${shownEta.tentPercent}% of a level, ${shownEta.topUpsPerDay.toFixed(1)} a day, kills ${Math.round(shownEta.killShare * 100)}% of your XP)`),
+            true,
+          );
+          await shoot(app, "tent");
+
+          await app.evaluate(`${tunerSwitch(2)}.click()`);
+          await basisHas("XP food kept up");
+          await follows("a camp tent and the XP food kept up", { campTent: true, xpFood: true });
+          expectEqual("the food shortens the time to the cap", (await lastTarget({ campTent: true, xpFood: true })) < (await lastTarget({ campTent: true })), true);
+          const foodEta = await invoke("leveling_eta", { ch: LEVELER.name, tuning: tuning({ window: "last5", spendRested: true, campTent: true, xpFood: true }) });
+          expectEqual(
+            "the basis says how the food was counted: its boost and how long it was on",
+            (await basis()).includes(`XP food kept up (+${foodEta.foodPoints}% on kills, on for ${Math.round(foodEta.foodUptime * 100)}% of your play so far)`),
+            true,
+          );
+          expectEqual("the three switches read on", await app.evaluate(`[...document.querySelectorAll("#body .lv-tune .switch")].map((s) => s.getAttribute("aria-checked"))`), ["true", "true", "true"]);
+          await shoot(app, "buffs");
+
+          await app.evaluate(`${tunerSwitch(1)}.click()`);
+          await app.evaluate(`${tunerSwitch(2)}.click()`);
+          await app.until(`!${basisNode}.textContent.includes("camp tent") && !${basisNode}.textContent.includes("XP food")`, "the basis drops the tent and the food");
+          await follows("the buff switches turned off again", {});
+          expectEqual("the basis is back to the rested switch only", [(await basis()).includes("camp tent"), (await basis()).includes("XP food")], [false, false]);
 
           await app.evaluate(`document.querySelector("#body .lv .lv-hit").dispatchEvent(new MouseEvent("mouseover", { bubbles: true, clientX: 300, clientY: 300 }))`);
           expectEqual("hovering a level in the Pace chart shows its tooltip", await app.evaluate(`(() => { const t = document.querySelector(".sc-tip"); return !!t && t.classList.contains("on") && t.textContent.includes("Level"); })()`), true);
@@ -335,8 +454,33 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
             if (chosen?.danger === flipped) break;
             await sleep(100);
           }
-          expectEqual("the full set of options is written with the one switch flipped and no report of the addon's", chosen, { bar: before.bar, pace: before.pace, ticks: before.ticks, summary: before.summary, danger: flipped, tooltips: before.tooltips });
+          const rest = { remind_food: before.remind_food, remind_camp: before.remind_camp, camp_when: before.camp_when };
+          expectEqual("the full set of options is written with the one switch flipped and no report of the addon's", chosen, { bar: before.bar, pace: before.pace, ticks: before.ticks, summary: before.summary, danger: flipped, tooltips: before.tooltips, ...rest });
           await app.until(`document.querySelectorAll("#body .lv-opt .switch")[2]?.getAttribute("aria-checked") === ${JSON.stringify(String(flipped))} && document.querySelector("#body .lv").textContent.includes("Waiting for your next login")`, "the options read again and wait for the next login");
+
+          const chosenWith = async (key, value) => {
+            for (let i = 0; i < 100; i++) {
+              const now = await invoke("leveling_options_get", {});
+              if (now?.[key] === value) return now;
+              await sleep(100);
+            }
+            return invoke("leveling_options_get", {});
+          };
+          const campRow = `[...document.querySelectorAll("#body .lv-opt")].find((r) => r.querySelector(":scope > span")?.textContent.trim() === "Remind me")`;
+          await app.evaluate(`document.querySelectorAll("#body .lv-opt .switch")[4].click()`);
+          expectEqual("the food reminder switch writes remind_food and keeps the rest", await chosenWith("remind_food", !before.remind_food), { bar: before.bar, pace: before.pace, ticks: before.ticks, summary: before.summary, danger: flipped, tooltips: before.tooltips, ...rest, remind_food: !before.remind_food });
+          await app.until(`document.querySelectorAll("#body .lv-opt .switch")[4]?.getAttribute("aria-checked") === ${JSON.stringify(String(!before.remind_food))}`, "the food reminder switch reads as chosen");
+          expectEqual("the choice of when to remind is shown while the camp reminder is on", await app.evaluate(`${campRow}.hidden`), false);
+          await app.evaluate(`[...${campRow}.querySelectorAll("button")].find((b) => b.textContent.trim() === "Near a campfire").click()`);
+          expectEqual("choosing near a campfire writes camp_when", (await chosenWith("camp_when", "near")).camp_when, "near");
+          await app.until(`${campRow}?.querySelector("button[aria-pressed=true]")?.textContent.trim() === "Near a campfire"`, "the choice reads as chosen");
+          await app.evaluate(`[...${campRow}.querySelectorAll("button")].find((b) => b.textContent.trim() === "When I carry a tent").click()`);
+          expectEqual("choosing when I carry a tent writes camp_when", (await chosenWith("camp_when", "tent")).camp_when, "tent");
+          await app.until(`${campRow}?.querySelector("button[aria-pressed=true]")?.textContent.trim() === "When I carry a tent"`, "the tent choice reads as chosen");
+          await shoot(app, "in-game");
+          await app.evaluate(`document.querySelectorAll("#body .lv-opt .switch")[5].click()`);
+          expectEqual("the camp reminder switch writes remind_camp off", (await chosenWith("remind_camp", false)).remind_camp, false);
+          await app.until(`${campRow}?.hidden === true`, "the choice of when to remind hides with the camp reminder off");
         });
       },
     },

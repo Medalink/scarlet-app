@@ -22,6 +22,11 @@ const REDRIDGE = 1433;
  * Levels 13, 14 and 16 hold two AFK stretches of 120 s each (240 s of 1200). Levels 11 to 17 are complete.
  * Each level's kills by their index k: 0 to 2 gray, 3 to 8 green, 9 to 20 yellow, 21 to 26 orange, 27 to 29 red.
  * Every ST line records a trivial range of TRIVIAL_RANGE except the one at the ding to 18, which records none.
+ * The buffs: the XP food (FOOD_POINTS percent) is on from the first kill of level 16 to 1 s after the first kill of
+ * level 17; a Boosted Rest gain marks a camp tent top-up on levels 13 and 17 (level 18 holds one already on at log-in,
+ * which is no top-up); level 14 holds one camp visit of CAMP_SECONDS and level 16 a visit the addon continued from an
+ * earlier log-in; Well Rested is on at the end. Session 3's XO line also reports the food reminder off, the camp
+ * reminder on, and "near" as when to remind.
  */
 export const LEVELER = { name: "Level-Lane", account: "E2ELEVEL", class: "WARRIOR", race: "Human" };
 
@@ -50,6 +55,17 @@ const zoneOf = (level) => ZONES.find((z) => level >= z.from);
 const questInfo = (id, level, group = 0) => ["QI", id, level, 0, 7, 0, group, 0, 0, ""];
 const teleport = (kind) => ["TE", kind, 8690, kind === "i" ? 6948 : "", ELWYNN, 0.4, 0.5, ELWYNN, 0.6, 0.6, 10, 10, "cast"];
 
+/** Spell ids of build 1.60.1.71139 the buff lines record. */
+export const FOOD = 1243969;
+export const BOOSTED_REST = 1229451;
+export const WELL_RESTED = 1225478;
+const CAMPFIRE = 818;
+/** The XP food's boost in percent, as its gain line records it. */
+export const FOOD_POINTS = 5;
+const FOOD_SECONDS_17 = 1200;
+export const CAMP_SECONDS = 120;
+const boostedRest = ["A", 1, BOOSTED_REST, 1, 3600, "", "", ""];
+
 /** Lines at kill `k` of a level, as [seconds after the kill, ...line]. */
 export const EXTRA = {
   11: {
@@ -63,16 +79,29 @@ export const EXTRA = {
     20: [[2, ...teleport("s")]],
   },
   12: { 0: [[2, ...questInfo(1001, 13)]] },
-  13: { 7: [[3, "D"], [33, "U"]] },
-  14: { 9: [[1, "GP", 1, 3]], 19: [[1, "GP", 0, 1]] },
+  13: { 1: [[1, ...boostedRest]], 7: [[3, "D"], [33, "U"]] },
+  14: {
+    2: [[1, "CP", 1, CAMPFIRE, 0]],
+    4: [[1, "CP", 0, CAMP_SECONDS]],
+    9: [[1, "GP", 1, 3]],
+    19: [[1, "GP", 0, 1]],
+  },
   16: {
+    0: [[1, "A", 1, FOOD, 1, 3600, "", "", FOOD_POINTS]],
     3: [[2, ...questInfo(1010, 18)]],
     4: [[2, "MO", 1, 458, 12, 0, ""]],
     5: [[4, "Q", 3, 1010]],
     6: [[12, "MO", 0, 458, 12, 90]],
+    10: [[1, "CP", 1, CAMPFIRE, 1]],
     15: [[2, ...teleport("i")]],
   },
-  17: { 0: [[0, "XR", 33]], 3: [[2, "T", 1, ELWYNN, 0.4, 0.5]], 5: [[12, "T", 0, ELWYNN, 0.5, 0.6, 90]] },
+  17: {
+    0: [[0, "XR", 33], [1, "A", 0, FOOD, FOOD_SECONDS_17]],
+    1: [[1, ...boostedRest]],
+    3: [[2, "T", 1, ELWYNN, 0.4, 0.5]],
+    5: [[12, "T", 0, ELWYNN, 0.5, 0.6, 90]],
+  },
+  18: { 5: [[1, "A", 1, WELL_RESTED, 1, 0, "", "", ""]], 6: [[1, "A", 1, BOOSTED_REST, 1, 3600, "", "s", ""]] },
 };
 
 export const levelerSessions = (now = Math.floor(Date.now() / 1000)) => {
@@ -91,7 +120,7 @@ export const levelerSessions = (now = Math.floor(Date.now() / 1000)) => {
     session.lines.push([2, "GR", "normal", 1]);
     session.lines.push(n === 2 ? [3, "HB", "Stormwind City", "s"] : [3, "HB", "Goldshire", ""]);
     session.lines.push(n === 2 ? [3, "QT", 3, 4200] : [3, "QT", 1, 300]);
-    session.lines.push(n === 2 ? [4, "XO", 1, "hour", 10, 1, 0, 1, 100] : [4, "XO", 1, "quarter", 4, 1, 1, 1, 0]);
+    session.lines.push(n === 2 ? [4, "XO", 1, "hour", 10, 1, 0, 1, 100, 0, 1, "near"] : [4, "XO", 1, "quarter", 4, 1, 1, 1, 0]);
     sessions.push(session);
   };
   const run = (level, from, to, { afk = false } = {}) => {

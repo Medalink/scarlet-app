@@ -100,7 +100,10 @@ function basisText(state) {
   const hours = `${eta.hoursPerDay.toFixed(1)} h a day`;
   const grow = eta.growth > 0 ? `, rising ${(eta.growth * 100).toFixed(1)}% a level` : "";
   const rest = tune.spendRested ? ", rested XP spent first" : "";
-  return `From ${WINDOW_TEXT[tune.window]}: ${num(eta.xpH)} XP an hour at level ${state.level}${grow}, ${hours}${rest}.`;
+  const killPct = Math.round(eta.killShare * 100);
+  const tent = tune.campTent ? `, a camp tent top-up each session (${eta.tentPercent}% of a level, ${eta.topUpsPerDay.toFixed(1)} a day, kills ${killPct}% of your XP)` : "";
+  const food = tune.xpFood && eta.foodPoints != null ? `, XP food kept up (+${eta.foodPoints}% on kills, on for ${Math.round(eta.foodUptime * 100)}% of your play so far)` : "";
+  return `From ${WINDOW_TEXT[tune.window]}: ${num(eta.xpH)} XP an hour at level ${state.level}${grow}, ${hours}${rest}${tent}${food}.`;
 }
 
 function readout(state) {
@@ -166,15 +169,32 @@ function tuner(state, ctx, refresh) {
     else ownLine.append(`Your last 14 days: ${own.toFixed(1)} h a day · `, use);
   };
   state.syncTuner();
-  const rested = makeSwitch("Spend rested XP first", state.tune.spendRested);
-  rested.onclick = () => {
-    state.tune.spendRested = !state.tune.spendRested;
-    setSwitch(rested, state.tune.spendRested);
-    refresh();
+  const buffSwitch = (label, key) => {
+    const sw = makeSwitch(label, state.tune[key]);
+    sw.onclick = () => {
+      state.tune[key] = !state.tune[key];
+      setSwitch(sw, state.tune[key]);
+      refresh();
+    };
+    return sw;
   };
+  const rested = buffSwitch("Spend rested XP first", "spendRested");
+  const tent = buffSwitch("Top up at a camp tent each session", "campTent");
+  const food = buffSwitch("Keep XP food up", "xpFood");
+  const syncFood = () => {
+    const points = state.eta?.foodPoints ?? state.first?.foodPoints ?? null;
+    food.hidden = points == null;
+    food.querySelector(".lab").textContent = `Keep XP food up (+${points ?? 0}% kills)`;
+  };
+  const syncHours = state.syncTuner;
+  state.syncTuner = () => {
+    syncHours();
+    syncFood();
+  };
+  state.syncTuner();
   const hoursRow = row("Hours a day", el("div", "lv-slider"));
   hoursRow.querySelector(".lv-slider").append(slider, hoursLabel);
-  box.append(row("Pace from", windowSeg), hoursRow, ownLine, rested);
+  box.append(row("Pace from", windowSeg), hoursRow, ownLine, rested, tent, food);
   return box;
 }
 
@@ -242,7 +262,7 @@ function goalBox(state, ctx, repaint) {
 export function createForecast(ctx) {
   const { lv, name } = ctx;
   const target = Math.min(lv.cap, Math.max(lv.level + 1, Math.ceil((lv.level + 1) / 10) * 10));
-  const state = (ctx.forecast ??= { eta: ctx.eta, first: ctx.eta, level: lv.level, mode: "dates", all: false, target, date: null, dateText: "", saved: false, tune: { window: "all", hoursPerDay: null, spendRested: false, dropAfk: false } });
+  const state = (ctx.forecast ??= { eta: ctx.eta, first: ctx.eta, level: lv.level, mode: "dates", all: false, target, date: null, dateText: "", saved: false, tune: { window: "all", hoursPerDay: null, spendRested: true, campTent: false, xpFood: false, dropAfk: false } });
   const head = el("section", "week lv-week");
   head.style.setProperty("--n", "5");
   const table = el("div", "lv-forecast");
@@ -275,7 +295,7 @@ export function createForecast(ctx) {
 
   const refresh = async () => {
     const mine = ++state.seq;
-    const tuning = { window: state.tune.window, hoursPerDay: state.tune.hoursPerDay, spendRested: state.tune.spendRested, dropAfk: false };
+    const tuning = { window: state.tune.window, hoursPerDay: state.tune.hoursPerDay, spendRested: state.tune.spendRested, campTent: state.tune.campTent, xpFood: state.tune.xpFood, dropAfk: false };
     const answer = await invoke("leveling_eta", { ch: name, tuning }).catch(() => null);
     if (mine !== state.seq) return;
     state.eta = answer;

@@ -3310,11 +3310,11 @@ const CHECKS = [
           if (!fs.existsSync(file) || !test(read(file))) throw mismatch(what, "written", fs.existsSync(file) ? read(file) : "missing");
         };
         expectEqual("nothing set yet", await invoke("leveling_options_get", {}), null);
-        const first = { bar: true, pace: "hour", ticks: 4, summary: false, danger: true, tooltips: true };
+        const first = { bar: true, pace: "hour", ticks: 4, summary: false, danger: true, tooltips: true, remind_food: false, remind_camp: true, camp_when: "near" };
         await invoke("leveling_options_set", { opts: first });
         await waitFor(optionsLua, (t) => /made = [1-9]\d*,/.test(t), "Options.lua with the options");
         const made = Number(/made = (\d+)/.exec(read(optionsLua))[1]);
-        expectMatch("the options in Options.lua", read(optionsLua), /^ScarletOptions = \{ v = 1, made = \d+,\s*xpbar = \{ enabled = true, pace = "hour", ticks = 4 \},\s*summary = false, danger = true, tooltips = true \}\s*$/);
+        expectMatch("the options in Options.lua", read(optionsLua), /^ScarletOptions = \{ v = 1, made = \d+,\s*xpbar = \{ enabled = true, pace = "hour", ticks = 4 \},\s*summary = false, danger = true, tooltips = true, remindFood = false, remindCamp = true, campWhen = "near" \}\s*$/);
         expectEqual("options.json: the set", JSON.parse(read(optionsJson)).set, first);
         expectEqual("leveling_options_get", await invoke("leveling_options_get", {}), first);
         await invoke("leveling_options_set", { opts: { ...first, summary: true } });
@@ -3323,6 +3323,10 @@ const CHECKS = [
         if (!(again > made)) throw mismatch("a later made stamp for a later change", `> ${made}`, again);
         const refused = await app.evaluate(`(async () => { try { await (await import("/bridge.js")).invoke("leveling_options_set", { opts: ${js({ ...first, pace: "never" })} }); return "accepted"; } catch (e) { return String(e); } })()`);
         expectMatch("a bad pace is refused", refused, /quarter, hour or session/);
+        const badCamp = await app.evaluate(`(async () => { try { await (await import("/bridge.js")).invoke("leveling_options_set", { opts: ${js({ ...first, camp_when: "always" })} }); return "accepted"; } catch (e) { return String(e); } })()`);
+        expectMatch("a bad camp reminder choice is refused", badCamp, /camp reminder/);
+        const older = await invoke("leveling_options_get", {});
+        expectEqual("a refused set leaves the options as they were", older, { ...first, summary: true });
         expectMatch("the toc lists Options.lua", read(path.join(path.dirname(optionsLua), "ScarletData.toc")), /^Options\.lua$/m);
         expectEqual("exceptions, console errors and failed requests", app.problems, []);
       } finally {

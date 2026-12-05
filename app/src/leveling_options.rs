@@ -38,7 +38,8 @@ pub fn leveling_options_get(app: AppHandle) -> Option<OptionsSet> {
 pub fn leveling_options_set(app: AppHandle, opts: OptionsSet) -> Result<(), String> {
     if !opts.valid() {
         return Err(
-            "The XP bar pace must be quarter, hour or session, and its ticks 0, 4 or 10.".into(),
+            "The XP bar pace must be quarter, hour or session, its ticks 0, 4 or 10, and the camp reminder anywhere, near a campfire or when you carry a tent."
+                .into(),
         );
     }
     let now = SystemTime::now()

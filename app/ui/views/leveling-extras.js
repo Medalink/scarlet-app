@@ -6,9 +6,10 @@ import { peerRows } from "./leveling-forecast.js";
 import { playTime } from "./overview.js";
 
 const KIND = { zone: "Zone", dungeon: "Dungeon", gathering: "Gathering" };
-const FALLBACK_OPTIONS = { bar: true, pace: "hour", ticks: 10, summary: true, danger: false, tooltips: true };
+const FALLBACK_OPTIONS = { bar: true, pace: "hour", ticks: 10, summary: true, danger: false, tooltips: true, remind_food: false, remind_camp: false, camp_when: "gone" };
 const PACE = [["quarter", "15 min"], ["hour", "Hour"], ["session", "Session"]];
 const TICKS = [["0", "None"], ["4", "4"], ["10", "10"]];
+const CAMP_WHEN = [["gone", "Anywhere"], ["near", "Near a campfire"], ["tent", "When I carry a tent"]];
 
 /** "Your next hour": the three places the planner would send this character. */
 export function nextHourModule(ctx) {
@@ -95,7 +96,7 @@ export function unseenModule(ctx, cls) {
   return box;
 }
 
-const pick = (o) => ({ bar: o.bar, pace: o.pace, ticks: o.ticks, summary: o.summary, danger: o.danger, tooltips: o.tooltips });
+const pick = (o) => ({ bar: o.bar, pace: o.pace, ticks: o.ticks, summary: o.summary, danger: o.danger, tooltips: o.tooltips, remind_food: o.remind_food ?? false, remind_camp: o.remind_camp ?? false, camp_when: o.camp_when || "gone" });
 
 /** "In game": the addon's experience-bar options, changed here and applied at the next login. */
 export function optionsModule(ctx, cls, reload) {
@@ -105,43 +106,62 @@ export function optionsModule(ctx, cls, reload) {
   box.append(note(ctx.lv.optionsPending ? "Waiting for your next login: the game applies these then." : "Applies at your next /reload or login."));
   const status = el("p", "status err");
   status.hidden = true;
-  const set = async (change, revert) => {
-    const opts = { ...shown, ...change };
+  const current = { ...shown };
+  const set = async (key, value, revert) => {
+    const was = current[key];
+    current[key] = value;
     status.hidden = true;
     try {
-      await invoke("leveling_options_set", { opts });
+      await invoke("leveling_options_set", { opts: { ...current } });
       await reload();
     } catch (e) {
+      current[key] = was;
       revert();
       status.textContent = String(e);
       status.hidden = false;
     }
   };
-  const flag = (label, key) => {
+  const flag = (label, key, onchange) => {
     const row = el("div", "lv-opt");
     const sw = makeSwitch(label, shown[key]);
     sw.onclick = () => {
-      const was = shown[key];
+      const was = current[key];
       setSwitch(sw, !was);
-      set({ [key]: !was }, () => setSwitch(sw, was));
+      onchange?.(!was);
+      set(key, !was, () => {
+        setSwitch(sw, was);
+        onchange?.(was);
+      });
     };
     row.append(sw);
     return row;
   };
   const choice = (label, key, list, value) => {
     const row = el("div", "lv-opt");
-    let current = String(value);
-    const group = seg(list, current, (k) => {
-      const was = current;
-      current = k;
-      set({ [key]: key === "ticks" ? Number(k) : k }, () => {
-        current = was;
+    const group = seg(list, String(value), (k) => {
+      const was = String(current[key]);
+      set(key, key === "ticks" ? Number(k) : k, () => {
         [...group.children].forEach((b, i) => b.setAttribute("aria-pressed", String(list[i][0] === was)));
       });
     });
     row.append(elText("span", "", label), group);
     return row;
   };
-  box.append(flag("Experience bar", "bar"), choice("Bar pace", "pace", PACE, shown.pace), choice("Bar ticks", "ticks", TICKS, shown.ticks), flag("Level summary at inns and logout", "summary"), flag("Danger warnings for your level", "danger"), flag("Kill lines on mob tooltips", "tooltips"), status);
+  const campWhen = choice("Remind me", "camp_when", CAMP_WHEN, shown.camp_when);
+  campWhen.hidden = !shown.remind_camp;
+  box.append(
+    flag("Experience bar", "bar"),
+    choice("Bar pace", "pace", PACE, shown.pace),
+    choice("Bar ticks", "ticks", TICKS, shown.ticks),
+    flag("Level summary at inns and logout", "summary"),
+    flag("Danger warnings for your level", "danger"),
+    flag("Kill lines on mob tooltips", "tooltips"),
+    flag("Remind me when XP food wears off", "remind_food"),
+    flag("Remind me when the camp tent's rested top-up is ready", "remind_camp", (on) => {
+      campWhen.hidden = !on;
+    }),
+    campWhen,
+    status,
+  );
   return box;
 }

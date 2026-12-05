@@ -4,11 +4,11 @@
 
 use crate::commands::{blocking, chosen_char, overview_of, with_store};
 use crate::feats::registered_session;
-use crate::leveling_eta::afk_by_level;
+use crate::leveling_eta::{afk_by_level, buffs_of};
 use crate::leveling_options;
 use crate::store::{Row, Store};
 use scarlet::events::Deaths;
-use scarlet::options_lua::OptionsSet;
+use scarlet::options_lua::{CAMP_WHEN, OptionsSet};
 use scarlet::overview::{FALLBACK_CAP, xp_to_reach};
 use serde::Serialize;
 use serde_json::Value;
@@ -36,6 +36,9 @@ pub struct AddonOptions {
     summary: bool,
     danger: bool,
     tooltips: bool,
+    remind_food: bool,
+    remind_camp: bool,
+    camp_when: String,
     applied: i64,
 }
 
@@ -72,6 +75,12 @@ pub struct LevelFacts {
     afk: i64,
     corpse: i64,
     rested_xp: i64,
+    /// Seconds the Well Fed XP Boost (spell 1243969) was on while the level was played.
+    food_secs: i64,
+    /// Camp Tent top-ups: Boosted Rest (spell 1229451) gains on the level.
+    tent_boosts: i64,
+    camp_visits: i64,
+    camp_secs: i64,
     solo: i64,
     group: i64,
     solo_xp: i64,
@@ -112,6 +121,7 @@ pub struct Leveling {
     quests_ready: Option<QuestsReady>,
     options: Option<AddonOptions>,
     options_pending: bool,
+    well_rested: bool,
     recent: Recent,
     levels: Vec<LevelFacts>,
     zones: Vec<ZoneLevel>,
@@ -150,6 +160,15 @@ fn text(fields: &[String], at: usize) -> String {
     fields.get(at).cloned().unwrap_or_default()
 }
 
+fn camp_when(fields: &[String], at: usize) -> String {
+    let value = text(fields, at);
+    if CAMP_WHEN.contains(&value.as_str()) {
+        value
+    } else {
+        CAMP_WHEN[0].to_string()
+    }
+}
+
 /// The leveling options the addon last reported on any character (the newest `XO` line), as a setting the app could
 /// write; None before any was recorded.
 pub fn reported_options(st: &Store) -> Option<OptionsSet> {
@@ -166,6 +185,9 @@ pub fn reported_options(st: &Store) -> Option<OptionsSet> {
         summary: flag(f, 3),
         danger: flag(f, 4),
         tooltips: flag(f, 5),
+        remind_food: flag(f, 7),
+        remind_camp: flag(f, 8),
+        camp_when: camp_when(f, 9),
     })
 }
 
@@ -500,6 +522,9 @@ impl<'a> Scan<'a> {
                     summary: flag(f, 3),
                     danger: flag(f, 4),
                     tooltips: flag(f, 5),
+                    remind_food: flag(f, 7),
+                    remind_camp: flag(f, 8),
+                    camp_when: camp_when(f, 9),
                     applied: num(f, 6).unwrap_or(0),
                 });
             }
@@ -640,6 +665,7 @@ fn leveling_of(st: &Store, ch: u32, made: i64) -> Leveling {
     let rows = rows_of(st, ch);
     let npcs = npc_levels(&rows);
     let afk = afk_by_level(rows.iter().copied());
+    let buffs = buffs_of(rows.iter().copied());
     let mut scan = Scan::new(&npcs);
     for r in &rows {
         scan.row(r);
@@ -662,6 +688,12 @@ fn leveling_of(st: &Store, ch: u32, made: i64) -> Leveling {
                 f.mount = s.mount.round() as i64;
                 f.flight = s.flight.round() as i64;
                 f.corpse = s.corpse.round() as i64;
+            }
+            if let Some(b) = u32::try_from(level).ok().and_then(|l| buffs.levels.get(&l)) {
+                f.food_secs = b.food_secs;
+                f.tent_boosts = b.tent_boosts;
+                f.camp_visits = b.camp_visits;
+                f.camp_secs = b.camp_secs;
             }
             f.trivial_range = scan.trivial_ranges.get(&level).copied();
             let mut fight = [0.0; BANDS];
@@ -688,6 +720,7 @@ fn leveling_of(st: &Store, ch: u32, made: i64) -> Leveling {
         hearth: scan.hearth.take(),
         quests_ready: scan.ready.take().filter(|_| !at_cap),
         options_pending: made > applied,
+        well_rested: buffs.well_rested,
         options: scan.options.take(),
         recent: Recent {
             xp15: recent_xp(&scan.xp_marks, scan.played_ms, 15),

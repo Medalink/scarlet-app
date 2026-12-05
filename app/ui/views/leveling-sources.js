@@ -150,7 +150,12 @@ export function restedModule(ctx) {
   const all = sum(Object.values(ov.levels || {}), (l) => levelXpTotal(l));
   const decade = lv.level < 10 ? 1 : Math.floor(lv.level / 10) * 10;
   const hearths = sum(facts.filter((f) => f.level >= decade), (f) => f.hearths);
-  if (!r && !earned) {
+  const foodSecs = sum(facts, (f) => f.foodSecs);
+  const played = sum(facts, (f) => ov.levels?.[f.level]?.p || 0);
+  const tents = sum(facts, (f) => f.tentBoosts);
+  const visits = sum(facts, (f) => f.campVisits);
+  const campSecs = sum(facts, (f) => f.campSecs);
+  if (!r && !earned && !foodSecs && !tents && !visits) {
     box.append(plainLine("No rested experience is recorded yet."));
     return box;
   }
@@ -169,6 +174,11 @@ export function restedModule(ctx) {
       [lv.level < 10 ? "Hearthstone uses" : `Hearthstone uses at ${decade}+`, facts.length ? num(hearths) : ""],
       ["Bonus earned", earned ? `${num(earned)} XP` : ""],
       ["Share of all XP", earned && all ? `${percent(earned, all)}%` : ""],
+      ["Well Rested now", facts.length ? (lv.wellRested ? "Yes" : "No") : ""],
+      ["XP food on while levelling", foodSecs && played ? `${percent(foodSecs, played)}% of play · ${hoursText(foodSecs)}` : ""],
+      ["Camp tent top-ups", tents ? num(tents) : ""],
+      ["Camp visits", visits ? num(visits) : ""],
+      ["Time at camp", campSecs ? hoursText(campSecs) : ""],
     ]),
   );
   return box;

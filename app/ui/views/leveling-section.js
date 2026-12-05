@@ -26,7 +26,7 @@ async function loadLocal(name) {
   const [lv, overview, eta, goals, chosen, plan] = await Promise.all([
     invoke("leveling", { ch: name }).catch(() => null),
     invoke("overview", { ch: name }).catch(() => null),
-    invoke("leveling_eta", { ch: name, tuning: { window: "all", hoursPerDay: null, spendRested: false, dropAfk: false } }).catch(() => null),
+    invoke("leveling_eta", { ch: name, tuning: { window: "all", hoursPerDay: null, spendRested: true, campTent: false, xpFood: false, dropAfk: false } }).catch(() => null),
     invoke("goals", { ch: name }).catch(() => null),
     invoke("leveling_options_get").catch(() => null),
     invoke("plan_view", { ch: name, goal: "xp" }).catch(() => null),

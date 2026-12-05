@@ -1737,13 +1737,53 @@ pub struct EtaTuning {
     pub spend_rested: bool,
     /// Takes the AFK seconds out of each level's played time before the pace is fitted.
     pub drop_afk: bool,
+    /// Counts one Camp Tent top-up per play session, raising the rested pool to `TENT_POOL_SHARE` of the level.
+    pub camp_tent: bool,
+    /// Counts the XP food's kill boost for the share of play the history lacked it.
+    pub xp_food: bool,
 }
 
-/// What the estimate reads beyond the overview: AFK seconds by level and the rested XP on hand.
+/// The share of a level's XP a Camp Tent top-up raises the rested pool to: spell 1307230, effect 2 base, build
+/// 1.60.1.71139.
+pub const TENT_POOL_SHARE: f64 = 0.05;
+
+/// The shortest stretch of play between two Camp Tent top-ups: spell 1229487 allows its benefit once per hour, build
+/// 1.60.1.71139.
+pub const TENT_ONCE_PER_SECS: f64 = 3600.0;
+const MAX_REST_SHARE: f64 = 0.9;
+const MAX_TOP_UPS: usize = 100_000;
+
+/// What one level's lines held of the buffs: rested bonus XP (`XR`) and seconds the Well Fed XP Boost (spell
+/// 1243969) was on.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LevelBuffs {
+    pub rested: i64,
+    pub food_secs: i64,
+}
+
+/// What the estimate reads beyond the overview: AFK seconds by level, the rested XP on hand, what each level's
+/// lines held of the buffs, and the boost the newest Well Fed XP Boost line recorded as its first effect.
 #[derive(Clone, Debug, Default)]
 pub struct EtaExtras {
     pub afk: BTreeMap<u32, i64>,
     pub rested: i64,
+    pub buffs: BTreeMap<u32, LevelBuffs>,
+    pub food_points: Option<f64>,
+}
+
+/// What the levels the pace was fitted to say about the buffs, for the estimate and for the tab to echo.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EtaFigures {
+    /// Kill XP as a share of all XP.
+    pub kill_share: f64,
+    /// Rested bonus XP as a share of all XP.
+    pub rested_share: f64,
+    /// Share of played time the XP food was on.
+    pub food_uptime: f64,
+    /// The XP food's boost in percent; None while no line has recorded it.
+    pub food_points: Option<f64>,
+    /// Play sessions a day over the history's window, or one when the window holds none.
+    pub sessions_per_day: f64,
 }
 
 /// Why there is no estimate.
@@ -1776,6 +1816,9 @@ pub struct EtaPlan {
     pub day_secs: f64,
     pub own_day_secs: f64,
     pub levels_used: usize,
+    pub figures: EtaFigures,
+    /// Camp Tent top-ups a day the dates assume; 0 while the tent is off.
+    pub top_ups_per_day: f64,
 }
 
 /// The estimate of `level_eta` under `tuning`; with the default tuning and no extras it is that estimate.
@@ -1813,17 +1856,49 @@ pub fn plan_eta(
     let covered = ((now - oldest) as f64 / 86_400.0).clamp(1.0, DAY_WINDOW as f64);
     let own = day_played as f64 / covered;
     let rate = tuning.hours_per_day.map_or(own, |h| h * 3600.0);
+    let sessions = rows.iter().filter(|r| r.t >= day_start).count() as f64;
+    let per_day = if sessions > 0.0 {
+        sessions / covered
+    } else {
+        1.0
+    };
+    let figures = pace.figures(levels, extras, per_day);
 
-    let rested = if tuning.spend_rested {
-        extras.rested.max(0) as f64 / pace.rate(level)
+    let keep = if tuning.spend_rested || tuning.camp_tent {
+        1.0 - figures.rested_share
+    } else {
+        1.0
+    };
+    let food = match figures.food_points {
+        Some(points) if tuning.xp_food => {
+            1.0 + points.max(0.0) / 100.0 * figures.kill_share * (1.0 - figures.food_uptime)
+        }
+        _ => 1.0,
+    };
+    let session = (tuning.camp_tent && rate > 0.0 && figures.kill_share > 0.0)
+        .then(|| (rate / figures.sessions_per_day).max(TENT_ONCE_PER_SECS));
+    let held = if tuning.spend_rested {
+        extras.rested.max(0) as f64
     } else {
         0.0
     };
+    let mut climb = Climb {
+        pace: &pace,
+        keep,
+        food,
+        kill: figures.kill_share,
+        session,
+        clock: 0.0,
+        next: 0.0,
+        pool: held,
+    };
+
+    let rested = held / climb.rate(level);
     let mut targets = Vec::new();
-    let mut secs = (xp_max - xp).max(0) as f64 / pace.rate(level);
+    let mut secs = climb.segment(level, (xp_max - xp).max(0) as f64);
     for target in level + 1..=cap {
         if target > level + 1 {
-            secs += NEED[(target - 2) as usize] as f64 / pace.rate(target - 1);
+            secs += climb.segment(target - 1, NEED[(target - 2) as usize] as f64);
         }
         let secs = if tuning.spend_rested {
             (secs - rested).max(0.0)
@@ -1840,12 +1915,63 @@ pub fn plan_eta(
     }
     Ok(EtaPlan {
         targets,
-        xp_h: pace.rate(level) * 3600.0,
+        xp_h: climb.rate(level) * 3600.0,
         slope: pace.slope,
         day_secs: rate,
         own_day_secs: own,
         levels_used: pace.points,
+        figures,
+        top_ups_per_day: session.map_or(0.0, |s| rate / s),
     })
+}
+
+struct Climb<'a> {
+    pace: &'a Pace,
+    keep: f64,
+    food: f64,
+    kill: f64,
+    session: Option<f64>,
+    clock: f64,
+    next: f64,
+    pool: f64,
+}
+
+impl Climb<'_> {
+    fn rate(&self, n: i64) -> f64 {
+        self.pace.rate(n) * self.keep * self.food
+    }
+
+    fn segment(&mut self, n: i64, remaining: f64) -> f64 {
+        let rate = self.rate(n);
+        let Some(session) = self.session else {
+            return remaining / rate;
+        };
+        let top_up = TENT_POOL_SHARE * NEED[(n - 1) as usize] as f64;
+        let spend = self.kill * rate;
+        let (mut left, mut at) = (remaining, self.clock);
+        for _ in 0..MAX_TOP_UPS {
+            let top = self.next * session;
+            if top >= at + left / rate {
+                break;
+            }
+            let run = (top - at).max(0.0);
+            left -= rate * run;
+            self.pool = (self.pool - spend * run).max(0.0);
+            at = at.max(top);
+            let added = (top_up - self.pool).max(0.0);
+            self.pool += added;
+            left -= added;
+            self.next += 1.0;
+            if left <= 0.0 {
+                break;
+            }
+        }
+        let end = at + left.max(0.0) / rate;
+        self.pool = (self.pool - spend * (end - at)).max(0.0);
+        let spent = end - self.clock;
+        self.clock = end;
+        spent
+    }
 }
 
 /// XP per played second as a function of level: `exp(a + b * n)`.
@@ -1853,6 +1979,7 @@ struct Pace {
     a: f64,
     slope: f64,
     points: usize,
+    levels: Vec<u32>,
 }
 
 impl Pace {
@@ -1920,7 +2047,44 @@ impl Pace {
             a: (scaled / w).ln(),
             slope,
             points: pts.len(),
+            levels: pts.iter().map(|q| q.0 as u32).collect(),
         })
+    }
+
+    fn figures(
+        &self,
+        levels: &BTreeMap<u32, LevelTotal>,
+        extras: &EtaExtras,
+        sessions_per_day: f64,
+    ) -> EtaFigures {
+        let (mut all, mut kills, mut played) = (0i64, 0i64, 0i64);
+        let (mut rested, mut food) = (0i64, 0i64);
+        for n in &self.levels {
+            if let Some(t) = levels.get(n) {
+                let s = &t.share;
+                all += s.xk + s.xd + s.xq + s.xe + s.xo;
+                kills += s.xk;
+                played += s.p;
+            }
+            if let Some(b) = extras.buffs.get(n) {
+                rested += b.rested;
+                food += b.food_secs;
+            }
+        }
+        let share = |part: i64, whole: i64| {
+            if whole > 0 {
+                part as f64 / whole as f64
+            } else {
+                0.0
+            }
+        };
+        EtaFigures {
+            kill_share: share(kills, all).clamp(0.0, 1.0),
+            rested_share: share(rested, all).clamp(0.0, MAX_REST_SHARE),
+            food_uptime: share(food, played).clamp(0.0, 1.0),
+            food_points: extras.food_points,
+            sessions_per_day,
+        }
     }
 }
 

@@ -12,6 +12,13 @@ pub const PACES: [&str; 3] = ["quarter", "hour", "session"];
 /// The tick counts of the addon's XP bar.
 pub const TICKS: [i64; 3] = [0, 4, 10];
 
+/// When the camp reminder shows: anywhere, only near a campfire, or only with a tent in the bags.
+pub const CAMP_WHEN: [&str; 3] = ["gone", "near", "tent"];
+
+fn camp_when_default() -> String {
+    CAMP_WHEN[0].to_string()
+}
+
 /// The addon settings the app can set.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct OptionsSet {
@@ -21,6 +28,12 @@ pub struct OptionsSet {
     pub summary: bool,
     pub danger: bool,
     pub tooltips: bool,
+    #[serde(default)]
+    pub remind_food: bool,
+    #[serde(default)]
+    pub remind_camp: bool,
+    #[serde(default = "camp_when_default")]
+    pub camp_when: String,
 }
 
 /// One addon setting the app can set, named as `options.json` lists it.
@@ -33,23 +46,31 @@ pub enum OptionField {
     Summary,
     Danger,
     Tooltips,
+    RemindFood,
+    RemindCamp,
+    CampWhen,
 }
 
 impl OptionField {
-    pub const ALL: [OptionField; 6] = [
+    pub const ALL: [OptionField; 9] = [
         OptionField::Bar,
         OptionField::Pace,
         OptionField::Ticks,
         OptionField::Summary,
         OptionField::Danger,
         OptionField::Tooltips,
+        OptionField::RemindFood,
+        OptionField::RemindCamp,
+        OptionField::CampWhen,
     ];
 }
 
 impl OptionsSet {
     /// Whether the addon would accept every value.
     pub fn valid(&self) -> bool {
-        PACES.contains(&self.pace.as_str()) && TICKS.contains(&self.ticks)
+        PACES.contains(&self.pace.as_str())
+            && TICKS.contains(&self.ticks)
+            && CAMP_WHEN.contains(&self.camp_when.as_str())
     }
 
     /// The settings whose values differ from `other`.
@@ -63,6 +84,9 @@ impl OptionsSet {
                 OptionField::Summary => self.summary != other.summary,
                 OptionField::Danger => self.danger != other.danger,
                 OptionField::Tooltips => self.tooltips != other.tooltips,
+                OptionField::RemindFood => self.remind_food != other.remind_food,
+                OptionField::RemindCamp => self.remind_camp != other.remind_camp,
+                OptionField::CampWhen => self.camp_when != other.camp_when,
             })
             .collect()
     }
@@ -116,10 +140,15 @@ pub fn options_lua(file: Option<&OptionsFile>) -> String {
         (OptionField::Summary, "summary", s.summary),
         (OptionField::Danger, "danger", s.danger),
         (OptionField::Tooltips, "tooltips", s.tooltips),
+        (OptionField::RemindFood, "remindFood", s.remind_food),
+        (OptionField::RemindCamp, "remindCamp", s.remind_camp),
     ] {
         if carries(field) {
             parts.push(format!("{name} = {on}"));
         }
+    }
+    if carries(OptionField::CampWhen) {
+        parts.push(format!("campWhen = \"{}\"", s.camp_when));
     }
     format!("ScarletOptions = {{ {} }}\n", parts.join(", "))
 }

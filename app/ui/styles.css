@@ -2481,6 +2481,7 @@ a.dg-step:hover { color: var(--fg); text-decoration: underline; }
 .lv-tune { display: grid; gap: 16px; margin-top: 16px; }
 .lv-tune-row { display: grid; gap: 8px; }
 .lv-tune-label { font-size: 14px; color: var(--muted); }
+.lv-tune .switch[hidden] { display: none; }
 .lv-slider { display: flex; align-items: center; gap: 12px; }
 .lv-slider input { flex: 1; min-width: 0; padding: 0; accent-color: var(--accent); }
 .lv-hours { min-width: 60px; text-align: right; font-size: 16px; color: var(--fg); }
@@ -2520,6 +2521,7 @@ a.dg-step:hover { color: var(--fg); text-decoration: underline; }
 .lv-pick .linkbtn { align-self: flex-start; margin-top: 6px; }
 .lv-opt { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 16px; }
 .lv-opt > span { color: var(--text); }
+.lv-opt[hidden] { display: none; }
 .lv-gaps { list-style: none; margin: 16px 0 0; padding: 0; }
 .lv-gaps li { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 16px; }
 .lv-gaps li > span { color: var(--fg); }
