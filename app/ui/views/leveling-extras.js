@@ -156,7 +156,7 @@ export function optionsModule(ctx, cls, reload) {
     flag("Level summary at inns and logout", "summary"),
     flag("Danger warnings for your level", "danger"),
     flag("Kill lines on mob tooltips", "tooltips"),
-    flag("Remind me when XP food wears off", "remind_food"),
+    flag("Remind me when I have no XP food buff", "remind_food"),
     flag("Remind me when the camp tent's rested top-up is ready", "remind_camp", (on) => {
       campWhen.hidden = !on;
     }),
