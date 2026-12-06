@@ -2487,11 +2487,13 @@ a.dg-step:hover { color: var(--fg); text-decoration: underline; }
 .lv-save.lv-up { color: var(--up); }
 .lv-save.lv-dn { color: var(--dn); }
 .lv-slider { display: flex; align-items: center; gap: 12px; }
-.lv-slider input { flex: 1; min-width: 0; padding: 0; accent-color: var(--accent); }
-.lv-hours { display: flex; align-items: center; gap: 6px; font-size: 16px; font-weight: 700; color: var(--fg); }
-.lv-hours-field { width: 72px; text-align: right; font-size: 16px; font-weight: 700; appearance: textfield; }
+.lv-slider input[type="range"] { flex: 1; min-width: 0; padding: 0; accent-color: var(--accent); }
+.lv-hours { display: flex; align-items: baseline; gap: 4px; padding: 6px 12px; background: var(--panel); border: 1px solid var(--line2); border-radius: 3px; font-size: 16px; font-weight: 700; color: var(--fg); cursor: text; }
+.lv-hours:focus-within { border-color: var(--soft); }
+.lv-hours-field:focus-visible { outline: none; }
+.lv-hours:has([aria-invalid="true"]) { border-color: var(--dn); }
+.lv-hours-field { width: 5ch; padding: 0; border: 0; background: none; text-align: right; font-size: 16px; font-weight: 700; appearance: textfield; }
 .lv-hours-field::-webkit-inner-spin-button, .lv-hours-field::-webkit-outer-spin-button { appearance: none; margin: 0; }
-.lv-hours-field[aria-invalid="true"] { border-color: var(--dn); }
 .lv-own { font-size: 14px; color: var(--muted); }
 .lv-goal { display: grid; gap: 12px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
 .lv-goal-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 16px; }
