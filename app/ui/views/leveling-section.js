@@ -2,7 +2,7 @@
 
 import { el, invoke, wireTips } from "../lib.js";
 import { featsFor } from "./feats.js";
-import { createForecast, capStrip } from "./leveling-forecast.js";
+import { createForecast, capStrip, savedTuning } from "./leveling-forecast.js";
 import { paceModule } from "./leveling-pace.js";
 import { levelsModule, zonesModule } from "./leveling-history.js";
 import { sourcesModule, timeModule, restedModule } from "./leveling-sources.js";
@@ -26,7 +26,7 @@ async function loadLocal(name) {
   const [lv, overview, eta, goals, chosen, plan] = await Promise.all([
     invoke("leveling", { ch: name }).catch(() => null),
     invoke("overview", { ch: name }).catch(() => null),
-    invoke("leveling_eta", { ch: name, tuning: { window: "all", hoursPerDay: null, spendRested: true, campTent: false, xpFood: false, dropAfk: false } }).catch(() => null),
+    invoke("leveling_eta", { ch: name, tuning: savedTuning() }).catch(() => null),
     invoke("goals", { ch: name }).catch(() => null),
     invoke("leveling_options_get").catch(() => null),
     invoke("plan_view", { ch: name, goal: "xp" }).catch(() => null),

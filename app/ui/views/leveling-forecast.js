@@ -13,9 +13,26 @@ const WINDOWS = [
 ];
 const WINDOW_TEXT = { last5: "your last 5 levels", days14: "your last 14 days", all: "all your levels", best: "your best runs" };
 const BUFFS = ["spendRested", "campTent", "xpFood"];
+const BUFFS_KEY = "scarlet.levelingBuffs";
 const MIN_SAVING = 60;
 const MIN_HOURS = 1;
 const MAX_HOURS = 24;
+
+/** The estimate's starting tuning, with the buff switches the player last set. */
+export function savedTuning() {
+  const tune = { window: "all", hoursPerDay: null, spendRested: true, campTent: false, xpFood: false, dropAfk: false };
+  try {
+    const saved = JSON.parse(localStorage.getItem(BUFFS_KEY) || "{}");
+    for (const key of BUFFS) if (typeof saved?.[key] === "boolean") tune[key] = saved[key];
+  } catch {}
+  return tune;
+}
+
+const saveBuffs = (tune) => {
+  try {
+    localStorage.setItem(BUFFS_KEY, JSON.stringify(Object.fromEntries(BUFFS.map((key) => [key, tune[key]]))));
+  } catch {}
+};
 
 export const levelXp = (l) => XP_FIELDS.reduce((a, k) => a + (l?.[k] || 0), 0);
 
@@ -240,6 +257,7 @@ function tuner(state, ctx, refresh) {
     };
     sw.onclick = () => {
       state.tune[key] = !state.tune[key];
+      saveBuffs(state.tune);
       setSwitch(sw, state.tune[key]);
       refresh();
     };
@@ -333,7 +351,7 @@ function goalBox(state, ctx, repaint) {
 export function createForecast(ctx) {
   const { lv, name } = ctx;
   const target = Math.min(lv.cap, Math.max(lv.level + 1, Math.ceil((lv.level + 1) / 10) * 10));
-  const state = (ctx.forecast ??= { eta: ctx.eta, first: ctx.eta, level: lv.level, mode: "dates", all: false, target, date: null, dateText: "", saved: false, tune: { window: "all", hoursPerDay: null, spendRested: true, campTent: false, xpFood: false, dropAfk: false } });
+  const state = (ctx.forecast ??= { eta: ctx.eta, first: ctx.eta, level: lv.level, mode: "dates", all: false, target, date: null, dateText: "", saved: false, tune: savedTuning() });
   const head = el("section", "week lv-week");
   head.style.setProperty("--n", "5");
   const table = el("div", "lv-forecast");

@@ -370,7 +370,7 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
           expectEqual(
             "the in-game section's labels, with the camp reminder's choice shown while that reminder is on",
             await app.evaluate(`(() => { const rows = [...document.querySelectorAll("#body .lv-opt")]; return rows.slice(-3).map((r) => [(r.querySelector(".lab") ?? r.querySelector(":scope > span")).textContent.trim(), r.hidden]); })()`),
-            [["Remind me when XP food wears off", false], ["Remind me when the camp tent's rested top-up is ready", false], ["Remind me", !shown.remind_camp]],
+            [["Remind me when I have no XP food buff", false], ["Remind me when the camp tent's rested top-up is ready", false], ["Remind me", !shown.remind_camp]],
           );
           expectEqual(
             "the tuner's switches: rested on, tent off, food off, with the food's recorded boost in its label",
@@ -468,6 +468,16 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
           );
           expectEqual("the three switches read on", await app.evaluate(`[...document.querySelectorAll("#body .lv-tune .switch")].map((s) => s.getAttribute("aria-checked"))`), ["true", "true", "true"]);
           await shoot(app, "buffs");
+
+          await app.evaluate(`location.reload()`);
+          await app.until(`document.querySelector("#char")?.options.length > 0`, "the app is back after a reload");
+          await selectCharacter(app, LEVELER.name);
+          await open(app, "character", /When you reach each level/, null, "character/leveling");
+          expectEqual("the buff switches stay on after the app reloads", await app.evaluate(`[...document.querySelectorAll("#body .lv-tune .switch")].map((s) => s.getAttribute("aria-checked"))`), ["true", "true", "true"]);
+          await basisHas("a camp tent top-up every hour of play");
+          await basisHas("XP food kept up");
+          await app.evaluate(`[...document.querySelectorAll("#body .lv-tune .seg button")].find((b) => /Last 5/i.test(b.textContent)).click()`);
+          await follows("the reloaded switches on the last-5 pace window", { campTent: true, xpFood: true });
 
           await app.evaluate(`${tunerSwitch(1)}.click()`);
           await app.evaluate(`${tunerSwitch(2)}.click()`);
