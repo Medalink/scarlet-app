@@ -14,6 +14,8 @@ const WINDOWS = [
 const WINDOW_TEXT = { last5: "your last 5 levels", days14: "your last 14 days", all: "all your levels", best: "your best runs" };
 const BUFFS = ["spendRested", "campTent", "xpFood"];
 const MIN_SAVING = 60;
+const MIN_HOURS = 1;
+const MAX_HOURS = 24;
 
 export const levelXp = (l) => XP_FIELDS.reduce((a, k) => a + (l?.[k] || 0), 0);
 
@@ -153,18 +155,56 @@ function tuner(state, ctx, refresh) {
   });
   const slider = el("input");
   slider.type = "range";
-  slider.min = "0.5";
-  slider.max = "8";
+  slider.min = String(MIN_HOURS);
+  slider.max = String(MAX_HOURS);
   slider.step = "0.25";
   slider.setAttribute("aria-label", "Hours a day");
-  const hoursLabel = elText("b", "lv-hours", "");
-  const hoursFigure = (v) => `${v.toFixed(2).replace(/0$/, "")} h`;
+  const field = el("input", "lv-hours-field");
+  field.type = "number";
+  field.min = String(MIN_HOURS);
+  field.max = String(MAX_HOURS);
+  field.step = "any";
+  field.inputMode = "decimal";
+  field.setAttribute("aria-label", "Hours a day");
+  const hoursBox = el("label", "lv-hours");
+  hoursBox.append(field, " h");
+  const hoursFigure = (v) => String(Math.round(v * 100) / 100);
+  const shownHours = () => state.tune.hoursPerDay ?? state.eta?.hoursPerDay ?? state.eta?.ownHoursPerDay ?? state.first?.ownHoursPerDay ?? 2;
+  const showHours = () => {
+    if (document.activeElement !== field) field.value = hoursFigure(shownHours());
+  };
   let wait = 0;
-  slider.oninput = () => {
-    hoursLabel.textContent = hoursFigure(Number(slider.value));
-    state.tune.hoursPerDay = Number(slider.value);
+  const setHours = (v) => {
+    state.tune.hoursPerDay = v;
     clearTimeout(wait);
     wait = setTimeout(refresh, 150);
+  };
+  slider.oninput = () => {
+    field.value = hoursFigure(Number(slider.value));
+    setHours(Number(slider.value));
+  };
+  field.oninput = () => {
+    const v = Number(field.value);
+    const ok = field.value.trim() !== "" && v >= MIN_HOURS && v <= MAX_HOURS;
+    field.setAttribute("aria-invalid", String(!ok));
+    if (!ok) return;
+    slider.value = String(v);
+    setHours(v);
+  };
+  field.onchange = () => {
+    field.removeAttribute("aria-invalid");
+    const typed = Number(field.value);
+    if (field.value.trim() === "" || Number.isNaN(typed)) {
+      field.value = hoursFigure(shownHours());
+      return;
+    }
+    const v = Math.min(MAX_HOURS, Math.max(MIN_HOURS, typed));
+    field.value = hoursFigure(v);
+    slider.value = String(v);
+    if (v !== state.tune.hoursPerDay) setHours(v);
+  };
+  field.onkeydown = (e) => {
+    if (e.key === "Enter") field.blur();
   };
   const use = elText("button", "linkbtn", "use it");
   use.type = "button";
@@ -175,14 +215,8 @@ function tuner(state, ctx, refresh) {
   const ownLine = el("p", "lv-own");
   state.syncTuner = () => {
     const own = state.eta?.ownHoursPerDay ?? state.first?.ownHoursPerDay ?? null;
-    if (state.tune.hoursPerDay == null) {
-      const average = state.eta?.hoursPerDay ?? own;
-      slider.value = String(Math.min(8, Math.max(0.5, average ?? 2)));
-      hoursLabel.textContent = hoursFigure(average ?? Number(slider.value));
-    } else {
-      slider.value = String(state.tune.hoursPerDay);
-      hoursLabel.textContent = hoursFigure(Number(slider.value));
-    }
+    slider.value = String(Math.min(MAX_HOURS, Math.max(MIN_HOURS, shownHours())));
+    showHours();
     ownLine.replaceChildren();
     if (own == null) ownLine.append("No recent days to average.");
     else ownLine.append(`Your last 14 days: ${own.toFixed(1)} h a day · `, use);
@@ -230,7 +264,7 @@ function tuner(state, ctx, refresh) {
   };
   state.syncTuner();
   const hoursRow = row("Hours a day", el("div", "lv-slider"));
-  hoursRow.querySelector(".lv-slider").append(slider, hoursLabel);
+  hoursRow.querySelector(".lv-slider").append(slider, hoursBox);
   box.append(row("Pace from", windowSeg), hoursRow, ownLine, rested, tent, food);
   return box;
 }

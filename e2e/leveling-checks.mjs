@@ -475,6 +475,19 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
           await follows("the buff switches turned off again", {});
           expectEqual("the basis is back to the rested switch only", [(await basis()).includes("camp tent"), (await basis()).includes("XP food")], [false, false]);
 
+          const hoursField = `document.querySelector("#body .lv-hours-field")`;
+          const hoursSlider = `document.querySelector("#body .lv-slider input[type=range]")`;
+          expectEqual("the hours slider runs from 1 to 24", await app.evaluate(`[${hoursSlider}.min, ${hoursSlider}.max]`), ["1", "24"]);
+          await app.evaluate(`(() => { const f = ${hoursField}; f.focus(); f.value = "13.5"; f.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+          await basisHas("13.5 h a day");
+          expectEqual("typing 13.5 hours moves the slider", await app.evaluate(`${hoursSlider}.value`), "13.5");
+          await shoot(app, "hours");
+          await app.evaluate(`(() => { const f = ${hoursField}; f.value = "40"; f.dispatchEvent(new Event("input", { bubbles: true })); f.dispatchEvent(new Event("change", { bubbles: true })); f.blur(); })()`);
+          await basisHas("24.0 h a day");
+          expectEqual("hours past 24 settle at 24 in the field and the slider", await app.evaluate(`[${hoursField}.value, ${hoursSlider}.value]`), ["24", "24"]);
+          await app.evaluate(`[...document.querySelectorAll("#body .lv-own .linkbtn")].find((b) => b.textContent.trim() === "use it").click()`);
+          await app.until(`!${basisNode}.textContent.includes("24.0 h a day")`, "use it returns to the character's own hours");
+
           await app.evaluate(`document.querySelector("#body .lv .lv-hit").dispatchEvent(new MouseEvent("mouseover", { bubbles: true, clientX: 300, clientY: 300 }))`);
           expectEqual("hovering a level in the Pace chart shows its tooltip", await app.evaluate(`(() => { const t = document.querySelector(".sc-tip"); return !!t && t.classList.contains("on") && t.textContent.includes("Level"); })()`), true);
 
