@@ -8,7 +8,11 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use tauri::AppHandle;
 
-const FOOD_SPELL: &str = "1243969";
+const FOOD_AURAS: &[&str] = &[
+    "1248406", "1248421", "1248422", "1248420", "1249519", "1249520", "1249521", "1249926",
+    "1249927", "1249523", "1248688", "1249907", "1319310", "1243969",
+];
+const WELL_FED_XP_PERCENT: f64 = 5.0;
 const BOOSTED_REST_SPELL: &str = "1229451";
 const WELL_RESTED_SPELL: &str = "1225478";
 
@@ -25,8 +29,8 @@ pub struct EtaRow {
 /// An estimate. `growth` is the pace's rise per level as a fraction (0.05 is 5% a level); `hours_per_day` is what
 /// the dates use and `own_hours_per_day` the character's own over its last 14 days. The rest echoes what the
 /// buff switches assumed: shares are fractions of the levels the pace was fitted to, `food_points` is the XP food's
-/// boost in percent (None while no line has recorded it) and `tent_percent` the share of a level the tent tops the
-/// rested pool up to.
+/// kill XP boost in percent (the client's fixed 5, None before a Well Fed aura gain) and `tent_percent` the share
+/// of a level the tent tops the rested pool up to.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LevelingEta {
@@ -54,8 +58,8 @@ pub struct LevelBuff {
     pub camp_secs: i64,
 }
 
-/// The buffs of one character's lines: by level, the XP food's boost from its newest gain line that carried one,
-/// and whether Well Rested is on after the last line.
+/// The buffs of one character's lines: by level, and whether Well Fed is on after the last line. `food_points` is
+/// the XP food's kill XP boost in percent (the client's fixed 5), `Some` once a Well Fed aura gain was recorded.
 #[derive(Default)]
 pub struct Buffs {
     pub levels: BTreeMap<u32, LevelBuff>,
@@ -75,6 +79,7 @@ pub fn buffs_of<'a>(rows: impl IntoIterator<Item = &'a Row>) -> Buffs {
     let mut food_ms: BTreeMap<u32, i64> = BTreeMap::new();
     let mut level = 0u32;
     let mut food: Option<i64> = None;
+    let mut food_spell: Option<&'static str> = None;
     let mut last = 0i64;
     for r in rows {
         let f = |i: usize| r.fields.get(i).map_or("", String::as_str);
@@ -97,14 +102,22 @@ pub fn buffs_of<'a>(rows: impl IntoIterator<Item = &'a Row>) -> Buffs {
             }
             "A" => {
                 let gained = f(0) == "1";
-                match (f(1), gained) {
-                    (FOOD_SPELL, true) => {
-                        food.get_or_insert(r.ms);
-                        if let Some(points) = f(6).parse::<f64>().ok().filter(|p| p.is_finite()) {
-                            out.food_points = Some(points);
+                let food_spell_of_line = FOOD_AURAS.iter().find(|id| **id == f(1)).copied();
+                match (food_spell_of_line, gained) {
+                    (Some(id), true) => {
+                        if food.is_none() {
+                            food = Some(r.ms);
+                            food_spell = Some(id);
                         }
+                        out.food_points = Some(WELL_FED_XP_PERCENT);
                     }
-                    (FOOD_SPELL, false) => add_span(&mut food_ms, level, food.take(), r.ms),
+                    (Some(id), false) if food_spell == Some(id) => {
+                        add_span(&mut food_ms, level, food.take(), r.ms);
+                        food_spell = None;
+                    }
+                    _ => {}
+                }
+                match (f(1), gained) {
                     (BOOSTED_REST_SPELL, true) if f(5) != "s" && level > 0 => {
                         out.levels.entry(level).or_default().tent_boosts += 1;
                     }

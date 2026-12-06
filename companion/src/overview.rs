@@ -1757,8 +1757,8 @@ pub const TENT_COOLDOWN_SECS: f64 = 3600.0;
 const MAX_REST_SHARE: f64 = 0.9;
 const MAX_TOP_UPS: usize = 100_000;
 
-/// What one level's lines held of the buffs: rested bonus XP (`XR`) and seconds the Well Fed XP Boost (spell
-/// 1243969) was on.
+/// What one level's lines held of the buffs: rested bonus XP (`XR`) and seconds a Well Fed aura (the 13 XP-food
+/// auras of scarlet's `docs/FORMAT.md`, `A` row, plus Well Fed XP Boost 1243969) was on.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LevelBuffs {
     pub rested: i64,
@@ -1766,7 +1766,8 @@ pub struct LevelBuffs {
 }
 
 /// What the estimate reads beyond the overview: AFK seconds by level, the rested XP on hand, what each level's
-/// lines held of the buffs, and the boost the newest Well Fed XP Boost line recorded as its first effect.
+/// lines held of the buffs, and the XP food's kill XP boost in percent (the client's fixed 5), `Some` once a Well
+/// Fed aura gain was recorded.
 #[derive(Clone, Debug, Default)]
 pub struct EtaExtras {
     pub afk: BTreeMap<u32, i64>,
@@ -1784,7 +1785,7 @@ pub struct EtaFigures {
     pub rested_share: f64,
     /// Share of played time the XP food was on.
     pub food_uptime: f64,
-    /// The XP food's boost in percent; None while no line has recorded it.
+    /// The XP food's kill XP boost in percent (the client's fixed 5); None while no Well Fed aura gain was recorded.
     pub food_points: Option<f64>,
 }
 

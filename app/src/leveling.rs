@@ -75,7 +75,7 @@ pub struct LevelFacts {
     afk: i64,
     corpse: i64,
     rested_xp: i64,
-    /// Seconds the Well Fed XP Boost (spell 1243969) was on while the level was played.
+    /// Seconds a Well Fed aura (the XP food's aura set, `docs/FORMAT.md` `A` row) was on while the level was played.
     food_secs: i64,
     /// Camp Tent top-ups: Boosted Rest (spell 1229451) gains on the level.
     tent_boosts: i64,
