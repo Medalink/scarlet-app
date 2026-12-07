@@ -91,7 +91,7 @@ export async function launch({ exe, home, reducedMotion = false, env = {} }) {
         .then((targets) => targets.find((t) => t.type === "page") ?? null, () => null);
       if (!page) await pause(25);
     }
-    if (!page) throw startFailed(`the app showed no page to attach to within ${ATTACH_MS / 1000} s (launcher exit code ${exitCode})`);
+    if (!page) throw startFailed(`the app showed no page to attach to within ${ATTACH_MS / 1000} s (launcher exit code ${exitCode})${stderr ? `: ${stderr.trim()}` : ""}`);
     socket = new WebSocket(page.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => {
       const late = setTimeout(() => reject(startFailed(`the DevTools socket did not open within ${ANSWER_MS / 1000} s`)), ANSWER_MS);

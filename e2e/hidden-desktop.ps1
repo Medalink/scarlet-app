@@ -6,6 +6,8 @@
 #
 # Prints `pid <n>` once the program runs, waits for it and exits with its exit code. The program and everything it
 # starts sit in a job that ends with this script, and the script ends them when the process named by -Parent is gone.
+# The program's stdout and stderr are captured in a temp file; when it exits with a non-zero code, that output is
+# printed to this script's stderr, so a panic message reaches the caller.
 # Exit 3: a window of the program was found on the desktop in use, and the program was stopped at once.
 param(
     [Parameter(Mandatory)][int] $Parent,
@@ -20,6 +22,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.IO;
 using System.Text;
 
 public static class HiddenDesktop
@@ -33,6 +36,8 @@ public static class HiddenDesktop
     const uint WAIT_TIMEOUT = 0x102;
     const uint RESUME_FAILED = 0xFFFFFFFF;
     const uint SYNCHRONIZE = 0x100000;
+    const uint STARTF_USESTDHANDLES = 0x100;
+    const uint HANDLE_FLAG_INHERIT = 0x1;
     public const int WINDOW_ON_DESKTOP_IN_USE = 3;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -84,6 +89,7 @@ public static class HiddenDesktop
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
     [DllImport("kernel32.dll")] static extern bool TerminateJobObject(IntPtr job, uint exitCode);
     [DllImport("kernel32.dll", SetLastError = true)] static extern uint ResumeThread(IntPtr thread);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);
     [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr process, uint exitCode);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
     [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
@@ -134,8 +140,20 @@ public static class HiddenDesktop
         var startup = new STARTUPINFO();
         startup.cb = Marshal.SizeOf(typeof(STARTUPINFO));
         startup.lpDesktop = "WinSta0\\" + name;
+        string logPath = Path.Combine(Path.GetTempPath(), "scarlet-e2e-" + Process.GetCurrentProcess().Id + ".log");
+        var log = new FileStream(logPath, FileMode.Create, FileAccess.Write, FileShare.Read | FileShare.Write | FileShare.Delete);
+        bool referenced = false;
+        try
+        {
+            log.SafeFileHandle.DangerousAddRef(ref referenced);
+            SetHandleInformation(log.SafeFileHandle.DangerousGetHandle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+            startup.dwFlags = (int)STARTF_USESTDHANDLES;
+            startup.hStdOutput = log.SafeFileHandle.DangerousGetHandle();
+            startup.hStdError = log.SafeFileHandle.DangerousGetHandle();
+        }
+        catch { log.Dispose(); throw; }
         PROCESS_INFORMATION started;
-        if (!CreateProcessW(null, new StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero, false, CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, IntPtr.Zero, null, ref startup, out started)) throw new Win32Exception(Marshal.GetLastWin32Error(), "the program did not start");
+        if (!CreateProcessW(null, new StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero, true, CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, IntPtr.Zero, null, ref startup, out started)) throw new Win32Exception(Marshal.GetLastWin32Error(), "the program did not start");
         if (!AssignProcessToJobObject(job, started.hProcess))
         {
             int error = Marshal.GetLastWin32Error();
@@ -171,6 +189,24 @@ public static class HiddenDesktop
         if (watched != IntPtr.Zero) CloseHandle(watched);
         CloseHandle(job);
         CloseDesktop(desktop);
+        if (result != 0)
+        {
+            try
+            {
+                log.Flush();
+                string captured = File.ReadAllText(logPath).TrimEnd();
+                if (captured.Length > 0)
+                {
+                    Console.Error.WriteLine("--- output of the program that exited " + result + " ---");
+                    Console.Error.WriteLine(captured);
+                    Console.Error.Flush();
+                }
+            }
+            catch { }
+            File.Delete(logPath);
+        }
+        if (referenced) log.SafeFileHandle.DangerousRelease();
+        log.Dispose();
         return result;
     }
 }
