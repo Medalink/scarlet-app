@@ -46,7 +46,27 @@ const ownEnvironment = (home, port, reducedMotion) => {
  * ended after 10 s and the launcher was killed. The launcher ends the app when this process is gone. An error thrown
  * while starting carries the launcher's exit code as `launcherExit`.
  */
-export async function launch({ exe, home, reducedMotion = false, env = {} }) {
+/**
+ * Starts `exe` on a desktop of its own ... An error thrown while starting carries the launcher's exit code as
+ * `launcherExit`. A start where the launcher itself ended with a non-zero exit (an app panic before a page showed,
+ * such as a WebView2 profile the previous instance still holds) is tried once more after a pause, since the previous
+ * instance is gone by then; the error of the second try is thrown with both tries' output.
+ */
+export async function launch(options) {
+  let last = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await pause(2500);
+    try {
+      return await start(options);
+    } catch (error) {
+      last = error;
+      if (error.launcherExit === undefined || error.launcherExit === null || error.launcherExit === 3) throw error;
+    }
+  }
+  throw last;
+}
+
+async function start({ exe, home, reducedMotion = false, env = {} }) {
   const port = await freePort();
   const launcher = spawn("pwsh", ["-NoProfile", "-File", LAUNCHER, "-Parent", String(process.pid), "-Exe", exe], {
     env: { ...ownEnvironment(home, port, reducedMotion), ...env },
