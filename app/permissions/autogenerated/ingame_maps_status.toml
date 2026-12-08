@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ingame-maps-status"
+description = "Enables the ingame_maps_status command without any pre-configured scope."
+commands.allow = ["ingame_maps_status"]
+
+[[permission]]
+identifier = "deny-ingame-maps-status"
+description = "Denies the ingame_maps_status command without any pre-configured scope."
+commands.deny = ["ingame_maps_status"]

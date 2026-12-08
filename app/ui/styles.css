@@ -2384,6 +2384,13 @@ a.dg-step:hover { color: var(--fg); text-decoration: underline; }
 
 .sm { display: flex; flex-direction: column; gap: 4px; }
 .sm-hero .web-top { margin-bottom: 4px; }
+.sm-ingame { margin-top: 12px; }
+.sm-ig-head { flex: 1 1 320px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.sm-ig-title { font-size: 16px; font-weight: 600; color: var(--fg); }
+.sm-ig-sum { font-size: 14px; color: var(--muted); }
+.sm-ig-note { margin-top: 14px; padding: 10px 14px; border: 1px solid var(--line2); border-radius: 3px; background: var(--bg); color: var(--fg); font-size: 14px; }
+.sm-ig-skip { margin-top: 10px; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.sm-ingame .sm-confirm { margin-top: 14px; }
 .sm-rule { border: 0; height: 1px; background: var(--line2); margin: 14px 0 12px; }
 .sm-dl { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .sm-dl[hidden] { display: none; }

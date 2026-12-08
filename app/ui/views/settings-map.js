@@ -22,8 +22,17 @@ const FILTERS = [
 
 let cleanup = [];
 
+const INGAME_PHASE = { checking: "Checking", downloading: "Downloading detail", rendering: "Drawing maps", finishing: "Writing files" };
+
 const sum = (rows, key) => rows.reduce((n, r) => n + r[key], 0);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function ingameSummary(ig) {
+  if (!ig.wow_targets.some((t) => t.writable)) return "No World of Warcraft folder with an AddOns folder is set. Add one in Settings > General.";
+  if (!ig.installed_maps) return "Not installed. Install high-res dark maps with toggleable topology and buildings for the Scarlet addon.";
+  const base = `${plural(ig.installed_maps, "map", "maps")} installed (${ig.layered_maps} with contour and building layers) · ${bytes(ig.bytes_on_disk)}`;
+  return ig.needs_update ? `${base} · Update ready` : base;
+}
 
 function teardown() {
   for (const stop of cleanup.splice(0)) {
@@ -60,7 +69,7 @@ export async function renderMapSettings(body) {
   root.append(top, machine, showcase);
   body.append(root);
 
-  const ui = { inv: null, filter: "all", continent: "", all: false, confirming: false, cancelling: false, error: "", busy: null, seq: 0, artKey: null };
+  const ui = { inv: null, filter: "all", continent: "", all: false, confirming: false, cancelling: false, error: "", busy: null, seq: 0, artKey: null, ig: null, igConfirming: false, igCancelling: false, igRestart: false, igError: "" };
 
   const live = makeSwitch("Download map detail for sharper maps", true);
   live.id = "live-maps";
@@ -119,6 +128,7 @@ export async function renderMapSettings(body) {
       ui.error = String(e);
     }
     draw();
+    await refreshIngame();
     await syncShowcase();
   }
 
@@ -236,6 +246,126 @@ export async function renderMapSettings(body) {
       ui.error = String(e);
       draw();
     }
+  }
+
+  async function refreshIngame() {
+    try {
+      const next = await invoke("ingame_maps_status");
+      if (!root.isConnected) return;
+      ui.ig = next;
+      if (next.state.kind !== "running") ui.igCancelling = false;
+    } catch (e) {
+      if (!root.isConnected) return;
+      ui.igError = String(e);
+    }
+    draw();
+  }
+
+  async function startIngame(force = false) {
+    ui.igError = "";
+    ui.igRestart = false;
+    ui.igCancelling = false;
+    try {
+      await invoke("install_ingame_maps", { force });
+    } catch (e) {
+      ui.igError = String(e);
+    }
+    await refreshIngame();
+  }
+
+  async function removeIngame() {
+    ui.igError = "";
+    ui.igConfirming = false;
+    try {
+      ui.ig = await invoke("remove_ingame_maps");
+      ui.igRestart = false;
+    } catch (e) {
+      ui.igError = String(e);
+    }
+    draw();
+  }
+
+  function ingame() {
+    const ig = ui.ig;
+    const card = el("div", "web-hero sm-hero sm-ingame");
+    card.id = "ingame-maps";
+    const head = el("div", "web-top");
+    const words = el("div", "sm-ig-head");
+    const summary = elText("div", "sm-ig-sum", ig ? ingameSummary(ig) : "Reading the WoW folders…");
+    summary.id = "ingame-summary";
+    words.append(elText("div", "sm-ig-title", "In-game Scarlet maps"), summary);
+    head.append(words);
+    card.append(head);
+    if (!ig) return card;
+
+    const writable = ig.wow_targets.some((t) => t.writable);
+    const busy = ig.state.kind === "running";
+    const actions = el("div", "web-actions");
+    const reinstall = Boolean(ig.installed_maps && !ig.needs_update);
+    const label = !ig.installed_maps ? "Download and install in-game maps" : ig.needs_update ? "Update in-game maps" : "Reinstall";
+    const install = button("btn primary", label, () => startIngame(reinstall));
+    install.id = "ingame-install";
+    install.disabled = !writable || busy;
+    actions.append(install);
+    if (ig.installed_maps) {
+      const open = button("btn", "Open folder", () =>
+        invoke("open_folder", { which: "ingame_maps" }).catch((e) => {
+          ui.igError = String(e);
+          draw();
+        })
+      );
+      open.id = "ingame-open";
+      actions.append(open);
+      if (ui.igConfirming) {
+        const yes = button("btn danger", "Remove maps", removeIngame);
+        yes.id = "ingame-remove-yes";
+        actions.append(yes, button("linkbtn", "Keep", () => ((ui.igConfirming = false), draw())));
+      } else {
+        const remove = button("btn danger", "Remove", () => ((ui.igConfirming = true), draw()));
+        remove.id = "ingame-remove";
+        remove.disabled = busy;
+        actions.append(remove);
+      }
+    }
+    head.append(actions);
+
+    const box = el("div", "sm-dl");
+    box.id = "ingame-box";
+    const line = elText("div", "sm-dl-line", "");
+    const bar = el("div", "sm-bar", "<i></i>");
+    const cancel = button("linkbtn", ui.igCancelling ? "Cancelling…" : "Cancel", () => {
+      ui.igCancelling = true;
+      cancel.disabled = true;
+      cancel.textContent = "Cancelling…";
+      invoke("cancel_ingame_maps").catch(() => {});
+    });
+    cancel.id = "ingame-cancel";
+    cancel.disabled = ui.igCancelling;
+    box.append(line, bar, cancel);
+    ui.igPaint = () => {
+      const s = ui.ig.state;
+      box.hidden = s.kind !== "running";
+      if (box.hidden) return;
+      const share = s.phase === "downloading" ? (s.bytes_total ? s.bytes_done / s.bytes_total : 0) : s.total ? s.done / s.total : 0;
+      const pct = Math.min(100, Math.round(share * 100));
+      const count = s.total ? ` · ${s.done} of ${plural(s.total, "map", "maps")}` : "";
+      line.textContent = `${INGAME_PHASE[s.phase]}${s.current_zone ? ` · ${s.current_zone}` : ""} · ${pct}%${count}`;
+      bar.firstChild.style.width = `${pct}%`;
+    };
+    ui.igPaint();
+    card.append(box);
+
+    if (ui.igConfirming) card.append(elText("div", "sm-confirm", "Delete the in-game maps and their files from the WoW folder? The map detail on this PC stays."));
+    if (ui.igRestart && !busy) {
+      const note = elText("div", "sm-ig-note", "Restart World of Warcraft once to load the new map files.");
+      note.id = "ingame-restart";
+      card.append(note);
+    }
+    for (const t of ig.wow_targets) {
+      if (!t.writable) card.append(elText("div", "sm-ig-skip", `${t.path}: ${t.reason}`));
+    }
+    if (ui.igError) card.append(elText("div", "status err", ui.igError));
+    return card;
   }
 
   function tiles() {
@@ -395,7 +525,7 @@ export async function renderMapSettings(body) {
       top.replaceChildren(...(ui.error ? [elText("div", "status err", ui.error)] : []));
       return;
     }
-    top.replaceChildren(hero());
+    top.replaceChildren(hero(), ingame());
     if (ui.error) top.append(elText("div", "status err", ui.error));
     const path = elText("div", "sm-path", ui.inv.detail_dir);
     path.title = ui.inv.detail_dir;
@@ -463,6 +593,18 @@ export async function renderMapSettings(body) {
     if (p?.error) ui.error = p.error;
     else if (p?.failed > 0) ui.error = `Could not download ${plural(p.failed, "zone", "zones")}.`;
     refresh(false, Boolean(p?.error || p?.failed > 0));
+  });
+  await watch("ingame-maps-progress", (e) => {
+    if (!ui.ig) return;
+    ui.ig.state = e.payload;
+    ui.igPaint?.();
+  });
+  await watch("ingame-maps-changed", (e) => {
+    const p = e.payload;
+    ui.igError = p?.error || (p?.failed > 0 ? `Could not install ${plural(p.failed, "map", "maps")}.` : "");
+    ui.igRestart = Boolean(p?.installed > 0);
+    refreshIngame();
+    refresh(false, Boolean(ui.error));
   });
 
   await refresh(false);

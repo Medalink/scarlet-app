@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-install-ingame-maps"
+description = "Enables the install_ingame_maps command without any pre-configured scope."
+commands.allow = ["install_ingame_maps"]
+
+[[permission]]
+identifier = "deny-install-ingame-maps"
+description = "Denies the install_ingame_maps command without any pre-configured scope."
+commands.deny = ["install_ingame_maps"]

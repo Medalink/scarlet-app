@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remove-ingame-maps"
+description = "Enables the remove_ingame_maps command without any pre-configured scope."
+commands.allow = ["remove_ingame_maps"]
+
+[[permission]]
+identifier = "deny-remove-ingame-maps"
+description = "Denies the remove_ingame_maps command without any pre-configured scope."
+commands.deny = ["remove_ingame_maps"]

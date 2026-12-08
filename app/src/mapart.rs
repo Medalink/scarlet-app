@@ -97,7 +97,7 @@ pub async fn map_detail(app: AppHandle, map: u32) -> tauri::ipc::Response {
     tauri::ipc::Response::new(bytes.unwrap_or_default())
 }
 
-fn detail_paths(app: &AppHandle) -> mapdetail::Paths {
+pub(crate) fn detail_paths(app: &AppHandle) -> mapdetail::Paths {
     let (data, live) = {
         let s = state(app)
             .settings

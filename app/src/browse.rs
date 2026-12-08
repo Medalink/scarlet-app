@@ -245,8 +245,8 @@ pub async fn browse_data(app: AppHandle, purpose: Option<String>) -> Option<Stri
     blocking(move || pick_folder(owner, heading).map(|p| p.display().to_string())).await
 }
 
-/// Shows the data folder (`"data"`), the folder of the settings file (`"settings"`) or the map detail cache
-/// (`"map_detail"`) in Explorer.
+/// Shows the data folder (`"data"`), the folder of the settings file (`"settings"`), the map detail cache
+/// (`"map_detail"`) or the in-game maps of the first WoW folder that has them (`"ingame_maps"`) in Explorer.
 #[tauri::command]
 pub async fn open_folder(app: AppHandle, which: String) -> Result<(), String> {
     let given = match which.as_str() {
@@ -258,6 +258,7 @@ pub async fn open_folder(app: AppHandle, which: String) -> Result<(), String> {
                 .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
             dir
         }
+        "ingame_maps" => crate::ingame_maps::maps_folder(&app)?,
         other => return Err(format!("Scarlet has no folder called {other}.")),
     };
     blocking(move || {

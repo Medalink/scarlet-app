@@ -1883,7 +1883,8 @@ fn data_addon_stale(wow: &Path) -> bool {
         && !data.join(".git").exists()
 }
 
-fn is_link(meta: &fs::Metadata) -> bool {
+/// True for a symbolic link or a junction: a folder this code never writes through.
+pub fn is_link(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -1915,7 +1916,9 @@ fn prepare_data_dir(data: &Path) -> bool {
     }
 }
 
-fn data_toc(addons: &Path) -> String {
+const MAPS_FILE: &str = "Maps.lua";
+
+fn toc_head(addons: &Path) -> String {
     let interface = fs::read_to_string(addons.join("Scarlet").join("Scarlet.toc"))
         .ok()
         .and_then(|t| {
@@ -1928,9 +1931,95 @@ fn data_toc(addons: &Path) -> String {
         .unwrap_or_else(|| FALLBACK_INTERFACE.to_string());
     format!(
         "## Interface: {interface}\n## Title: Scarlet Data\n## Notes: History and item lists the \
-         Scarlet desktop app writes for the Scarlet addon.\n## Author: Medalink\n\n{}\n",
-        DATA_FILES.join("\n")
+         Scarlet desktop app writes for the Scarlet addon.\n## Author: Medalink\n\n"
     )
+}
+
+fn data_toc(addons: &Path) -> String {
+    let mut files: Vec<&str> = DATA_FILES.to_vec();
+    if addons.join(DATA_ADDON).join(MAPS_FILE).is_file() {
+        files.push(MAPS_FILE);
+    }
+    format!("{}{}\n", toc_head(addons), files.join("\n"))
+}
+
+fn toc_lists(text: &str, file: &str) -> bool {
+    text.lines().any(|l| l.trim().eq_ignore_ascii_case(file))
+}
+
+/// The `ScarletData` folder of a WoW folder, made when `create`, for files other than the digest (the in-game
+/// maps). Not an error to be missing when `create` is off. An error says why the folder is not written to: no
+/// `AddOns` folder (never made here), or a link, a file or a checkout in the place of `ScarletData`.
+pub fn maps_data_dir(wow: &Path, create: bool) -> Result<PathBuf, String> {
+    let addons = crate::gamedir::game_dir(wow)
+        .join("Interface")
+        .join("AddOns");
+    if !addons.is_dir() {
+        return Err(format!("{} does not exist", addons.display()));
+    }
+    let data = addons.join(DATA_ADDON);
+    match fs::symlink_metadata(&data) {
+        Ok(meta) if is_link(&meta) || !meta.is_dir() || data.join(".git").exists() => Err(format!(
+            "{} is a link, a file or a checkout; left alone",
+            data.display()
+        )),
+        Ok(_) => Ok(data),
+        Err(_) if create => fs::create_dir_all(&data)
+            .map(|()| data.clone())
+            .map_err(|e| format!("could not create {}: {e}", data.display())),
+        Err(_) => Ok(data),
+    }
+}
+
+/// Makes `Maps.lua`, which must be in the `ScarletData` folder, load with the addon. With every data file there
+/// the TOC is the digest's own (so the next export agrees with it); else a TOC that has files keeps them and gains
+/// `Maps.lua`; with none, a minimal TOC lists only `Maps.lua`.
+pub fn list_maps_in_toc(wow: &Path) -> Result<(), String> {
+    let _one = EXPORT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data = maps_data_dir(wow, false)?;
+    let addons = data.parent().map(Path::to_path_buf).unwrap_or_default();
+    let toc = data.join(format!("{DATA_ADDON}.toc"));
+    let current = fs::read_to_string(&toc).ok();
+    let text = if DATA_FILES.iter().all(|f| data.join(f).is_file()) {
+        data_toc(&addons)
+    } else {
+        match current.as_deref() {
+            Some(t) if toc_lists(t, MAPS_FILE) => t.to_string(),
+            Some(t) => format!("{}\n{MAPS_FILE}\n", t.trim_end()),
+            None => format!("{}{MAPS_FILE}\n", toc_head(&addons)),
+        }
+    };
+    if current.as_deref() == Some(text.as_str()) {
+        return Ok(());
+    }
+    write_atomic(&toc, &text).map_err(|e| format!("could not write {}: {e}", toc.display()))
+}
+
+/// Takes `Maps.lua` out of the TOC, and removes the TOC when that leaves it listing no file.
+pub fn unlist_maps_in_toc(wow: &Path) -> Result<(), String> {
+    let _one = EXPORT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data = maps_data_dir(wow, false)?;
+    let toc = data.join(format!("{DATA_ADDON}.toc"));
+    let Ok(text) = fs::read_to_string(&toc) else {
+        return Ok(());
+    };
+    if !toc_lists(&text, MAPS_FILE) {
+        return Ok(());
+    }
+    let kept: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.trim().eq_ignore_ascii_case(MAPS_FILE))
+        .collect();
+    let lists_files = kept.iter().any(|l| {
+        let l = l.trim();
+        !l.is_empty() && !l.starts_with("##")
+    });
+    if lists_files {
+        write_atomic(&toc, &format!("{}\n", kept.join("\n")))
+            .map_err(|e| format!("could not write {}: {e}", toc.display()))
+    } else {
+        fs::remove_file(&toc).map_err(|e| format!("could not remove {}: {e}", toc.display()))
+    }
 }
 
 fn remove_old_data(scarlet: &Path) {
@@ -1951,7 +2040,8 @@ fn remove_old_data(scarlet: &Path) {
     }
 }
 
-pub(crate) fn write_atomic(dest: &Path, text: &str) -> std::io::Result<()> {
+/// Writes `text` next to `dest` under a `.tmp` name and renames it over `dest`.
+pub fn write_atomic(dest: &Path, text: &str) -> std::io::Result<()> {
     let mut tmp = dest.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);

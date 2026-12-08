@@ -8,7 +8,8 @@
 //! build carries the files of a few maps in the app's `detail` resource folder: one that is the file the
 //! manifest names is answered from there, never downloaded and never copied into the folder, and with no
 //! manifest at all it is answered as it is. Nothing in here makes a request or writes a file while `live_maps`
-//! is off, except what Settings > Map is asked to do: check the manifest now, download zones, or open the folder.
+//! is off, except what Settings > Map is asked to do: check the manifest now, download zones, install the in-game
+//! maps (`ingame_maps`), or open the folder.
 
 use crate::classpage;
 use crate::openmap;
@@ -133,7 +134,7 @@ fn fetch(site: &str, folder: &Path, map: u32, entry: &Entry) -> Option<Vec<u8>> 
     cached(folder, entry).or_else(|| download(site, folder, map, entry))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -477,7 +478,7 @@ impl Paths {
     }
 }
 
-fn dir_bytes(path: &Path) -> u64 {
+pub(crate) fn dir_bytes(path: &Path) -> u64 {
     fs::read_dir(path)
         .into_iter()
         .flatten()
@@ -583,7 +584,7 @@ impl FolderSnap {
     }
 }
 
-fn bundled_sha256(path: &Path) -> Option<(u64, String)> {
+pub(crate) fn bundled_sha256(path: &Path) -> Option<(u64, String)> {
     let meta = fs::metadata(path).ok().filter(|m| m.is_file())?;
     let len = meta.len();
     if len > DETAIL_CAP {
@@ -638,7 +639,7 @@ fn classify(paths: &Paths, snap: &FolderSnap, id: u32, entry: &Entry) -> (ZoneSt
     }
 }
 
-fn zone_name(id: u32) -> String {
+pub(crate) fn zone_name(id: u32) -> String {
     if id == 2521 {
         return "Zephras Isle".into();
     }
@@ -706,6 +707,74 @@ pub fn inventory(paths: &Paths, force_refresh: bool) -> MapDataInventory {
             .map(|(id, e)| zone_row(paths, &snap, *id, e))
             .collect(),
     }
+}
+
+#[derive(Clone)]
+pub(crate) struct Planned {
+    pub sha256: String,
+    pub bytes: u64,
+    pub state: ZoneState,
+}
+
+fn plan_one(paths: &Paths, snap: &FolderSnap, maps: &Manifest, id: u32) -> Option<Planned> {
+    let placed = paths.folder.join(format!("{id}.detail"));
+    if let Some((bytes, sha256)) = bundled_sha256(&placed) {
+        return Some(Planned {
+            sha256,
+            bytes,
+            state: ZoneState::Placed,
+        });
+    }
+    if let Some(entry) = maps.get(&id) {
+        return Some(Planned {
+            sha256: entry.sha256.clone(),
+            bytes: entry.bytes,
+            state: classify(paths, snap, id, entry).0,
+        });
+    }
+    let carried = paths.detail()?.join(format!("{id}.detail"));
+    let (bytes, sha256) = bundled_sha256(&carried)?;
+    Some(Planned {
+        sha256,
+        bytes,
+        state: ZoneState::Bundled,
+    })
+}
+
+pub(crate) fn plan(paths: &Paths, ids: &[u32], online: bool) -> BTreeMap<u32, Planned> {
+    let maps = if online {
+        load(&paths.folder, &classpage::site(), false).0
+    } else {
+        read_cached_manifest(&paths.folder)
+    }
+    .unwrap_or_default();
+    let snap = FolderSnap::read(&paths.folder);
+    ids.iter()
+        .filter_map(|&id| Some((id, plan_one(paths, &snap, &maps, id)?)))
+        .collect()
+}
+
+pub(crate) fn fetch_zone(paths: &Paths, id: u32) -> bool {
+    let site = classpage::site();
+    let Some(maps) = load(&paths.folder, &site, false).0 else {
+        return false;
+    };
+    maps.get(&id)
+        .is_some_and(|entry| fetch(&site, &paths.folder, id, entry).is_some())
+}
+
+pub(crate) fn read_zone(paths: &Paths, id: u32) -> Option<Vec<u8>> {
+    let placed = format!("{id}.detail");
+    let bundled = || read_capped(&paths.detail()?.join(&placed));
+    read_capped(&paths.folder.join(&placed))
+        .or_else(|| {
+            let maps = read_cached_manifest(&paths.folder)?;
+            let entry = maps.get(&id)?;
+            bundled()
+                .filter(|bytes| matches(bytes, entry))
+                .or_else(|| cached(&paths.folder, entry))
+        })
+        .or_else(bundled)
 }
 
 /// Downloads or updates one zone's file, then returns the page's data.
@@ -826,9 +895,12 @@ pub fn run_bulk(
 
 /// Deletes the downloaded files and unfinished downloads; the manifest, hand-placed files and unrelated files stay.
 pub fn clear_cache(paths: &Paths) -> Result<MapDataInventory, String> {
-    if bulk_running() || ACTIVE_DOWNLOADS.load(Ordering::SeqCst) > 0 {
+    if bulk_running()
+        || ACTIVE_DOWNLOADS.load(Ordering::SeqCst) > 0
+        || crate::ingame_maps::is_running()
+    {
         return Err(
-            "A map detail download is running. Cancel or wait for it before clearing the cache."
+            "A map detail download or in-game map install is running. Cancel or wait for it before clearing the cache."
                 .into(),
         );
     }

@@ -8,6 +8,7 @@ mod addons;
 mod agg;
 mod armory;
 mod backup;
+mod blp;
 mod browse;
 mod card_extras;
 mod classpage;
@@ -26,6 +27,7 @@ mod goals_sync;
 mod health;
 mod hotkey;
 mod impact;
+mod ingame_maps;
 mod intel_sync;
 mod items;
 mod journey;
@@ -54,6 +56,7 @@ mod replay;
 mod roster;
 mod run;
 mod runtime;
+mod sdtl;
 mod session_groups;
 mod settings;
 mod share;
@@ -61,6 +64,7 @@ mod shots;
 mod spotlight;
 mod storage;
 mod store;
+mod survey;
 mod talents;
 mod treasury;
 mod updater;
@@ -176,6 +180,10 @@ fn main() {
             mapart::clear_map_detail_cache,
             mapart::remove_legacy_openmap_cache,
             mapart::open_openmap_page,
+            ingame_maps::ingame_maps_status,
+            ingame_maps::install_ingame_maps,
+            ingame_maps::cancel_ingame_maps,
+            ingame_maps::remove_ingame_maps,
             commands::charts,
             commands::trends,
             loot::loot,
