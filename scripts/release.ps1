@@ -305,13 +305,78 @@ function Assert-NoCharacterNames([string]$Notes, [string]$Path) {
     }
 }
 
+function Get-FeedVersion($Feed) {
+    $v = [string]$Feed.version
+    if ($Feed.PSObject.Properties['addon'] -and $Feed.addon -and $Feed.addon.version) {
+        $av = [string]$Feed.addon.version
+        if ((Get-VersionOrder $av) -gt (Get-VersionOrder $v)) { return $av }
+    }
+    return $v
+}
+
+function Test-AppInputsUnchanged([string]$RepoDir, [string]$BaseSha, [string]$TipSha) {
+    if (-not $BaseSha) { return $false }
+    if ($BaseSha -eq $TipSha) { return $true }
+    try {
+        $changed = Invoke-Tool 'git' @('-C', $RepoDir, 'diff', '--name-only', $BaseSha, $TipSha, '--', 'app/', 'companion/', 'tools/city-detail.mjs')
+        return (@($changed | Where-Object { $_ -and $_.Trim() }).Count -eq 0)
+    }
+    catch { return $false }
+}
+
+function Get-ReusableInstaller([string]$Tag, [string]$Pubkey) {
+    if (-not $Tag) { return $null }
+    try {
+        $raw = (Get-Gh @('release', 'download', $Tag, '-R', $AppRepo, '-p', 'latest.json', '-O', '-')) -join "`n"
+        $feed = $raw | ConvertFrom-Json
+        $win = $feed.platforms.'windows-x86_64'
+        if (-not $feed.version -or -not $win -or -not $win.url -or -not $win.signature) { return $null }
+        if ((Get-MinisignKeyId $win.signature) -ne (Get-MinisignKeyId $Pubkey)) { return $null }
+        return [pscustomobject]@{
+            Version   = [string]$feed.version
+            Url       = [string]$win.url
+            Signature = [string]$win.signature
+            SourceTag = $Tag
+        }
+    }
+    catch { return $null }
+}
+
+function New-RetrySignWrapper([string]$WorkDir, [hashtable]$Sign) {
+    $specPath = Join-Path $WorkDir 'sign-spec.json'
+    $Sign | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $specPath -Encoding utf8NoBOM
+    $wrapperPath = Join-Path $WorkDir 'sign-retry.ps1'
+    $body = @'
+param([Parameter(Mandatory)][string]$Target)
+$spec = Get-Content -Raw -LiteralPath '__SPEC__' | ConvertFrom-Json -AsHashtable
+$cmd = [string]$spec['cmd']
+$argsList = @($spec['args'] | ForEach-Object { if ($_ -ceq '%1') { $Target } else { [string]$_ } })
+$delays = @(10, 20)
+for ($attempt = 1; $attempt -le 3; $attempt++) {
+    & $cmd @argsList
+    if ($LASTEXITCODE -eq 0) { exit 0 }
+    if ($attempt -le $delays.Count) {
+        Write-Warning "sign attempt $attempt exited $LASTEXITCODE; retrying in $($delays[$attempt - 1])s"
+        try { & az account get-access-token --resource https://codesigning.azure.net --query expiresOn -o tsv | Out-Null } catch {}
+        Start-Sleep -Seconds $delays[$attempt - 1]
+    }
+}
+exit $LASTEXITCODE
+'@.Replace('__SPEC__', $specPath.Replace("'", "''"))
+    Set-Content -LiteralPath $wrapperPath -Value $body -Encoding utf8NoBOM
+    return @{
+        cmd  = 'pwsh'
+        args = @('-NoProfile', '-NonInteractive', '-File', $wrapperPath, '%1')
+    }
+}
+
 # latest.json: what the app reads on its track. The installer's signature is over the file that is uploaded.
-function New-Manifest($Plan, [string]$Notes, [string]$InstallerSig, [string]$ZipSig, [string]$BaseUrl) {
+function New-Manifest($Plan, [string]$Notes, [string]$InstallerUrl, [string]$InstallerSig, [string]$ZipSig, [string]$BaseUrl) {
     $manifest = [ordered]@{
-        version   = $Plan.Version
+        version   = $Plan.AppVersion
         notes     = $Notes
         pub_date  = [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
-        platforms = [ordered]@{ 'windows-x86_64' = [ordered]@{ signature = $InstallerSig; url = "$BaseUrl/$($Plan.InstallerName)" } }
+        platforms = [ordered]@{ 'windows-x86_64' = [ordered]@{ signature = $InstallerSig; url = $InstallerUrl } }
         addon     = [ordered]@{ version = $Plan.Version; url = "$BaseUrl/$($Plan.ZipName)"; signature = $ZipSig; folders = @('Scarlet') }
     }
     return ($manifest | ConvertTo-Json -Depth 6) + "`n"
@@ -328,7 +393,8 @@ function Update-BetaFeed($Plan, [string]$ManifestPath) {
         return 'created'
     }
     $current = ((Get-Gh @('release', 'download', $FeedTag, '-R', $AppRepo, '-p', 'latest.json', '-O', '-')) -join "`n") | ConvertFrom-Json
-    if ((Get-VersionOrder $Plan.Version) -le (Get-VersionOrder $current.version)) { return "kept $($current.version)" }
+    $currentVer = Get-FeedVersion $current
+    if ((Get-VersionOrder $Plan.Version) -le (Get-VersionOrder $currentVer)) { return "kept $currentVer" }
     $null = Get-Gh @('release', 'upload', $FeedTag, $ManifestPath, '-R', $AppRepo, '--clobber')
     return 'replaced'
 }
@@ -417,7 +483,12 @@ function New-Notes($Plan, [string]$AppTitles, [string]$AddonTitles) {
         $lines += "Built from the same commits as $($Plan.PromotedFrom)."
     }
     $lines += ''
-    $lines += "Install: run ``$($Plan.InstallerName)`` (per user, no administrator needed). Addon: unzip ``$($Plan.ZipName)`` into ``<WoW folder>\_forever_\Interface\AddOns``."
+    if ($Plan.ReusedInstallerFrom) {
+        $lines += "Install: reuses the signed installer from $($Plan.ReusedInstallerFrom) (app unchanged). Addon: unzip ``$($Plan.ZipName)`` into ``<WoW folder>\_forever_\Interface\AddOns``."
+    }
+    else {
+        $lines += "Install: run ``$($Plan.InstallerName)`` (per user, no administrator needed). Addon: unzip ``$($Plan.ZipName)`` into ``<WoW folder>\_forever_\Interface\AddOns``."
+    }
     $lines += ''
     $lines += "App commit: $($Plan.AppSha)"
     $lines += "Addon commit: $($Plan.AddonSha)"
@@ -440,9 +511,6 @@ $null = Invoke-Tool 'gh' @('auth', 'status')
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw 'cargo is not on PATH.' }
 $null = Invoke-Tool 'cargo' @('tauri', '--version')
 if ($env:TEMP -like 'C:*' -or $env:TMP -like 'C:*') { throw "TEMP is on C: ($env:TEMP). Point it at E:\Temp first." }
-Assert-ToolCacheOffC
-$sign = Read-SignCommand
-Test-SignLogin
 
 Write-Step 'Reading releases'
 $releases = [object[]](Get-Releases)
@@ -474,6 +542,8 @@ else {
     if (@($releases | Where-Object { $_.tagName -eq "v$($plan.Version)" }).Count) { throw "Release v$($plan.Version) already exists. Delete it on GitHub first if it must be redone." }
 }
 $plan.Tag = "v$($plan.Version)"
+$plan.AppVersion = $plan.Version
+$plan.ReusedInstallerFrom = $null
 $plan.Previous = $null
 $plan.InstallerName = "Scarlet_$($plan.Version)_x64-setup.exe"
 $plan.ZipName = "Scarlet-$($plan.Version).zip"
@@ -520,64 +590,89 @@ try {
     $when = [datetimeoffset]::Parse((Invoke-Tool 'git' @('-C', $addonRepoDir, 'show', '-s', '--format=%cI', $plan.AddonSha))[0])
     New-AddonZip (Join-Path $addonSrc 'addon\Scarlet') $zipPath $plan.Version $when
 
-    $cityTool = Join-Path $src 'tools\city-detail.mjs'
-    $detailConfig = $null
-    if (Test-Path -LiteralPath $cityTool) {
-        if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'node is not on PATH (it fetches the city detail files).' }
-        Write-Step 'Fetching the city detail files'
-        $cityLines = Invoke-Tool 'node' @($cityTool, '--out', (Join-Path $src 'app\detail'))
-        $cityLines | ForEach-Object { Write-Host $_ }
-        $detailConfig = Join-Path $work 'detail.json'
-        @{ bundle = @{ resources = @{ 'detail/*.detail' = 'detail/' } } } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $detailConfig -Encoding utf8NoBOM
+    $reuseInstaller = $null
+    if ($Lane -eq 'beta' -and -not $TestConfig -and -not $TestUrlBase -and $baseTag -and (Test-AppInputsUnchanged $appRepoDir $baseApp $plan.AppSha)) {
+        $reuseInstaller = Get-ReusableInstaller $baseTag $pubkey
     }
-    else { Write-Host 'This commit has no city detail tool: the installer carries no city detail files.' }
 
-    Write-Step "Building the app $($plan.Version) (NSIS, signed)"
-    $versionConfig = Join-Path $work 'version.json'
-    @{ version = $plan.Version } | ConvertTo-Json | Set-Content -LiteralPath $versionConfig -Encoding utf8NoBOM
-    $signConfig = Join-Path $work 'sign.json'
-    @{ bundle = @{ windows = @{ signCommand = @{ cmd = $sign['cmd']; args = $sign['args'] } } } } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $signConfig -Encoding utf8NoBOM
-    $bundleDir = Join-Path $TargetDir 'release\bundle\nsis'
-    if (Test-Path -LiteralPath $bundleDir) { Remove-Item -LiteralPath $bundleDir -Recurse -Force }
-    $log = Join-Path $out 'build.log'
-    $previousTarget = $env:CARGO_TARGET_DIR
-    $env:CARGO_TARGET_DIR = $TargetDir
-    Push-Location (Join-Path $src 'app')
-    try {
-        $configs = @('--config', $versionConfig, '--config', $signConfig)
-        if ($detailConfig) { $configs += @('--config', $detailConfig) }
-        if ($TestConfig) { $configs += @('--config', (Resolve-Path -LiteralPath $TestConfig).Path) }
-        & cargo tauri build --ci --bundles nsis @configs 2>&1 | Tee-Object -FilePath $log | ForEach-Object { "$_" }
-        if ($LASTEXITCODE -ne 0) { throw "cargo tauri build failed ($LASTEXITCODE); see $log. If the log mentions signing, the signature is the reason." }
+    $baseUrl = if ($TestUrlBase) { $TestUrlBase.TrimEnd('/') } else { "https://github.com/$AppRepo/releases/download/$($plan.Tag)" }
+    $installer = $null
+    $installerUrl = "$baseUrl/$($plan.InstallerName)"
+    $installerSig = $null
+
+    if ($reuseInstaller) {
+        $plan.AppVersion = $reuseInstaller.Version
+        $plan.ReusedInstallerFrom = $reuseInstaller.SourceTag
+        $installerUrl = $reuseInstaller.Url
+        $installerSig = $reuseInstaller.Signature
+        Write-Step "Addon-only beta: reusing signed installer from $($reuseInstaller.SourceTag) (app $($reuseInstaller.Version))"
+        Write-Step 'Signing addon for the updater'
+        $zipSig = New-UpdaterSignature $zipPath $pubkey
+        Write-Host "signed $($plan.ZipName) with key $(Get-MinisignKeyId $pubkey)"
+        $hashFiles = @($zipPath)
     }
-    finally {
-        Pop-Location
-        $env:CARGO_TARGET_DIR = $previousTarget
+    else {
+        Assert-ToolCacheOffC
+        $sign = Read-SignCommand
+        Test-SignLogin
+
+        $cityTool = Join-Path $src 'tools\city-detail.mjs'
+        $detailConfig = $null
+        if (Test-Path -LiteralPath $cityTool) {
+            if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'node is not on PATH (it fetches the city detail files).' }
+            Write-Step 'Fetching the city detail files'
+            $cityLines = Invoke-Tool 'node' @($cityTool, '--out', (Join-Path $src 'app\detail'))
+            $cityLines | ForEach-Object { Write-Host $_ }
+            $detailConfig = Join-Path $work 'detail.json'
+            @{ bundle = @{ resources = @{ 'detail/*.detail' = 'detail/' } } } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $detailConfig -Encoding utf8NoBOM
+        }
+        else { Write-Host 'This commit has no city detail tool: the installer carries no city detail files.' }
+
+        Write-Step "Building the app $($plan.Version) (NSIS, signed)"
+        $versionConfig = Join-Path $work 'version.json'
+        @{ version = $plan.Version } | ConvertTo-Json | Set-Content -LiteralPath $versionConfig -Encoding utf8NoBOM
+        $retrySign = New-RetrySignWrapper $work $sign
+        $signConfig = Join-Path $work 'sign.json'
+        @{ bundle = @{ windows = @{ signCommand = @{ cmd = $retrySign['cmd']; args = $retrySign['args'] } } } } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $signConfig -Encoding utf8NoBOM
+        $bundleDir = Join-Path $TargetDir 'release\bundle\nsis'
+        if (Test-Path -LiteralPath $bundleDir) { Remove-Item -LiteralPath $bundleDir -Recurse -Force }
+        $log = Join-Path $out 'build.log'
+        $previousTarget = $env:CARGO_TARGET_DIR
+        $env:CARGO_TARGET_DIR = $TargetDir
+        Push-Location (Join-Path $src 'app')
+        try {
+            $configs = @('--config', $versionConfig, '--config', $signConfig)
+            if ($detailConfig) { $configs += @('--config', $detailConfig) }
+            if ($TestConfig) { $configs += @('--config', (Resolve-Path -LiteralPath $TestConfig).Path) }
+            & cargo tauri build --ci --bundles nsis @configs 2>&1 | Tee-Object -FilePath $log | ForEach-Object { "$_" }
+            if ($LASTEXITCODE -ne 0) { throw "cargo tauri build failed ($LASTEXITCODE); see $log. If the log mentions signing, the signature is the reason." }
+        }
+        finally {
+            Pop-Location
+            $env:CARGO_TARGET_DIR = $previousTarget
+        }
+        $found = @(Get-ChildItem -LiteralPath $bundleDir -Filter "*_$($plan.Version)_x64-setup.exe" -File -ErrorAction SilentlyContinue)
+        if ($found.Count -ne 1) { throw "The build did not produce one installer for $($plan.Version) in $bundleDir." }
+        $built = $found[0].FullName
+        $plan.InstallerName = $found[0].Name
+        if (-not $TestConfig -and $plan.InstallerName -ne "Scarlet_$($plan.Version)_x64-setup.exe") { throw "The installer is named $($plan.InstallerName), not Scarlet_$($plan.Version)_x64-setup.exe." }
+        $installer = Join-Path $out $plan.InstallerName
+        Copy-Item -LiteralPath $built -Destination $installer -Force
+        $installerUrl = "$baseUrl/$($plan.InstallerName)"
+
+        Write-Step 'Verifying signatures'
+        $installerSigner = Assert-Signed $installer
+        Write-Host "$($plan.InstallerName) signed by $installerSigner"
+
+        Write-Step 'Signing for the updater'
+        $installerSig = New-UpdaterSignature $installer $pubkey
+        $zipSig = New-UpdaterSignature $zipPath $pubkey
+        Write-Host "signed $($plan.InstallerName) and $($plan.ZipName) with key $(Get-MinisignKeyId $pubkey)"
+        $hashFiles = @($installer, $zipPath)
     }
-    # Named <product>_<version>_x64-setup.exe: Scarlet_..., or a test copy's own name.
-    $found = @(Get-ChildItem -LiteralPath $bundleDir -Filter "*_$($plan.Version)_x64-setup.exe" -File -ErrorAction SilentlyContinue)
-    if ($found.Count -ne 1) { throw "The build did not produce one installer for $($plan.Version) in $bundleDir." }
-    $built = $found[0].FullName
-    $plan.InstallerName = $found[0].Name
-    if (-not $TestConfig -and $plan.InstallerName -ne "Scarlet_$($plan.Version)_x64-setup.exe") { throw "The installer is named $($plan.InstallerName), not Scarlet_$($plan.Version)_x64-setup.exe." }
-    $installer = Join-Path $out $plan.InstallerName
-    Copy-Item -LiteralPath $built -Destination $installer -Force
-
-    Write-Step 'Verifying signatures'
-    # Tauri signs the app exe before it goes into the installer (the build log shows it); the exe in the
-    # installer is checked after installing it, see docs/RELEASING.md.
-    $installerSigner = Assert-Signed $installer
-    Write-Host "$($plan.InstallerName) signed by $installerSigner"
-
-    # The updater signature covers the installer as it is now, after the Authenticode signature: signing it any
-    # earlier makes every update fail verification.
-    Write-Step 'Signing for the updater'
-    $installerSig = New-UpdaterSignature $installer $pubkey
-    $zipSig = New-UpdaterSignature $zipPath $pubkey
-    Write-Host "signed $($plan.InstallerName) and $($plan.ZipName) with key $(Get-MinisignKeyId $pubkey)"
 
     $sums = Join-Path $out 'SHA256SUMS.txt'
-    $lines = foreach ($f in @($installer, $zipPath)) { "$((Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash.ToLower())  $(Split-Path $f -Leaf)" }
+    $lines = foreach ($f in $hashFiles) { "$((Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash.ToLower())  $(Split-Path $f -Leaf)" }
     Set-Content -LiteralPath $sums -Value $lines -Encoding utf8NoBOM
 
     $notes = Join-Path $out 'notes.md'
@@ -586,8 +681,7 @@ try {
     Assert-NoCharacterNames $notesText $notes
 
     $manifestPath = Join-Path $out 'latest.json'
-    $baseUrl = if ($TestUrlBase) { $TestUrlBase.TrimEnd('/') } else { "https://github.com/$AppRepo/releases/download/$($plan.Tag)" }
-    Set-Content -LiteralPath $manifestPath -Value (New-Manifest ([pscustomobject]$plan) $notesText $installerSig $zipSig $baseUrl) -Encoding utf8NoBOM -NoNewline
+    Set-Content -LiteralPath $manifestPath -Value (New-Manifest ([pscustomobject]$plan) $notesText $installerUrl $installerSig $zipSig $baseUrl) -Encoding utf8NoBOM -NoNewline
 
     if ($DryRun) {
         Write-Step "Dry run done; nothing published. Files are in $out"
@@ -596,7 +690,8 @@ try {
     }
 
     Write-Step "Creating draft $($plan.Tag) on $AppRepo"
-    $create = @('release', 'create', $plan.Tag, $installer, $zipPath, $sums, $manifestPath, '-R', $AppRepo, '--draft', '--target', $plan.AppSha, '--title', "Scarlet $($plan.Version)", '--notes-file', $notes)
+    $assets = if ($installer) { @($installer, $zipPath, $sums, $manifestPath) } else { @($zipPath, $sums, $manifestPath) }
+    $create = @('release', 'create', $plan.Tag) + $assets + @('-R', $AppRepo, '--draft', '--target', $plan.AppSha, '--title', "Scarlet $($plan.Version)", '--notes-file', $notes)
     if ($Lane -eq 'beta') { $create += '--prerelease' }
     $null = Get-Gh $create
 
@@ -611,7 +706,8 @@ try {
     }
     if (-not $draft) { throw "The draft $($plan.Tag) is not on $AppRepo 120 seconds after creating it." }
     $names = @($draft.releaseAssets.nodes | ForEach-Object name)
-    foreach ($want in @($plan.InstallerName, $plan.ZipName, 'SHA256SUMS.txt', 'latest.json')) {
+    $expectedAssets = if ($installer) { @($plan.InstallerName, $plan.ZipName, 'SHA256SUMS.txt', 'latest.json') } else { @($plan.ZipName, 'SHA256SUMS.txt', 'latest.json') }
+    foreach ($want in $expectedAssets) {
         if ($want -notin $names) { throw "The draft is missing $want; it stays a draft for inspection." }
     }
 
@@ -631,11 +727,13 @@ try {
             $got = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $back $name)).Hash.ToLower()
             if ($got -ne $hash) { throw "$name downloaded with SHA-256 $got, not $hash." }
         }
-        $downloadedSigner = Assert-Signed (Join-Path $back $plan.InstallerName)
-        Write-Host "downloaded installer signed by $downloadedSigner"
+        if ($installer) {
+            $downloadedSigner = Assert-Signed (Join-Path $back $plan.InstallerName)
+            Write-Host "downloaded installer signed by $downloadedSigner"
+        }
         $downloaded = Get-Content -Raw -LiteralPath (Join-Path $back 'latest.json') | ConvertFrom-Json
-        if ($downloaded.version -ne $plan.Version -or $downloaded.platforms.'windows-x86_64'.url -notlike "*/$($plan.InstallerName)" -or $downloaded.addon.url -notlike "*/$($plan.ZipName)") {
-            throw "The downloaded latest.json does not name $($plan.Version), $($plan.InstallerName) and $($plan.ZipName)."
+        if ($downloaded.version -ne $plan.AppVersion -or $downloaded.platforms.'windows-x86_64'.url -ne $installerUrl -or $downloaded.addon.version -ne $plan.Version -or $downloaded.addon.url -notlike "*/$($plan.ZipName)") {
+            throw "The downloaded latest.json does not name app $($plan.AppVersion) ($installerUrl) and addon $($plan.Version) ($($plan.ZipName))."
         }
     }
     catch {
@@ -647,7 +745,7 @@ try {
     Write-Host "beta feed: $(Update-BetaFeed ([pscustomobject]$plan) $manifestPath)"
     if ($Lane -eq 'release') { Assert-Feed "https://github.com/$AppRepo/releases/latest/download/latest.json" $plan.Version }
     $feedNow = ((Get-Gh @('release', 'download', $FeedTag, '-R', $AppRepo, '-p', 'latest.json', '-O', '-')) -join "`n") | ConvertFrom-Json
-    Write-Host "beta feed names $($feedNow.version)"
+    Write-Host "beta feed names app $($feedNow.version), addon $($feedNow.addon.version)"
 
     Write-Step 'Done'
     Write-Host "https://github.com/$AppRepo/releases/tag/$($plan.Tag)"
