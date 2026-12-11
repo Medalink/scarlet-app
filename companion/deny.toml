@@ -9,6 +9,7 @@ ignore = [
   { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no safe upgrade" },
   { id = "RUSTSEC-2026-0649", reason = "serde_json 1.0.154 is pinned exactly by scarlet-part (Medalink/scarlet-web), so the fix in 1.0.157 needs a scarlet-web release first" },
   { id = "RUSTSEC-2026-0650", reason = "serde_json 1.0.154 is pinned exactly by scarlet-part (Medalink/scarlet-web), so the fix in 1.0.157 needs a scarlet-web release first" },
+  { id = "RUSTSEC-2026-0659", reason = "serde_json 1.0.154 is pinned exactly by scarlet-part (Medalink/scarlet-web), so the fix in 1.0.156 needs a scarlet-web release first; no code here deserializes a map with bool keys" },
 ]
 
 [licenses]
