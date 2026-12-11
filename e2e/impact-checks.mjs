@@ -62,6 +62,7 @@ export function impactChecks({ booted, selectCharacter, open, expectEqual, expor
     {
       lane: "app",
       name: "Impact upgrades: the fights around a merged gear and enchant change and a Legacy rank are medians over the nearest 20, with their counts, and too few fights is greyed",
+      slow: true,
       async run(ctx) {
         await withBench(ctx, "impact", /Level 30/, async (app) => {
           expectEqual("the tabs", await app.evaluate(`[...document.querySelectorAll("#body .subnav a")].map((a) => [a.textContent, a.getAttribute("aria-selected")])`), [["Upgrades", "true"], ["Timeline", "false"]]);
@@ -115,6 +116,7 @@ export function impactChecks({ booted, selectCharacter, open, expectEqual, expor
     {
       lane: "app",
       name: "Impact timeline: the range input picks a level and draws the gear, snapshot, stats, talents and Legacy ranks of that moment",
+      slow: true,
       async run(ctx) {
         await withBench(ctx, "impact/timeline", /Level 31/, async (app) => {
           expectEqual(

@@ -11,7 +11,11 @@ The `scarlet` command (`companion/`) and the Windows desktop app (`app/`, Tauri)
   `node e2e/run.mjs` drives the real `scarlet` command and, on Windows, the real app.
 - `app/` does not compile on Linux (Win32 calls). Its clippy, its build and the app lane of the e2e run only on
   Windows. A ship from medaware checks `app/` formatting and runs the command's lane, printing `skip app`. Before
-  shipping a change under `app/`, run clippy there and `node e2e/run.mjs` on Windows.
+  shipping a change under `app/`, run clippy there and `node e2e/run.mjs --fast` on Windows, and the checks of the
+  view you changed with `--match`.
+- `ship` runs `node e2e/run.mjs --fast`: the checks without `slow: true`, 22 s. The whole run is the nightly `whole`
+  ring on medaviper, which also fails when the fast set took over 30 s together. Give a new check `slow: true` when it
+  takes over a second, starts an app of its own, or reads what a slow check wrote (README, Checks before a ship).
 - A program with a window under test starts on a Windows desktop of its own through `e2e/hidden-desktop.ps1`
   (CreateDesktop and a job object). `e2e/run.mjs` exits 3 when it finds an app window on the desktop in use.
 - Run the command and the app only against an invented World of Warcraft folder in a temp or scratch folder, as

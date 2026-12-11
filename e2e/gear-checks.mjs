@@ -94,6 +94,7 @@ export function gearChecks({ booted, selectCharacter, open, expectEqual, exportS
     {
       lane: "app",
       name: "the Gear section draws the slots of the last reading in the game's columns, with quality colours, the enchant and gem line, tooltips and stats, and asks the website for nothing while uploading is off",
+      slow: true,
       async run(ctx) {
         await withGear(ctx, GEAR.name, async (app) => {
           const first = await app.evaluate(`document.querySelector("#body .ch-head").nextElementSibling.className`);
@@ -160,6 +161,7 @@ export function gearChecks({ booted, selectCharacter, open, expectEqual, exportS
     {
       lane: "app",
       name: "the Gear section of a character with no gear line says so",
+      slow: true,
       async run(ctx) {
         await withGear(ctx, BARE.name, async (app) => {
           expectEqual("the empty state", await app.evaluate(`document.querySelector("#body .gear .empty")?.textContent`), "No gear recorded yet.");
@@ -170,6 +172,7 @@ export function gearChecks({ booted, selectCharacter, open, expectEqual, exportS
     {
       lane: "app",
       name: "a registered install fetches each worn item's icon once, draws it, and leaves a tile without one when the website has none",
+      slow: true,
       async run(ctx) {
         const s = prepare(ctx);
         const credential = `Scarlet e2e gear ${process.pid}`;

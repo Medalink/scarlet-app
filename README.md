@@ -65,12 +65,19 @@ when that SHA is in place.
 ## Checks before a ship
 
 ```
-node e2e/run.mjs [--only cli|app] [--no-build] [--exe <scarlet-app.exe>] [--cli <scarlet>] [--keep <dir>]
+node e2e/run.mjs [--fast] [--fast-budget <seconds>] [--only cli|app] [--match <pattern>] [--no-build] [--exe <scarlet-app.exe>] [--cli <scarlet>] [--keep <dir>]
 ```
 
 It needs Node 24 and cargo, builds both crates with the dev profile (about 1 s when nothing changed, 9 to 16 s after a
 one-file change; printed apart from the checks) and writes an invented World of Warcraft folder into a temp folder.
-`ship` runs it after the gates when a change touches `companion/`, `app/` or `e2e/`.
+`ship` runs it with `--fast` after the gates when a change touches `companion/`, `app/` or `e2e/`.
+- `--fast` runs every check without `slow: true`: 112 of the 195, 22 s on medaviper with a game and other builds
+  running (2026-12-10). The other 83 took over a second each, or start an app of their own for three checks or fewer:
+  the whole run measured 594 s, 13 of its checks 72% of that.
+- The whole run is the flow's nightly `whole` ring on medaviper, with `--fast-budget 30`: it exits 1 when the checks a
+  ship runs took over 30 s together and names the slowest. That time is read inside the whole run, about a second
+  under a ship's own run, where one app start falls to a slow check. A new check that takes over a second, or starts
+  an app of its own, gets `slow: true`. A check that reads what a slow check wrote is slow too.
 - The cli lane runs the real `scarlet` command on that folder: the export, the addon files, a second export that
   changes nothing, a later session picked up, and an unknown command refused.
 - The app lane (Windows only) starts the real app and drives its page: the 16 views for the selected character, the
@@ -78,7 +85,7 @@ one-file change; printed apart from the checks) and writes an invented World of 
   Feats view with uploading off (nothing sent to a local stand-in for the website), the
   character filter, the Sessions list in each mode with its Start and Stop, its cards with the route on the survey picture, the five players grouped with a run and a count of the rest, the experience or net gold an hour and every character of a run, sessions recorded through two sources counted once and in time order, the website settings with Counts from other addons on, a saved setting, an export from inside the app, no reported errors and a clean close with nothing written to the
   app's default settings, profile or Documents folders, the Run key or the build folders.
-- 175 checks take about 380 s, 2 s of that the app starting.
+- The app starts in about 1.5 s.
 - The app runs on a Windows desktop of its own (`e2e/hidden-desktop.ps1`), so no window appears and nothing takes the
   keyboard. The command exits 3 if a window of the app is ever found on the desktop in use. Exit 1 is a failed check,
   exit 2 a usage error.

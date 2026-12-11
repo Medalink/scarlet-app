@@ -80,6 +80,7 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
     {
       lane: "app",
       name: "leveling_eta under the default tuning gives the Overview estimate, and each tuning moves it the way it says",
+      slow: true,
       async run(ctx) {
         await withLeveler(ctx, async (app, invoke) => {
           const overview = await invoke("overview", { ch: LEVELER.name });
@@ -157,6 +158,7 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
     {
       lane: "app",
       name: "leveling gives each level's mob colours, fight, mount, flight, AFK, corpse, rested, group, quest and zone facts, and its played seconds are the Overview's",
+      slow: true,
       async run(ctx) {
         await withLeveler(ctx, async (app, invoke) => {
           const sessions = levelerSessions();
@@ -240,6 +242,7 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
     {
       lane: "app",
       name: "a level goal reads the XP earned since level 1 and reaches Goals.lua with unit xp, a bad one is refused, options set in the app mark the addon's last report pending, and peers are off with uploading off",
+      slow: true,
       async run(ctx) {
         await withLeveler(ctx, async (app, invoke, s) => {
           const lua = path.join(s.wow, "_forever_", "Interface", "AddOns", "ScarletData", "Goals.lua");
@@ -326,6 +329,7 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
     {
       lane: "app",
       name: "the Leveling tab draws every section from leveling, overview and leveling_eta, tunes the estimate, and leaves the website's figures out with uploading off",
+      slow: true,
       async run(ctx) {
         await withLeveler(ctx, async (app, invoke) => {
           await selectCharacter(app, LEVELER.name);
@@ -544,6 +548,7 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
     {
       lane: "app",
       name: "the Leveling tab of a character at the cap leaves out the forecast, the tuner, the next hour and the options, and keeps what it recorded",
+      slow: true,
       async run(ctx) {
         const s = (ctx.levelerCapSite ??= site(path.join(ctx.dir, "levelerCap")));
         if (!fs.existsSync(s.home)) {
@@ -589,6 +594,7 @@ export function levelingChecks({ booted, open, selectCharacter, expectEqual, mis
       lane: "app",
       needs: "the Windows credential store",
       name: "leveling_peers is off before the install registers, then passes the website's answer through, says none for a character it holds nothing of, and errors when the website refuses; the Leveling tab follows each state",
+      slow: true,
       async run(ctx) {
         const credential = `Scarlet e2e leveling ${process.pid}`;
         const answer = {

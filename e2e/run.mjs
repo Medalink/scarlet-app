@@ -1,6 +1,8 @@
 // The checks to run before a ship: the real `scarlet` command and, on Windows, the real app on a desktop of its own.
-//   node e2e/run.mjs [--only cli|app] [--match <pattern of a check's name>] [--no-build] [--exe <scarlet-app.exe>] [--cli <scarlet>] [--keep <dir>]
+//   node e2e/run.mjs [--fast] [--fast-budget <seconds>] [--only cli|app] [--match <pattern of a check's name>] [--no-build] [--exe <scarlet-app.exe>] [--cli <scarlet>] [--keep <dir>]
 // A check with `needs` runs on Windows only. Off Windows it is skipped and counted in the `skip` line.
+// --fast is what a ship runs: every check without `slow: true`. The whole run is the flow's nightly `whole` ring, with
+// --fast-budget 30: it fails when the checks a ship runs took longer than that together, and names the slowest.
 // Exit 0 when every check passes, 1 when one fails, 2 on a usage error, 3 when a window of the app was found on the
 // desktop in use.
 import { spawn, spawnSync } from "node:child_process";
@@ -24,7 +26,7 @@ import { ROUTE, writeRoute } from "./scenario.mjs";
 const REPO = path.resolve(import.meta.dirname, "..");
 const debugDir = (crate) => path.join(path.resolve(process.env.CARGO_TARGET_DIR || path.join(REPO, crate, "target")), "debug");
 const WINDOWS = process.platform === "win32";
-const USAGE = "usage: node e2e/run.mjs [--only cli|app] [--match <pattern>] [--no-build] [--exe <scarlet-app.exe>] [--cli <scarlet>] [--keep <dir>]";
+const USAGE = "usage: node e2e/run.mjs [--fast] [--fast-budget <seconds>] [--only cli|app] [--match <pattern>] [--no-build] [--exe <scarlet-app.exe>] [--cli <scarlet>] [--keep <dir>]";
 const TESTA = CHARACTERS[0].name;
 const PROBE = CHARACTERS[1].name;
 const SHOWN = { testa: TESTA.replace("-", " "), probe: PROBE.replace("-", " "), grind: GRIND.name.replace("-", " "), alt: ALT.name.replace("-", " ") };
@@ -1310,6 +1312,7 @@ const CHECKS = [
   {
     lane: "cli",
     name: "the website's cached figures reach Market.lua and World.lua, in bounds, with no player's name",
+    slow: true,
     run(ctx) {
       const s = ctx.site.intel;
       writeIntel(s.wow, ctx.now);
@@ -1433,6 +1436,7 @@ const CHECKS = [
   {
     lane: "cli",
     name: "the addon's own Market.lua and World.lua are not removed with the old data files",
+    slow: true,
     run(ctx) {
       const s = ctx.site.intel;
       const addons = path.join(s.wow, "_forever_", "Interface", "AddOns");
@@ -1989,6 +1993,7 @@ const CHECKS = [
   {
     lane: "cli",
     name: "an export keeps a .zst copy of each settled combat log, in Logs or in a folder inside it, writes none of a log still being written, and writes a copy again only when the log grew",
+    slow: true,
     async run(ctx) {
       const s = site(path.join(ctx.dir, "combatkept"));
       writeCombat(s.wow);
@@ -2145,6 +2150,7 @@ const CHECKS = [
   {
     lane: "cli",
     name: "a combat log the game holds open gives, read in steps, the fights of one read of the whole log, and the parser follows the rules of FORMAT.md",
+    slow: true,
     async run(ctx) {
       const cold = ctx.site.rulesCold;
       const held = ctx.site.rulesHeld;
@@ -2748,6 +2754,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "a character renamed before the addon recorded GUIDs counts its gold once after it is combined, and twice again after it is separated",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.split;
       fs.mkdirSync(s.home, { recursive: true });
@@ -3151,6 +3158,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the ledger keeps a goal it cannot read in settings.json, lists it for removal and loads every other setting",
+    slow: true,
     async run(ctx) {
       const s = ledgerSite(ctx);
       const query = { ch: null, subject: "deaths", filters: [], group: null, sort: { by: "time", desc: true }, limit: null };
@@ -3192,6 +3200,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "Settings > Addon lists the checks of an addon folder with a missing file, a character with it off and the addon's own errors",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.addon;
       writeFaulted(s.wow, ctx.now);
@@ -3263,6 +3272,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "a goal saved in the ledger reaches goals.json and Goals.lua with its title escaped, and removing it empties both",
+    slow: true,
     async run(ctx) {
       const s = ledgerSite(ctx);
       fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
@@ -3301,6 +3311,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "leveling options set in the app reach options.json and Options.lua with a rising made stamp, and a bad pace is refused",
+    slow: true,
     async run(ctx) {
       const s = ledgerSite(ctx);
       fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
@@ -3342,6 +3353,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the ledger adds up one fights meter at the recorded rate, counts a death written twice once, counts each fact once under a grouping and reports the rows past the cut",
+    slow: true,
     async run(ctx) {
       const s = ledgerSite(ctx);
       const file = path.join(s.home, "settings.json");
@@ -3413,6 +3425,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the ledger flags a fraction or a negative number, shows a query the app refuses in the results and keeps an open goal form when the store changes",
+    slow: true,
     async run(ctx) {
       const s = ledgerSite(ctx);
       fs.writeFileSync(path.join(s.home, "settings.json"), JSON.stringify({ wow: s.wow, data: s.out, watch: false, last_view: "overview", keep_addon: false, open_with_wow: false, upload: { enabled: false, server: ctx.website.url } }));
@@ -3558,6 +3571,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Map view's trail slider starts at full history, hides the oldest play days a step at a time and draws the whole trail again at its right end",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.sheets;
       fs.mkdirSync(s.home, { recursive: true });
@@ -3616,6 +3630,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "a route card draws its map's art and the land around it in proportion for a long route, a short one, one in a corner, one as tall as its map, a square map, a city inside a building and a map with art in the maps folder only, and every card of the Sessions list fills its box with art",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.sheets;
       fs.mkdirSync(s.home, { recursive: true });
@@ -3724,6 +3739,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Recap and the Map show the player's own screenshots on the moments they were taken for, and show nothing new without them",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.shots;
       fs.mkdirSync(s.home, { recursive: true });
@@ -3917,6 +3933,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Digest view shows a week against the week before, and a journey book with chapters and every superlative for an invented character",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.digest;
       fs.mkdirSync(s.home, { recursive: true });
@@ -3957,6 +3974,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "a share card opens from the Recap, a death, the Overview, a level, the fastest dungeon run and the Digest week, draws 1200 by 675 pixels on its map with the route in red when one was walked and saves as a PNG",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.share;
       fs.mkdirSync(s.home, { recursive: true });
@@ -4075,6 +4093,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "Play Journey animates an invented character's trail across two zones, pauses on each moment with its screenshot, and has no button for a character without a path",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.journey;
       fs.mkdirSync(s.home, { recursive: true });
@@ -4218,6 +4237,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "Play Journey stays correct and light for a long character: a thinned trail that keeps its shape, stops where they happened, one merged card for two boss kills, and an Overview that does not build the journey",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.long;
       fs.mkdirSync(s.home, { recursive: true });
@@ -4318,6 +4338,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Dungeons view shows runs, bosses, creatures, loot and a floor map with kill places for an invented dungeon, and says so when there are none",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.dungeons;
       fs.mkdirSync(s.home, { recursive: true });
@@ -4429,6 +4450,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Dungeons view draws floor plans with kill places and boss pins without OpenMap, a boss killed with no kill place pinned where the encounter journal puts it, one with neither listed with no pin, and a dungeon without plans still asks for OpenMap",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.plans;
       fs.mkdirSync(s.home, { recursive: true });
@@ -4541,6 +4563,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the watcher finishes the last fight of a combat log the game still holds open once the log stopped growing for the settle time",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.rulesWatch;
       fs.mkdirSync(s.home, { recursive: true });
@@ -4567,6 +4590,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Dungeons view draws kill places and boss pins that come from a combat log",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.combatApp;
       fs.mkdirSync(s.home, { recursive: true });
@@ -4633,6 +4657,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Dungeons view puts a kill place and a boss pin on the level that has floor under them, and on the frames' answer where no level has floor",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.masks;
       const folder = path.join(path.dirname(s.home), "exe");
@@ -4736,6 +4761,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "with live maps on the Map view opens a map's detail file in a Worker and draws it live, sharp at 16x and under the paths, and draws the sheet as before with the setting off, the file absent, the file corrupt, the context lost or the Worker failing",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.live;
       fs.mkdirSync(s.home, { recursive: true });
@@ -5161,6 +5187,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "with live maps on the Map view draws the maps around the map live from their own detail files where their coordinates put them, leaves the around sheet where a map has no file, frees them on leaving the view, and asks for none of them with the setting off",
+    slow: true,
     async run(ctx) {
       const DUSKWOOD = 1431;
       const s = ctx.site.neighbours;
@@ -5423,6 +5450,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "with live maps on a map's detail file is downloaded once from the website, kept across restarts, fetched again only when the website lists other bytes, and never trusted when it fails a check; with live maps off nothing is asked for",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.download;
       fs.mkdirSync(s.home, { recursive: true });
@@ -5536,6 +5564,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "live maps are on for a settings file without the key and for one that holds the old live_map false, the Settings switch shows and changes them, and with it off the Map view draws the sheet and asks the website for nothing, across a restart",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.liveDefault;
       fs.mkdirSync(s.home, { recursive: true });
@@ -5615,6 +5644,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "Settings > Map stays silent with live maps off, removes only the old world OpenMap cache, downloads every zone, reports bulk failures, applies updates after Check now, and clears only downloaded files",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.mapSettings;
       fs.mkdirSync(s.home, { recursive: true });
@@ -5694,6 +5724,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "Settings > Map installs the in-game maps into ScarletData as BLP tiles and Maps.lua, skips a map whose source is unchanged, redraws one whose detail changed, and removes them with their TOC entry",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.ingame;
       fs.mkdirSync(s.home, { recursive: true });
@@ -5785,6 +5816,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "with live maps on a map's detail file that comes with the installer is drawn live without a download when the website lists the same bytes, replaced by one download when it lists other bytes, drawn as it is when the website cannot be asked, and never preferred to a hand-placed file; with live maps off it is not drawn",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.bundled;
       fs.mkdirSync(s.home, { recursive: true });
@@ -5947,6 +5979,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "Replay marks no combat or loot that happened inside an instance, where no position is recorded",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.instanced;
       fs.mkdirSync(s.home, { recursive: true });
@@ -6099,6 +6132,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Stats page draws records, the latest run's pace and the rates run by run, and a record opens its run",
+    slow: true,
     async run(ctx) {
       const app = await openGrind(ctx, "stats", /Records/);
       const records = await text(app, "#body .stats-goals .sc-record");
@@ -6116,6 +6150,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Activity page draws the longest day, week and streak, this week against earlier weeks, and the current streak",
+    slow: true,
     async run(ctx) {
       const app = await openGrind(ctx, "activity", /Records/);
       const records = await text(app, "#body .goals-sheet .sc-record");
@@ -6145,6 +6180,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Log page heads the list with each run's duration, experience, gold and kills, and a mark where a run set a new best",
+    slow: true,
     async run(ctx) {
       const app = await openGrind(ctx, "log", /Event types/);
       await app.until(`document.querySelectorAll("#body .lg-cell").length === ${GRIND.sessions.length}`, "a summary for each run");
@@ -6269,6 +6305,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "a Sessions card draws its route on the survey picture and lists five players with a count of the rest, friends and guild mates first",
+    slow: true,
     async run(ctx) {
       const app = await openBand(ctx);
       const cards = await bandCards(app);
@@ -6297,6 +6334,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "a Sessions card lists every character of the run with its own time and rate",
+    slow: true,
     async run(ctx) {
       const app = await openBand(ctx);
       const both = (await bandCards(app))[2];
@@ -6309,6 +6347,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "a Sessions card at the level cap tells gold an hour, net of spending, as the session page's pace does",
+    slow: true,
     async run(ctx) {
       const app = await openBand(ctx);
       const cards = await bandCards(app);
@@ -6438,6 +6477,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "with motion on, the entrance ends on the numbers reduced motion shows",
+    slow: true,
     async run(ctx) {
       prepareSite(ctx, ctx.site.motion);
       const moving = await entrancePages(ctx, false);
@@ -6481,6 +6521,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Scarletweb.io tab vets the connection once, shows it encrypted, draws recent uploads, opens the searchable log and unlinks a character and the account",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.webtab;
       const credential = `Scarlet e2e webtab ${process.pid}`;
@@ -6805,6 +6846,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Storage page sizes what Scarlet keeps, clears thumbnails, and deletes only the game logs that have a full copy",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.storage;
       fs.mkdirSync(s.home, { recursive: true });
@@ -6917,6 +6959,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Storage page writes events.csv and scarlet.txt only when the switch is on, and a delete removes the files and the switch file",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.textApp;
       fs.mkdirSync(s.home, { recursive: true });
@@ -6990,6 +7033,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Storage page says the game's store started over and how many recordings could not be read",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.restart;
       fs.mkdirSync(s.home, { recursive: true });
@@ -7017,6 +7061,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Storage page shows other addons' recent lines 25 to a page",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.pager;
       fs.mkdirSync(s.home, { recursive: true });
@@ -7052,6 +7097,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "sessions recorded through two sources come out whole, once each and in time order",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.sources;
       const name = "Source-Fixture";
@@ -7084,6 +7130,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "a session's recap links to the website only when the website shows that same session",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.link;
       const first = JOINED.loads[0].start;
@@ -7147,6 +7194,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "talents of a character first read with every point spent are drawn from the baseline, with no pick date",
+    slow: true,
     async run(ctx) {
       const app = await fullApp(ctx);
       const [first, second] = fullBuild(ctx.now).sessions.map((s) => s.start * 1000 + 5000);
@@ -7167,6 +7215,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "Legacy of a character first read with every rank taken draws them from the baseline, with no rank history dated at the read",
+    slow: true,
     async run(ctx) {
       const app = await fullApp(ctx);
       await open(app, "legacy", /Earned 30 \/ 30/, /No Legacy lines recorded|Select a character/);
@@ -7184,6 +7233,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "a skill missing from a later baseline whose category was listed shows as unlearned, with its last rank and when it was last held",
+    slow: true,
     async run(ctx) {
       const app = await tradesApp(ctx);
       const held = trades(ctx.now).sessions[0].start * 1000 + 6000;
@@ -7318,6 +7368,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "session cards and the run page show what a haul sold for later",
+    slow: true,
     async run(ctx) {
       const app = await salesApp(ctx);
       await open(app, "sessions", /sold later/);
@@ -7336,6 +7387,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Professions view totals gathering and crafting, ranks places by gold an hour and counts reagent cost and profit",
+    slow: true,
     async run(ctx) {
       const app = await gathererApp(ctx);
       await openProfessions(app, "all");
@@ -7373,6 +7425,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "a gathering tab lists its places best to worst beside the zone and searches its items with how each is farmed",
+    slow: true,
     async run(ctx) {
       const app = await gathererApp(ctx);
       const herb = await professionsView(app, ctx, "herb");
@@ -7420,6 +7473,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "a crafting tab shows worth, reagent cost and profit, and an item's reagents with their cost",
+    slow: true,
     async run(ctx) {
       const app = await gathererApp(ctx);
       const view = await professionsView(app, ctx, "c197");
@@ -7444,6 +7498,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Professions totals, places and chart count the same attempts in 7 days, 30 days and all time, an item by its attempt",
+    slow: true,
     async run(ctx) {
       const app = await straddleApp(ctx);
       const ch = straddler(ctx.now).name;
@@ -7484,6 +7539,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "Treasury charts the three bands of each day from the balances, bank lists and warband bank",
+    slow: true,
     async run(ctx) {
       const app = await ledgerApp(ctx);
       const worth = await treasury(app, "treasury_worth", { ch: COIN_NAME });
@@ -7513,6 +7569,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "Treasury maps each money line to a category over 7 days, 30 days and all time",
+    slow: true,
     async run(ctx) {
       const app = await ledgerApp(ctx);
       const flowOf = async (days) => {
@@ -7564,6 +7621,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "Treasury lists the craft the materials on hand allow, the surge it cannot measure and the stack that did not move",
+    slow: true,
     async run(ctx) {
       const app = await ledgerApp(ctx);
       const banks = await treasury(app, "treasury_banks", { ch: COIN_NAME });
@@ -7597,6 +7655,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "Treasury shows an empty state, and no NaN or undefined, for a character with no money lines",
+    slow: true,
     async run(ctx) {
       const app = await ledgerApp(ctx);
       const idle = idler(ctx.now).name;
@@ -7620,6 +7679,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "an item with no value shows its rate in items an hour",
+    slow: true,
     async run(ctx) {
       const app = await straddleApp(ctx);
       await open(app, "professions", /All professions/, null, "professions/ore");
@@ -7634,6 +7694,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Professions view draws at 1280 and 960 pixels wide",
+    slow: true,
     async run(ctx) {
       const app = await gathererApp(ctx);
       const shoot = (name, width, height) => app.screenshot(path.join(ctx.dir, `professions-${name}-${width}.png`), { clip: { x: 0, y: 0, width, height } });
@@ -7669,6 +7730,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Professions view reads market values from the website over a request signed on the path alone, credits them and draws an item's 30 day price",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.prices;
       const credential = `Scarlet e2e prices ${process.pid}`;
@@ -7746,6 +7808,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the app asks for day values 200 ids at a time and, on a second refresh, only from the newest day held",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.hoard;
       const credential = `Scarlet e2e hoard ${process.pid}`;
@@ -7791,6 +7854,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the app fetches the website's market and world answers on its own once uploading is on and the install is registered, caches them and rewrites Market.lua and World.lua",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.intelApp;
       const credential = `Scarlet e2e intel ${process.pid}`;
@@ -7831,6 +7895,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the app asks the website for no market or world answers while uploading is off",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.intelOff;
       const settingsFile = path.join(s.home, "settings.json");
@@ -7929,6 +7994,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Character page shows the avatar, guild, rank and lifetime record of a character the website's armory holds, nothing of the record for one it holds no such facts of, and the Class page, which shares its heading, is unchanged",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.armoryApp;
       const credential = `Scarlet e2e armory ${process.pid}`;
@@ -8031,6 +8097,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Professions view prices a haul at the value of its day, today's at today's value, one before the first price on record at that first price, and sold money the same on both bases",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.pricer;
       const credential = `Scarlet e2e pricer ${process.pid}`;
@@ -8151,6 +8218,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Professions view costs a reagent at the lowest vendor ask, leaves a craft with an unpriced reagent uncosted, links the credit outside the window, and an item's sold and held equal what scarlet-part reads from the same upload",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.asks;
       const credential = `Scarlet e2e asks ${process.pid}`;
@@ -8243,6 +8311,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the Professions view opens a zone in the Map view with its best places numbered by gold an hour",
+    slow: true,
     async run(ctx) {
       const accent = `(() => {
         const canvas = document.querySelector("#map-canvas");
@@ -8288,6 +8357,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "the window opens where it was left: its place, its size and whether it was maximized, after a close and a restart",
+    slow: true,
     async run(ctx) {
       const s = ctx.site.placed;
       const settingsFile = path.join(s.home, "settings.json");
@@ -8357,6 +8427,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "next hour asks for a character before it ranks anything",
+    slow: true,
     async run(ctx) {
       const app = await planApp(ctx);
       await open(app, "plan", /^Select a character\.$/);
@@ -8366,6 +8437,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "next hour ranks the places of the level band by fastest XP and draws the best route of the top three",
+    slow: true,
     async run(ctx) {
       const app = await planApp(ctx);
       await selectCharacter(app, ROUTE.scout.name);
@@ -8388,6 +8460,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "next hour ranks by fewest deaths and by gold an hour with the same evidence",
+    slow: true,
     async run(ctx) {
       const app = await planApp(ctx);
       await selectCharacter(app, ROUTE.scout.name);
@@ -8419,6 +8492,7 @@ const CHECKS = [
   {
     lane: "app",
     name: "next hour widens the band when it holds under 2 hours, says what is missing, and lists the closest feats",
+    slow: true,
     async run(ctx) {
       const app = await planApp(ctx);
       await selectCharacter(app, ROUTE.alt.name);
@@ -8506,6 +8580,7 @@ async function keepEvidence(ctx, check, number) {
 
 async function runChecks(checks, ctx) {
   let failed = 0;
+  const fast = [];
   const began = performance.now();
   for (const [index, check] of checks.entries()) {
     const at = performance.now();
@@ -8515,6 +8590,7 @@ async function runChecks(checks, ctx) {
     } catch (caught) {
       error = caught;
     }
+    if (!check.slow) fast.push({ name: check.name, seconds: (performance.now() - at) / 1000 });
     const ms = String(Math.round(performance.now() - at)).padStart(5);
     if (!error) {
       console.log(`ok   ${ms}ms  ${check.lane}  ${check.name}`);
@@ -8526,7 +8602,17 @@ async function runChecks(checks, ctx) {
     console.log(String(error.message ?? error).replace(/^/gm, "  "));
     if (check.lane === "app") await keepEvidence(ctx, check, index);
   }
-  return { failed, seconds: (performance.now() - began) / 1000 };
+  return { failed, seconds: (performance.now() - began) / 1000, fast };
+}
+
+function overFastBudget(fast, budget) {
+  const seconds = fast.reduce((sum, check) => sum + check.seconds, 0);
+  console.log(`fast set: ${fast.length} checks, ${seconds.toFixed(1)}s of the ${budget}s --fast-budget allows`);
+  if (seconds <= budget) return false;
+  const slowest = fast.toSorted((a, b) => b.seconds - a.seconds).slice(0, 8);
+  console.log(`THE FAST SET IS OVER ITS BUDGET: the checks a ship runs took ${seconds.toFixed(1)}s together. Give a check \`slow: true\` to leave it to the whole run, or make it faster. The slowest:`);
+  for (const check of slowest) console.log(`  ${check.seconds.toFixed(1)}s  ${check.name}`);
+  return true;
 }
 
 function build(crates) {
@@ -8545,10 +8631,11 @@ function options() {
   try {
     const { values } = parseArgs({
       args: process.argv.slice(2),
-      options: { only: { type: "string" }, match: { type: "string" }, "no-build": { type: "boolean" }, exe: { type: "string" }, cli: { type: "string" }, keep: { type: "string" } },
+      options: { fast: { type: "boolean" }, "fast-budget": { type: "string" }, only: { type: "string" }, match: { type: "string" }, "no-build": { type: "boolean" }, exe: { type: "string" }, cli: { type: "string" }, keep: { type: "string" } },
       strict: true,
     });
     if (values.only && !["cli", "app"].includes(values.only)) throw new Error(`--only takes cli or app, not ${values.only}`);
+    if (values["fast-budget"] !== undefined && !(Number(values["fast-budget"]) > 0)) throw new Error(`--fast-budget takes seconds above 0, not ${values["fast-budget"]}`);
     return values;
   } catch (error) {
     console.error(`${error.message}\n${USAGE}`);
@@ -8572,8 +8659,10 @@ async function main() {
     lanes = lanes.filter((lane) => lane !== "app");
   }
   const inLanes = CHECKS.filter((check) => lanes.includes(check.lane) && (!given.match || new RegExp(given.match, "i").test(check.name)));
-  const checks = WINDOWS ? inLanes : inLanes.filter((check) => !check.needs);
-  if (checks.length < inLanes.length) console.log(`skip ${inLanes.length - checks.length} upload checks: uploading needs the Windows credential store`);
+  const here = WINDOWS ? inLanes : inLanes.filter((check) => !check.needs);
+  if (here.length < inLanes.length) console.log(`skip ${inLanes.length - here.length} upload checks: uploading needs the Windows credential store`);
+  const checks = given.fast ? here.filter((check) => !check.slow) : here;
+  if (checks.length < here.length) console.log(`skip ${here.length - checks.length} slow checks: --fast leaves them to the whole run`);
   const needsApp = lanes.includes("app");
   const buildSeconds = given["no-build"] ? 0 : build(needsApp ? ["companion", "app"] : ["companion"]);
 
@@ -8592,7 +8681,7 @@ async function main() {
   const ctx = { dir, cli, exe, website, keep: Boolean(given.keep), app: null, coin: null, grind: null, band: null, full: null, trades: null, sales: null, gatherer: null, now: Date.now(), site: { cli: site(path.join(dir, "cli")), app: site(path.join(dir, "app")), motion: site(path.join(dir, "motion")), grind: site(path.join(dir, "grind")), band: site(path.join(dir, "band")), full: site(path.join(dir, "full")), trades: site(path.join(dir, "trades")), sales: site(path.join(dir, "sales")), gatherer: site(path.join(dir, "gatherer")), addon: site(path.join(dir, "addon")), intel: site(path.join(dir, "intel")), intelSync: site(path.join(dir, "intelsync")), intelApp: site(path.join(dir, "intelapp")), intelOff: site(path.join(dir, "inteloff")), armorySync: site(path.join(dir, "armorysync")), armoryApp: site(path.join(dir, "armoryapp")), straddle: site(path.join(dir, "straddle")), hoard: site(path.join(dir, "hoard")), pricer: site(path.join(dir, "pricer")), prices: site(path.join(dir, "prices")), asks: site(path.join(dir, "asks")), reset: site(path.join(dir, "reset")), legacy: site(path.join(dir, "legacy")), restart: site(path.join(dir, "restart")), pager: site(path.join(dir, "pager")), clock: site(path.join(dir, "clock")), ahead: site(path.join(dir, "ahead")), aheadOld: site(path.join(dir, "aheadold")), blank: site(path.join(dir, "blank")), joined: site(path.join(dir, "joined")), link: site(path.join(dir, "link")), joinedOld: site(path.join(dir, "joinedold")), floats: site(path.join(dir, "floats")), upload: site(path.join(dir, "upload")), webtab: site(path.join(dir, "webtab")), escape: site(path.join(dir, "escape")), faulted: site(path.join(dir, "faulted")), strangers: site(path.join(dir, "strangers")), cached: site(path.join(dir, "cached")), renamed: site(path.join(dir, "renamed")), renamedOff: site(path.join(dir, "renamedoff")), renamedWas: site(path.join(dir, "renamedwas")), renamedStuck: site(path.join(dir, "renamedstuck")), joinCmd: site(path.join(dir, "joincmd")), split: site(path.join(dir, "split")), splitSeen: site(path.join(dir, "splitseen")), sources: site(path.join(dir, "sources")), sheets: site(path.join(dir, "sheets")), dungeons: site(path.join(dir, "dungeons")), plans: site(path.join(dir, "plans")), combat: site(path.join(dir, "combat")), combatCopy: site(path.join(dir, "combatcopy")), combatUp: site(path.join(dir, "combatup")), fights: site(path.join(dir, "fights")), rulesCold: site(path.join(dir, "rulescold")), rulesHeld: site(path.join(dir, "rulesheld")), rulesWatch: site(path.join(dir, "ruleswatch")), combatApp: site(path.join(dir, "combatapp")), masks: site(path.join(dir, "masks")), placed: site(path.join(dir, "placed")), instanced: site(path.join(dir, "instanced")), coin: site(path.join(dir, "coin")), ledger: site(path.join(dir, "ledger")), shots: site(path.join(dir, "shots")), storage: site(path.join(dir, "storage")), digest: site(path.join(dir, "digest")), live: site(path.join(dir, "live")), neighbours: site(path.join(dir, "neighbours")), share: site(path.join(dir, "share")), journey: site(path.join(dir, "journey")), long: site(path.join(dir, "long")), download: site(path.join(dir, "download")), bundled: site(path.join(dir, "bundled")), liveDefault: site(path.join(dir, "livedefault")), mapSettings: site(path.join(dir, "mapsettings")), ingame: site(path.join(dir, "ingame")), textOn: site(path.join(dir, "texton")), textOff: site(path.join(dir, "textoff"), false), textApp: site(path.join(dir, "textapp"), false) } };
   writeWow(ctx.site.cli.wow);
 
-  let result = { failed: 1, seconds: 0 };
+  let result = { failed: 1, seconds: 0, fast: [] };
   try {
     result = await runChecks(checks, ctx);
   } finally {
@@ -8615,7 +8704,8 @@ async function main() {
     console.log("THE LAUNCHER EXITED 3: a window of the app was found on the desktop in use");
     process.exit(3);
   }
-  process.exit(result.failed ? 1 : 0);
+  const overBudget = given["fast-budget"] !== undefined && overFastBudget(result.fast, Number(given["fast-budget"]));
+  process.exit(result.failed || overBudget ? 1 : 0);
 }
 
 await main();
