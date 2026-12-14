@@ -502,13 +502,9 @@ fn thumb(path: &Path, name: &str, cache: &Path) -> Option<Vec<u8>> {
     }
     let _slot = DECODES.enter();
     let img = load(path)?;
-    let img = if img.width() > THUMB_WIDTH {
-        let h = (u64::from(img.height()) * u64::from(THUMB_WIDTH) / u64::from(img.width())).max(1);
-        img.resize_exact(
-            THUMB_WIDTH,
-            u32::try_from(h).ok()?,
-            image::imageops::FilterType::Triangle,
-        )
+    let (width, height) = fleet_media::fit_width(img.width(), img.height(), THUMB_WIDTH);
+    let img = if width < img.width() {
+        img.resize_exact(width, height, image::imageops::FilterType::Triangle)
     } else {
         img
     };

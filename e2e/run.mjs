@@ -8617,10 +8617,12 @@ function overFastBudget(fast, budget) {
 
 function build(crates) {
   const began = performance.now();
+  const timeout = process.env.SHIP_GATE === "1" ? 0 : 900_000;
   for (const crate of crates) {
-    const run = spawnSync("cargo", ["build", "-q"], { cwd: path.join(REPO, crate), encoding: "utf8", timeout: 900_000, windowsHide: true });
+    const run = spawnSync("cargo", ["build", "-q"], { cwd: path.join(REPO, crate), encoding: "utf8", timeout, windowsHide: true });
     if (run.status !== 0) {
-      console.error(`build failed in ${crate}/\n${String(run.stderr).split("\n").slice(-25).join("\n")}`);
+      const reason = run.error?.message ?? run.signal ?? `exit ${run.status}`;
+      console.error(`build failed in ${crate}/ (${reason})\n${(run.stderr ?? "").split("\n").slice(-25).join("\n")}`);
       process.exit(1);
     }
   }
