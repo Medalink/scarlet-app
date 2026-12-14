@@ -56,7 +56,7 @@ param(
     [string]$AddonRepo = 'Medalink/scarlet',
     [string]$SignCommand = $(if ($env:SCARLET_SIGN_COMMAND) { $env:SCARLET_SIGN_COMMAND } else { 'C:\Users\medal\.whisper-release-keys\rewrite\windows\sign-command.json' }),
     [string]$TargetDir = 'E:\Dev\caches\scarlet\target-release',
-    [string]$ToolCache = 'E:\Dev\caches\tauri',
+    [string]$ToolCache,
     [switch]$AllowToolCacheOnC,
     [string]$UpdaterKey = $(if ($env:SCARLET_UPDATER_KEY) { $env:SCARLET_UPDATER_KEY } else { 'E:\Dev\secrets\scarlet-updater\scarlet-updater.key' }),
     # Text the notes may hold although it looks like a character name (Name-Surname).
@@ -243,13 +243,14 @@ function Assert-Signed([string]$Path) {
     return $s.SignerCertificate.Subject
 }
 
-# Tauri's NSIS and WiX downloads default to %LOCALAPPDATA%\tauri. On the owner's PC that must be a junction to E:.
 function Assert-ToolCacheOffC {
-    if ($AllowToolCacheOnC) { return }
-    $dir = Join-Path $env:LOCALAPPDATA 'tauri'
-    $item = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
-    if ($item -and $item.LinkType -eq 'Junction' -and "$($item.Target)" -like "$ToolCache*") { return }
-    throw "Tauri keeps its NSIS tools in $dir, which is not a junction to $ToolCache, so the build would write to C:. Run: pwsh -File E:\Dev\tools\evict-c\evict-c.ps1 apply -Only tauri (or pass -AllowToolCacheOnC on a PC where C: is fine)."
+    $dir = Join-Path $TargetDir '.tauri'
+    if (-not $AllowToolCacheOnC -and $dir -like 'C:*') {
+        throw "Tauri would cache NSIS in $dir. Set -TargetDir to a folder off C: or pass -AllowToolCacheOnC on a PC where C: is fine."
+    }
+    if ($ToolCache -and [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($ToolCache, $PWD.ProviderPath)) -ne $dir) {
+        throw "Tauri caches its tools under -TargetDir. Set -ToolCache to $dir or omit it."
+    }
 }
 
 # ---- updater signature --------------------------------------------------------------------------------------
@@ -275,7 +276,7 @@ function New-UpdaterSignature([string]$File, [string]$Pubkey) {
     if (-not (Test-Path -LiteralPath $UpdaterKey)) {
         throw "The updater key $UpdaterKey does not exist. Set SCARLET_UPDATER_KEY or -UpdaterKey to it (docs/RELEASING.md)."
     }
-    $null = Invoke-Tool 'cargo' @('tauri', 'signer', 'sign', '-f', $UpdaterKey, '-p', '', $File)
+    $null = Invoke-Tool 'cargo-tauri' @('signer', 'sign', '-f', $UpdaterKey, '-p', '', $File)
     $sig = (Get-Content -Raw -LiteralPath "$File.sig").Trim()
     if ((Get-MinisignKeyId $sig) -ne (Get-MinisignKeyId $Pubkey)) {
         throw "$UpdaterKey is not the key of the public key in app/tauri.conf.json, so no installed Scarlet would accept this update."
@@ -318,7 +319,7 @@ function Test-AppInputsUnchanged([string]$RepoDir, [string]$BaseSha, [string]$Ti
     if (-not $BaseSha) { return $false }
     if ($BaseSha -eq $TipSha) { return $true }
     try {
-        $changed = Invoke-Tool 'git' @('-C', $RepoDir, 'diff', '--name-only', $BaseSha, $TipSha, '--', 'app/', 'companion/', 'tools/city-detail.mjs')
+        $changed = Invoke-Tool 'git' @('-C', $RepoDir, 'diff', '--name-only', $BaseSha, $TipSha, '--', 'app/', 'companion/', 'rust-toolchain.toml', 'tools/city-detail.mjs')
         return (@($changed | Where-Object { $_ -and $_.Trim() }).Count -eq 0)
     }
     catch { return $false }
@@ -509,7 +510,8 @@ if ($AppSha -and $Lane -ne 'beta') { throw '-AppSha is for -Lane beta only: the 
 if ($AppSha -and $AppSha -cnotmatch '^[0-9a-f]{40}$') { throw "-AppSha must be 40 lowercase hex characters, not '$AppSha'." }
 $null = Invoke-Tool 'gh' @('auth', 'status')
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw 'cargo is not on PATH.' }
-$null = Invoke-Tool 'cargo' @('tauri', '--version')
+if (-not (Get-Command cargo-tauri -ErrorAction SilentlyContinue)) { throw 'cargo-tauri is not on PATH. Install tauri-cli with cargo install tauri-cli --locked.' }
+$null = Invoke-Tool 'cargo-tauri' @('--version')
 if ($env:TEMP -like 'C:*' -or $env:TMP -like 'C:*') { throw "TEMP is on C: ($env:TEMP). Point it at E:\Temp first." }
 
 Write-Step 'Reading releases'
@@ -612,6 +614,7 @@ try {
         $hashFiles = @($zipPath)
     }
     else {
+        $TargetDir = [IO.Path]::GetFullPath($TargetDir, $PWD.ProviderPath)
         Assert-ToolCacheOffC
         $sign = Read-SignCommand
         Test-SignLogin
@@ -644,6 +647,7 @@ try {
             $configs = @('--config', $versionConfig, '--config', $signConfig)
             if ($detailConfig) { $configs += @('--config', $detailConfig) }
             if ($TestConfig) { $configs += @('--config', (Resolve-Path -LiteralPath $TestConfig).Path) }
+            $configs += @('--config', '{"bundle":{"useLocalToolsDir":true}}')
             & cargo tauri build --ci --bundles nsis @configs 2>&1 | Tee-Object -FilePath $log | ForEach-Object { "$_" }
             if ($LASTEXITCODE -ne 0) { throw "cargo tauri build failed ($LASTEXITCODE); see $log. If the log mentions signing, the signature is the reason." }
         }

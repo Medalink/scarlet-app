@@ -164,10 +164,13 @@ back, so do not edit them) and the commit titles since the previous release.
 
 ## Where it runs
 
-Build output goes to `E:\Dev\caches\scarlet\target-release`, working copies to `E:\Dev\scratch\scarlet-release`.
-Tauri downloads NSIS into `%LOCALAPPDATA%\tauri`, which on this PC is a junction to `E:\Dev\caches\tauri`
-(`evict-c.ps1 apply -Only tauri` creates it); the script refuses to build when it is not, unless
-`-AllowToolCacheOnC` is passed.
+The workflow runs a copy of `release.ps1` outside the checkout. It calls `cargo-tauri` directly to check the CLI
+version and sign updates. The build runs `cargo tauri build` inside the exported app so rustup reads that commit's
+`rust-toolchain.toml`. A change to the pin requires a new installer.
+
+Working copies go to `E:\Dev\scratch\scarlet-release`. Build output goes to `-TargetDir`, which defaults to
+`E:\Dev\caches\scarlet\target-release`. Tauri caches NSIS in `.tauri` under that directory. If you pass
+`-ToolCache`, the script checks that it names that folder. A target on C: requires `-AllowToolCacheOnC`.
 
 A release is created as a draft, filled with its assets, checked, and only then published, so a failed upload
 leaves a draft and no half release.
