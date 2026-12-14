@@ -677,7 +677,7 @@ try {
 
     $sums = Join-Path $out 'SHA256SUMS.txt'
     $lines = foreach ($f in $hashFiles) { "$((Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash.ToLower())  $(Split-Path $f -Leaf)" }
-    Set-Content -LiteralPath $sums -Value $lines -Encoding utf8NoBOM
+    Set-Content -LiteralPath $sums -Value (($lines -join "`n") + "`n") -Encoding utf8NoBOM -NoNewline
 
     $notes = Join-Path $out 'notes.md'
     $notesText = New-Notes ([pscustomobject]$plan) $appTitles $addonTitles
