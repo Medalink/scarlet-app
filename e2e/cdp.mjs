@@ -214,6 +214,7 @@ async function start({ exe, home, reducedMotion = false, env = {} }) {
       killLauncher();
       await exited;
     }
+    if (stderr.trim()) console.log(`  launcher of pid ${pid}: ${stderr.trim()}`);
     socket.close();
     process.off("exit", killLauncher);
     return code === "late" ? null : code;

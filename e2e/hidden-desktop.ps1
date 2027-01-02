@@ -6,6 +6,9 @@
 #
 # Prints `pid <n>` once the program runs, waits for it and exits with its exit code. The program and everything it
 # starts sit in a job that ends with this script, and the script ends them when the process named by -Parent is gone.
+# When the program exits on its own, the script waits up to 3 s for the job's other processes to exit before it ends
+# the rest, and after ending them waits up to 2 s for the job to empty, so a relaunch never meets the last run's
+# WebView2. A wait that runs out writes a line to stderr, and a window shown on the desktop in use meanwhile is exit 3.
 # The program's stdout and stderr are captured in a temp file; when it exits with a non-zero code, that output is
 # printed to this script's stderr, so a panic message reaches the caller.
 # Exit 3: a window of the program was found on the desktop in use, and the program was stopped at once.
@@ -24,6 +27,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.IO;
 using System.Text;
+using System.Threading;
 
 public static class HiddenDesktop
 {
@@ -31,8 +35,12 @@ public static class HiddenDesktop
     const uint CREATE_SUSPENDED = 0x4;
     const uint CREATE_UNICODE_ENVIRONMENT = 0x400;
     const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
+    const int JobObjectBasicAccountingInformation = 1;
     const int JobObjectBasicProcessIdList = 3;
     const int JobObjectExtendedLimitInformation = 9;
+    const int DRAIN_POLL_MS = 25;
+    const int EXIT_DRAIN_MS = 3000;
+    const int TERMINATE_DRAIN_MS = 2000;
     const uint WAIT_TIMEOUT = 0x102;
     const uint RESUME_FAILED = 0xFFFFFFFF;
     const uint SYNCHRONIZE = 0x100000;
@@ -51,6 +59,13 @@ public static class HiddenDesktop
 
     [StructLayout(LayoutKind.Sequential)]
     struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+    {
+        public long TotalUserTime, TotalKernelTime, ThisPeriodTotalUserTime, ThisPeriodTotalKernelTime;
+        public uint TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     struct JOBOBJECT_BASIC_LIMIT_INFORMATION
@@ -95,6 +110,65 @@ public static class HiddenDesktop
     [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int process);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+
+    static int ActiveProcesses(IntPtr job)
+    {
+        int size = Marshal.SizeOf(typeof(JOBOBJECT_BASIC_ACCOUNTING_INFORMATION));
+        IntPtr buffer = Marshal.AllocHGlobal(size);
+        try
+        {
+            int returned;
+            if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, buffer, size, out returned)) return -1;
+            return (int)((JOBOBJECT_BASIC_ACCOUNTING_INFORMATION)Marshal.PtrToStructure(buffer, typeof(JOBOBJECT_BASIC_ACCOUNTING_INFORMATION))).ActiveProcesses;
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    static int WaitUntilEmpty(IntPtr job, int limitMs)
+    {
+        var watch = Stopwatch.StartNew();
+        int active = ActiveProcesses(job);
+        while (active > 0 && watch.ElapsedMilliseconds < limitMs)
+        {
+            Thread.Sleep(DRAIN_POLL_MS);
+            active = ActiveProcesses(job);
+        }
+        return active;
+    }
+
+    static int DrainAfterExit(IntPtr job, int result)
+    {
+        var watch = Stopwatch.StartNew();
+        int active = ActiveProcesses(job);
+        while (active > 0 && watch.ElapsedMilliseconds < EXIT_DRAIN_MS)
+        {
+            if (ShowsOnDesktopInUse(job)) return WINDOW_ON_DESKTOP_IN_USE;
+            Thread.Sleep(DRAIN_POLL_MS);
+            active = ActiveProcesses(job);
+        }
+        if (active > 0)
+        {
+            Console.Error.WriteLine(active + " process(es) of the program were still running " + EXIT_DRAIN_MS + " ms after it exited, so they were ended");
+            Console.Error.Flush();
+        }
+        return result;
+    }
+
+    static void TerminateAndWait(IntPtr job)
+    {
+        TerminateJobObject(job, 1);
+        int left = WaitUntilEmpty(job, TERMINATE_DRAIN_MS);
+        if (left > 0)
+        {
+            Console.Error.WriteLine(left + " process(es) in the job were still running after " + TERMINATE_DRAIN_MS + " ms");
+            Console.Error.Flush();
+        }
+        else if (left < 0)
+        {
+            Console.Error.WriteLine("could not query active processes in the job after terminating it");
+            Console.Error.Flush();
+        }
+    }
 
     static HashSet<uint> ProcessesOf(IntPtr job)
     {
@@ -163,7 +237,7 @@ public static class HiddenDesktop
         if (ResumeThread(started.hThread) == RESUME_FAILED)
         {
             int error = Marshal.GetLastWin32Error();
-            TerminateJobObject(job, 1);
+            TerminateAndWait(job);
             throw new Win32Exception(error, "the program could not be resumed, so it was stopped before it ran");
         }
         Console.Out.WriteLine("pid " + started.dwProcessId);
@@ -171,6 +245,7 @@ public static class HiddenDesktop
 
         IntPtr watched = OpenProcess(SYNCHRONIZE, false, parent);
         int result;
+        bool exitedItself = false;
         for (;;)
         {
             if (WaitForSingleObject(started.hProcess, 100) != WAIT_TIMEOUT)
@@ -178,12 +253,14 @@ public static class HiddenDesktop
                 uint exitCode;
                 GetExitCodeProcess(started.hProcess, out exitCode);
                 result = (int)exitCode;
+                exitedItself = true;
                 break;
             }
             if (ShowsOnDesktopInUse(job)) { result = WINDOW_ON_DESKTOP_IN_USE; break; }
             if (watched == IntPtr.Zero || WaitForSingleObject(watched, 0) != WAIT_TIMEOUT) { result = 1; break; }
         }
-        TerminateJobObject(job, 1);
+        if (exitedItself) result = DrainAfterExit(job, result);
+        TerminateAndWait(job);
         CloseHandle(started.hThread);
         CloseHandle(started.hProcess);
         if (watched != IntPtr.Zero) CloseHandle(watched);
